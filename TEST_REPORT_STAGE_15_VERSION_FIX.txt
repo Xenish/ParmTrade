@@ -1,0 +1,21 @@
+ParmTrade — Aşama 15 Run-Local Contract Version Test Raporu
+
+Python derleme: BAŞARILI
+Toplam test: 261
+Başarılı: 261
+Başarısız: 0
+
+Yeni regression kapsamı:
+- Read-only v1.0 byte korunumu
+- No-op v1.0 resume byte korunumu
+- V1.0 failed-point retry ve tek-sürüm artifact
+- Yeni v1.1 run tutarlılığı
+- Record/ref/run metadata mismatch guard
+- V1.0 uninterrupted vs resume eşdeğerliği
+- Desteklenmeyen contract version reddi
+- V1.0 serializer eski builder ile birebir eşdeğerlik
+
+Ek diferansiyel:
+calculate_breakout: 20.000 / 20.000 eşleşti
+
+Canlı Binance API taraması yapılmadı.

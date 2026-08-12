@@ -1,0 +1,71 @@
+ParmTrade Liquidity Engine Stage 1 — Test Report
+================================================
+
+Scope:
+- Liquidity pool domain model and deterministic detector
+- Native engine output + diagnostics
+- Canonical persistence projection
+- Existing S/R / imbalance / FVG regression
+- Frozen Stage-0 semantic metadata gate
+- KOMAUSDT manual validation fixture
+
+Pre-change focused baseline:
+  python3 -m unittest test_market_structure_v134_integration test_market_structure_integration
+  Ran 14 tests
+  OK
+
+Stage 1 focused acceptance:
+  python3 -m unittest -v test_market_structure_liquidity_stage1 \
+    test_market_structure_v134_integration test_market_structure_integration
+  Ran 27 tests
+  OK
+
+Focused acceptance plus Stage-0 gates:
+  Ran 31 tests
+  OK
+
+Acceptance matrix:
+- LP-01 confirmed swing high -> BUY_SIDE pool: PASS
+- LP-02 confirmed swing low -> SELL_SIDE pool: PASS
+- LP-03 unconfirmed pivot produces no pool: PASS
+- LP-04 future candle cannot alter a past-cutoff snapshot: PASS
+- LP-05 clustered highs merge; first availability immutable: PASS
+- LP-06 distant highs do not merge: PASS
+- LP-07 robust geometry deterministic: PASS
+- LP-08 same input gives same unique pool IDs: PASS
+- LP-09 15m / 1h isolation: PASS
+- LP-10 S/R, imbalance, FVG and pivot output unchanged: PASS
+- Liquidity entity is not an S/R zone alias: PASS
+- Output and diagnostic counts: PASS
+- Canonical projection pool references: PASS
+- KOMAUSDT clustered buy/sell pools on 15m and 1h: PASS
+
+KOMAUSDT rolling fixture:
+- 15m: 22 pools; 12 buy-side; 10 sell-side; 17 clustered
+- 1h: 26 pools; 15 buy-side; 11 sell-side; 11 clustered
+- Native bytes: 7,204,620
+- Projected bytes: 883,935 (< 1,000,000)
+
+Regression handling during full-suite audit:
+- Initial Stage-0 failures were restricted to the intentional engine/schema version
+  change and its derived hashes. Frozen fixture updated explicitly.
+- A pre-existing exact time.monotonic() call-count coupling was made tolerant of
+  additive finalization timing probes; elapsed-time assertions are unchanged.
+- Release SHA whitelist must include every changed/new audited file.
+
+Release clean-room suite:
+  python3 -m unittest -v test_post_entry_stage9_release
+  Ran 6 tests
+  OK
+
+Final full suite:
+  python3 -m unittest discover
+  Ran 1302 tests in 339.583s
+  OK
+
+Stage 1 acceptance criteria:
+- no lookahead: PASS
+- determinism: PASS
+- existing engine regression: PASS
+- no sweep/reclaim emitted: PASS
+- no outcome-tuned liquidity threshold added: PASS

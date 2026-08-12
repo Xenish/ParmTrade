@@ -1,0 +1,49 @@
+ParmTrade Aşama 18 — Kalibrasyon Sample Gate ve No-Fallback Kapanış Raporu
+
+Python derleme: BAŞARILI
+Toplam unittest: 365
+Başarılı: 365
+Başarısız: 0
+
+Test dağılımı:
+- Scanner/outcome/TP-SL tabanı (`test_main.py`): 289
+- Laboratuvar/kalibrasyon (`test_backtest_lab.py`): 76
+
+Doğrulanan yeni sözleşmeler:
+- `sourceEvaluatedBySplit`, `legacySelectedEvaluatedBySplit` ve
+  `v2CandidateEvaluatedBySplit` ayrı hesaplanıyor.
+- Migration sample gate yalnız V2-selected evaluated lifecycle nüfusunu kullanıyor.
+- DEVELOPMENT minimumu 30, VALIDATION minimumu 10, HOLDOUT minimumu 10.
+- DEVELOPMENT'ta 29 selected/evaluated sinyal policy seçmek için yetersiz.
+- DEVELOPMENT'ta 30 selected/evaluated sinyal uygun policy seçimine izin veriyor.
+- Source sample 60/20/20 olsa bile V2 sample 10/2/2 ise COLLECT_MORE_DATA üretiliyor.
+- VALIDATION V2 n=9 ise `V2_VALIDATION_EVALUATED_COUNT_BELOW_10` üretiliyor.
+- HOLDOUT V2 n=9 ise `V2_HOLDOUT_EVALUATED_COUNT_BELOW_10` üretiliyor.
+- Yeterli 30/10/10 V2 sample ve diğer başarılı kapılar READY_FOR_CONTROLLED_TRIAL
+  sonucuna ulaşabiliyor.
+- No eligible DEVELOPMENT policy durumunda candidate policy bütün raporlarda null.
+- No-policy durumunda VALIDATION/HOLDOUT V2 değerlendirmesi yapılmıyor.
+- Hard-coded 80/80/20 fallback policy bulunmuyor.
+- `_comparison_gate()` minimum V2 evaluated sayısını performans karşılaştırmasından
+  önce doğruluyor.
+- Candidate objective order, tie-break order, minimumlar, no-candidate davranışı ve
+  sample population basis calibrationConfigHash kapsamındadır.
+
+Korunan sözleşmeler:
+- Threshold search yalnız DEVELOPMENT kullanıyor.
+- VALIDATION ve HOLDOUT threshold aramasına girmiyor.
+- Holdout yalnız frozen DEVELOPMENT policy ile tek final değerlendirmedir.
+- Score diagnostics, risk/confidence yorumları ve correlation warning'leri korunuyor.
+- Legacy/V2 confusion matrix ve missed/removed/new kümeleri korunuyor.
+- Source run version isolation ve artifact immutability korunuyor.
+- Incomplete ve non-LEGACY source run reddediliyor.
+- Production config değişmiyor ve decisionModeAfterReport LEGACY kalıyor.
+- Dört calibration JSON raporu üretiliyor.
+
+Kaynak kod güvenliği:
+- main.py SHA-256: 4a4dcd7c710af8a279a790b4624577e561608b204081a309f44db2f518e03065
+- tp_sl.py SHA-256: baddab675c6c735e66a3f75d155bfecdacd986e376eca35a874ab7db91d74eac
+- test_main.py SHA-256: 9ddf03c9f874597255ba987450adc2b1774881a41852460fd8837a742ce8aa32
+- Üç dosya giriş Aşama 18 paketiyle byte-identical.
+
+Canlı Binance API taraması yapılmadı.

@@ -1,0 +1,32 @@
+ParmTrade Aşama 14 Kapanış Düzeltmesi Test Raporu
+================================================
+
+Python derleme: BAŞARILI
+Unit/regression test: 232 / 232 BAŞARILI
+
+Yeni regression kapsamı:
+- EXHAUSTION baskısı sürerken stabil kalma
+- EXHAUSTION -> DECAY iki doğrulama
+- ACCEPTANCE -> EXPANSION iki doğrulama
+- Stabil acceptance'ın absolute değerlerle yanlış re-expansion yapmaması
+- Transition haritasındaki 14 edge'in inference üzerinden erişilebilirliği
+- Recovery/re-expansion PARTIAL state koruması
+- Re-expansion/recovery/reason-code config hash doğrulaması
+
+Diferansiyel doğrulama:
+- calculate_breakout: 20.000 / 20.000 eşleşti
+- Legacy snapshot/lifecycle seçili alanları: eşleşti
+
+Korunan davranışlar:
+- Legacy score ve scoreBreakdown
+- WATCH / CONFIRMED
+- Setup type ve result sıralaması
+- Legacy lifecycle event kuralları
+- Outcome
+- Stage 9 request benchmark
+- Stage 10 metadata/config hash altyapısı
+- Stage 11 breakout tracking
+- Stage 12 shadow scores
+- Stage 13 opportunity type
+
+Canlı Binance API taraması yapılmadı.

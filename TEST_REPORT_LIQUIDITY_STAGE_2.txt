@@ -1,0 +1,60 @@
+ParmTrade Liquidity Engine Stage 2 — Test Report
+================================================
+
+Focused acceptance command:
+  python3 -m unittest -v \
+    test_market_structure_liquidity_stage2 \
+    test_market_structure_liquidity_stage1 \
+    test_market_structure_v134_integration \
+    test_market_structure_integration
+
+Focused Stage 1 + Stage 2 + integration:
+  Ran 42 tests
+  OK
+
+Focused package plus frozen Stage-0 gates:
+  Ran 46 tests
+  OK
+
+Acceptance matrix:
+- LS-01 wick above buy-side pool: PASS
+- LS-02 wick below sell-side pool: PASS
+- LS-03 buy sweep + correct-side close -> RECLAIM: PASS
+- LS-04 sell sweep + correct-side close -> RECLAIM: PASS
+- LS-05 close above buy pool -> TAKEN, not sweep: PASS
+- LS-06 close below sell pool -> TAKEN, not sweep: PASS
+- LS-07 intrahour/reference cross != confirmed taken: PASS
+- LS-08 confirmed 1h close -> TAKEN: PASS
+- LS-09 repeated sweep lifecycle: PASS
+- LS-10 immutable reclaim history retained: PASS
+- LS-11 wick extension ATR/raw metrics: PASS
+- LS-12 future candle leakage = 0: PASS
+- LS-13 same snapshot deterministic: PASS
+- LS-14 no S/R regression: PASS
+- LS-15 no FVG/imbalance regression: PASS
+
+Additional contracts:
+- confirmation candle cannot interact with newly confirmed pool: PASS
+- accepted close does not inflate sweep/reclaim counts: PASS
+- taken region can be followed by a fresh pool: PASS
+- latest event selectors resolve in canonical recentEvents: PASS
+- projected pools omit duplicate full event history: PASS
+- KOMA projection remains below 1 MB: PASS
+- no LONG/SHORT decision is emitted: PASS
+- no outcome-tuned liquidity threshold is added: PASS
+
+KOMAUSDT rolling fixture:
+- 15m: 33 pools; 9/5 sweep; 9/5 reclaim; 23 taken
+- 1h: 33 pools; 26/8 sweep; 26/8 reclaim; 22 taken
+- Native bytes: 8,035,888
+- Projected bytes: 965,157 (< 1,000,000)
+
+Release clean-room suite:
+  python3 -m unittest -v test_post_entry_stage9_release
+  Ran 6 tests in 142.823s
+  OK
+
+Final full suite:
+  python3 -m unittest discover
+  Ran 1317 tests in 320.713s
+  OK

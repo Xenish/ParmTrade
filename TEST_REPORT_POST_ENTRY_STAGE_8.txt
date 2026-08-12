@@ -1,0 +1,31 @@
+Stage 8 hardening targeted suite
+
+Coverage:
+- Frozen hypothesis spec-hash tamper rejection
+- PREVIOUSLY_SEEN holdout rejection
+- Split assignment/hash tamper rejection
+- 240m information-footprint enforcement
+- Lifecycle-cluster binary risk-difference bootstrap
+- Minimum support enforcement
+- Two-feature silent-ignore rejection
+- Threshold candidate identity separation
+- Running-state quality dependencies
+- Persistent source registry / holdout-laundering rejection
+- Actual source/config/split confirmatory binding
+- Durable validation-before-holdout evidence
+- Transactional result + holdout-ledger persistence
+- Lifecycle-cluster continuous mean-difference bootstrap
+- Unique positive/negative lifecycle support
+- Explicit ANY_TRIGGER_PER_LIFECYCLE rejection
+- AnalysisConfig confidence-level propagation for binary/continuous bootstrap
+- Confirmatory observed/expected direction reconciliation
+- Wrong-direction COMPLETE validation holdout rejection
+- Per-run mixed AnalysisSourceSpec knowledge status
+- Full frozen DEV -> VALIDATION -> HOLDOUT fixture replay
+- Frozen fixture artifact-hash and ledger/result binding
+
+Command:
+python3 -m unittest -q test_post_entry_stage8_analysis_lab.py test_post_entry_stage8_hardening.py
+
+Result:
+21 / 21 PASS

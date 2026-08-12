@@ -1,0 +1,30 @@
+ParmTrade Stage 13 Test Report
+==============================
+
+Python compile: PASS
+Unit/regression tests: 209 passed / 0 failed
+
+New validation coverage:
+- Every primary opportunity type positive fixture
+- Deterministic priority collision
+- Classifier independence from legacy/shadow scores
+- FAILED_SETUP and EXHAUSTION_RISK remain tags, not primary types
+- Setup type input immutability
+- PARTIAL classification quality
+- Initial/latest opportunity type lifecycle tracking
+- Type history deduplication
+- Type change does not produce legacy UPDATED
+- PARTIAL lifecycle type preservation and rawEvaluation retention
+- Batch rebuild/resume idempotence
+- Live lifecycle history persistence
+- First PARTIAL sighting defers reliable lifecycle classification
+- Model config/version/hash coverage
+- Exact priority contract
+- Matched result integration
+
+Differential validation:
+- calculate_breakout: 20,000 / 20,000 Stage 12 matches
+- Stage 12 vs Stage 13 legacy snapshot: identical after removing Stage 13 additive fields
+- Stage 12 vs Stage 13 legacy lifecycle events/fields: identical
+
+Live Binance API scan: NOT RUN

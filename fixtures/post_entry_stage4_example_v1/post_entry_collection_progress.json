@@ -1,0 +1,17 @@
+{
+  "completedObligations": 17,
+  "observationCacheHit": 0,
+  "pointInTimeFetch": 16,
+  "remainingObligations": 0,
+  "requestCounts": {
+    "postEntry15mRequestCount": 16,
+    "postEntry1hRequestCount": 16,
+    "postEntryFundingRequestCount": 16,
+    "postEntryMarketStructureHistoryRequestCount": 0,
+    "postEntryOiRequestCount": 16,
+    "postEntryRequestCount": 80,
+    "postEntrySpotRequestCount": 16
+  },
+  "timelineReuse": 1,
+  "totalObligations": 17
+}

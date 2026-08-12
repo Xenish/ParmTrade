@@ -1,0 +1,27 @@
+ParmTrade Aşama 15 Test Raporu
+==============================
+
+Python derleme: BAŞARILI
+Toplam unittest: 248
+Başarılı: 248
+Başarısız: 0
+
+Ek doğrulamalar:
+- 3 point / 1 lifecycle / 3 snapshot ilişkisi: BAŞARILI
+- Snapshot ID determinism: BAŞARILI
+- Reference price = analysisPrice: BAŞARILI
+- Exact horizon candle: BAŞARILI
+- LONG/SHORT yön hesabı: BAŞARILI
+- 1h MFE/MAE: BAŞARILI
+- Timeline matchedResults immutability: BAŞARILI
+- Resume/rebuild deduplication: BAŞARILI
+- Failed point retry idempotence: BAŞARILI
+- Lifecycle/snapshot ayrı summary sayaçları: BAŞARILI
+- Run-local outcome candle reuse: BAŞARILI
+- Single historical snapshot artifact: BAŞARILI
+- Batch uçtan uca checkpoint/evaluation: BAŞARILI
+- Aşama 14 legacy snapshot diferansiyeli: EŞLEŞTİ
+- Aşama 14 legacy lifecycle diferansiyeli: EŞLEŞTİ
+- calculate_breakout diferansiyeli: 20.000 / 20.000 EŞLEŞTİ
+
+Canlı Binance API taraması yapılmadı.

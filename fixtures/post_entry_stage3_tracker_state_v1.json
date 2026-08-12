@@ -1,0 +1,121 @@
+{
+  "configHash": "1329cce0f5fbe85e2140430b185a765eb924884fbacd9b1948ab010823e8af7d",
+  "dueAtT45": [
+    {
+      "analysisTimeMs": 1785947400000,
+      "barsSinceEntry": 0,
+      "entryPrice": 100.0,
+      "entryTimeMs": 1785947400000,
+      "isEntrySnapshot": true,
+      "lifecycleId": "TESTUSDT-1785947400000",
+      "minutesSinceEntry": 0,
+      "pathSnapshotId": "TESTUSDT-1785947400000:1785947400000",
+      "sourceDirection": "LONG",
+      "symbol": "TESTUSDT"
+    },
+    {
+      "analysisTimeMs": 1785948300000,
+      "barsSinceEntry": 1,
+      "entryPrice": 100.0,
+      "entryTimeMs": 1785947400000,
+      "isEntrySnapshot": false,
+      "lifecycleId": "TESTUSDT-1785947400000",
+      "minutesSinceEntry": 15,
+      "pathSnapshotId": "TESTUSDT-1785947400000:1785948300000",
+      "sourceDirection": "LONG",
+      "symbol": "TESTUSDT"
+    },
+    {
+      "analysisTimeMs": 1785949200000,
+      "barsSinceEntry": 2,
+      "entryPrice": 100.0,
+      "entryTimeMs": 1785947400000,
+      "isEntrySnapshot": false,
+      "lifecycleId": "TESTUSDT-1785947400000",
+      "minutesSinceEntry": 30,
+      "pathSnapshotId": "TESTUSDT-1785947400000:1785949200000",
+      "sourceDirection": "LONG",
+      "symbol": "TESTUSDT"
+    },
+    {
+      "analysisTimeMs": 1785950100000,
+      "barsSinceEntry": 3,
+      "entryPrice": 100.0,
+      "entryTimeMs": 1785947400000,
+      "isEntrySnapshot": false,
+      "lifecycleId": "TESTUSDT-1785947400000",
+      "minutesSinceEntry": 45,
+      "pathSnapshotId": "TESTUSDT-1785947400000:1785950100000",
+      "sourceDirection": "LONG",
+      "symbol": "TESTUSDT"
+    }
+  ],
+  "entryTimeMs": 1785947400000,
+  "entryTimeUtc": "2026-08-05T16:30:00+00:00",
+  "fixtureVersion": "post-entry-stage3-tracker-state-v1",
+  "state": {
+    "configHash": "1329cce0f5fbe85e2140430b185a765eb924884fbacd9b1948ab010823e8af7d",
+    "engineVersion": "1.0-shadow",
+    "schemaVersion": "1.0",
+    "trackers": {
+      "TESTUSDT-1785947400000": {
+        "completedSnapshotTimesMs": [],
+        "configHash": "1329cce0f5fbe85e2140430b185a765eb924884fbacd9b1948ab010823e8af7d",
+        "endTimeMs": 1785961800000,
+        "engineVersion": "1.0-shadow",
+        "entryPrice": 100.0,
+        "entryTimeMs": 1785947400000,
+        "incompleteReason": null,
+        "lifecycleId": "TESTUSDT-1785947400000",
+        "nextPendingSnapshotTimeMs": 1785947400000,
+        "pendingSnapshotTimesMs": [
+          1785947400000,
+          1785948300000,
+          1785949200000,
+          1785950100000,
+          1785951000000,
+          1785951900000,
+          1785952800000,
+          1785953700000,
+          1785954600000,
+          1785955500000,
+          1785956400000,
+          1785957300000,
+          1785958200000,
+          1785959100000,
+          1785960000000,
+          1785960900000,
+          1785961800000
+        ],
+        "plannedSnapshotCount": 17,
+        "plannedSnapshotTimesMs": [
+          1785947400000,
+          1785948300000,
+          1785949200000,
+          1785950100000,
+          1785951000000,
+          1785951900000,
+          1785952800000,
+          1785953700000,
+          1785954600000,
+          1785955500000,
+          1785956400000,
+          1785957300000,
+          1785958200000,
+          1785959100000,
+          1785960000000,
+          1785960900000,
+          1785961800000
+        ],
+        "schemaVersion": "1.0",
+        "sourceDirection": "LONG",
+        "status": "ACTIVE",
+        "symbol": "TESTUSDT"
+      }
+    }
+  },
+  "tailReplayAtScanEndT60": {
+    "requiredTailEndMs": 1785961800000,
+    "scanEndMs": 1785951000000
+  }
+}

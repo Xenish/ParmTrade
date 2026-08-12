@@ -1,0 +1,30 @@
+Candidate Eligibility V2 Verification Contract
+Date: 2026-08-10
+
+Required production boundary cases:
+- priceChange1hPct 1.4999 -> priceChangeTooLow / rejected
+- priceChange1hPct 1.5000 -> price gate passes
+- atrPct1h 0.9999 -> atrPct1hTooLow / rejected
+- atrPct1h 1.0000 -> ATR gate passes
+- normalizedMove1h 0.9 -> normalizedMoveTooLow remains active
+
+Required lifecycle cases:
+- Delayed price eligibility starts NEW at the later eligible point and price.
+- Delayed ATR eligibility starts NEW at the later eligible point and price.
+- V1 active state is closed and is never reused as a V2 baseline.
+- V2 eligibility creates a fresh signal with the V2 firstSeenAt/signalPrice.
+
+Required compatibility cases:
+- Frozen V1 scanner/post-entry fixtures remain readable.
+- PRICE_1H_MIN_1_0 artifacts remain loadable as LEGACY_RESEARCH_BASELINE.
+- Active variants contain only 1.5 BASELINE and 2.0 SHADOW.
+- Config/filter/release artifacts include minAtrPct1h and candidateEligibilityVersion.
+
+Verification commands:
+- python3 -m unittest -q test_main.py test_candidate_variants.py
+- python3 -m unittest -q test_post_entry_stage0.py test_post_entry_stage1.py test_post_entry_stage2.py test_post_entry_stage3_regression.py
+- python3 -m unittest -q test_post_entry_stage4.py test_post_entry_stage4_hardening.py
+- python3 -m unittest -q test_post_entry_stage5_*.py test_post_entry_stage6*.py
+- python3 -m unittest -q test_post_entry_stage7*.py test_post_entry_stage8*.py
+- python3 -m unittest -q test_post_entry_stage9_release.py
+- shasum -a 256 -c SHA256SUMS.txt

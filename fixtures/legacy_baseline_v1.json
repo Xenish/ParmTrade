@@ -1,0 +1,40 @@
+{
+  "fixtureVersion": "legacy-1.x-frozen",
+  "matchedSymbols": ["TESTUSDT"],
+  "rejectionReason": "normalizedMoveTooLow",
+  "result": {
+    "symbol": "TESTUSDT",
+    "signalStatus": "CONFIRMED",
+    "score": 88,
+    "setupType": "BREAKOUT_NOW",
+    "positioningScenario": "FRESH_LONG_MOMENTUM",
+    "signalPrice": 102.0,
+    "analysisPrice": 102.0,
+    "dataQuality": "COMPLETE",
+    "scoreBreakdown": {
+      "liquidity": 4,
+      "normalizedMomentum": 20,
+      "futuresRvol": 16,
+      "breakoutFreshness": 15,
+      "trend1h": 5,
+      "spotConfirmation": 10,
+      "positioning": 18,
+      "fundingModifier": 0,
+      "riskModifier": 0,
+      "rawScore": 88,
+      "maxPossibleScore": 95
+    }
+  },
+  "lifecycleEvents": ["NEW", "UNCHANGED", "EXPIRED"],
+  "outcome15mReturnPct": 0.9803921568627451,
+  "batchSummary": {
+    "snapshotHitCount": 2,
+    "uniqueLifecycleSignalCount": 1,
+    "duplicateSnapshotHitsSuppressed": 1,
+    "newCount": 1,
+    "unchangedCount": 1,
+    "expiredCount": 1,
+    "initialConfirmedCount": 1,
+    "latestConfirmedCount": 1
+  }
+}

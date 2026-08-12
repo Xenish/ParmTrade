@@ -1,0 +1,20 @@
+{
+  "configHash": "840e66a84800dfae160f580291108cf76d886fda68a4639f410902460c3927db",
+  "derivedRowCount": 17,
+  "engineVersion": "1.1-shadow",
+  "fileSha256": {
+    "post_entry_derived_path.jsonl": "62e9053753cb62c231b3ef862aaf31d592a055cd47a7de1282847bfa20b55f2a",
+    "post_entry_derived_summary.json": "b9d9c49d63401d8ea8ce630e75ddf8511f9b7797a9adf40fbb797fde47eac1d1"
+  },
+  "finalRunningMaePct": -0.30000000000000027,
+  "finalRunningMfePct": 0.20000000000000018,
+  "finalRunningPeakPrice": 100.2,
+  "finalRunningTroughPrice": 99.7,
+  "finalTemporalMarketPhase": "IGNITION",
+  "fixtureVersion": "post-entry-stage5-derived-v1.1",
+  "inputFeatureArtifactSha256": "7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c",
+  "inputMarketStructureArtifactSha256": "4043fb1cfed2be259191f86dba5dbef8eabd1bf987e9cabe21e4d87be69fdb31",
+  "inputStage4FixtureVersion": "post-entry-stage4-example-v1.2",
+  "lifecycleCount": 1,
+  "schemaVersion": "1.1"
+}

@@ -1,0 +1,28 @@
+ParmTrade MFE Stage 3 Test Report
+=================================
+
+Baseline before Stage 3:
+- 508 / 508 PASS
+
+Stage-3-specific test module:
+- 37 / 37 PASS
+
+Final complete project suite:
+- 545 / 545 PASS
+
+Compilation:
+- python3 -m py_compile *.py -> PASS
+
+Key integration coverage:
+- FULL_RUN creates evaluated mfe_path artifacts
+- SCAN_ONLY does not perform Stage-3 path evaluation
+- SCAN_ONLY -> EVALUATION_ONLY creates evaluated candidate path artifacts
+- EVALUATION_ONLY without candidate variants preserves old behavior
+- candidate source artifacts remain immutable
+- shared candle cache is reused without an extra path HTTP fetch in the regression fixture
+- variant-specific signalPrice is preserved
+- existing 4h MFE/MAE equals path-engine MFE/MAE
+
+Important semantic limitation:
+- 15m OHLC cannot determine exact intrabar high/low ordering.
+- Stage 3 never invents this order and does not use 1m resolution.

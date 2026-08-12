@@ -1,0 +1,28 @@
+ParmTrade MFE Stage 2A — Test Report
+====================================
+
+Baseline before Stage 2A changes:
+- Full project suite: 500/500 PASS
+
+Movement viability tests after Stage 2A:
+- Existing Stage-2 tests: 27/27 PASS
+- New Stage-2A tests: 8/8 PASS
+- test_movement_viability.py total: 35/35 PASS
+
+Full project suite after Stage 2A:
+- 508/508 PASS
+
+Package verification:
+- ZIP extracted into a clean directory
+- Full project suite from extracted package: 508/508 PASS
+- SHA256SUMS.txt: 206/206 files OK
+
+New regression coverage:
+1. Baseline 2 days / shadow 1 day => missing shadow day has N=0 row.
+2. 2 local days x 3 variants => exactly 6 daily rows.
+3. N=0 rows do not divide by zero; rates/means/comparison flags are null.
+4. Missing completed baseline comparator => comparison flags are null.
+5. completedUniqueSymbolCount excludes pending records.
+6. completedUniqueLocalTradingDayCount excludes pending-only days.
+7. daily_robustness.csv serializes the full matrix and null fields correctly.
+8. variant_summary.json serializes completed-only counters while preserving legacy counters.

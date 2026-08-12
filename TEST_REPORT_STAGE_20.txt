@@ -1,0 +1,75 @@
+ParmTrade — Aşama 20 Final Test Raporu
+======================================
+
+Sürüm:
+  STAGE20_VERSION = 1.1
+  API_QUOTA_TELEMETRY_VERSION = 1.1
+  QUOTA_BENCHMARK_VERSION = 1.1
+
+Derleme:
+  python3 -m py_compile main.py backtest_lab.py tp_sl.py api_quota.py parallel_profiles.py quota_benchmark.py test_main.py test_backtest_lab.py test_api_quota.py test_parallel_profiles.py test_quota_benchmark.py test_stage20_integration.py
+  Başarılı
+
+Test komutu:
+  python3 -m unittest -v
+
+Sonuç:
+  444 test
+  444 başarılı
+  0 başarısız
+
+Yeni kapanış regression kapsamı:
+  - Futures general-weight atomik reservation yarışı
+  - Funding pending + rolling atomik admission
+  - Unsent reservation cancellation
+  - 429 sonrası general release / special rolling cost koruması
+  - Network error ve retry sonrası reservation leak olmaması
+  - Spot event Futures quota alanlarının null olması
+  - Restored Spot aggregate contamination temizliği
+  - Single-run önerisinin güvenilir kabul edilmemesi
+  - Cross-run identical-workload/config/result guard'ları
+  - P0/P1/P2 runtime ve güvenlik karşılaştırması
+  - %5 incremental speedup kapısı
+  - 6-point %15 meaningful speedup kapısı
+  - 97-point %10 meaningful speedup kapısı
+  - Unsafe önceki profil üzerinden sıçramama
+  - Scan/post/checkpoint/point-wall süreleri
+  - ETA'nın point wall süresini kullanması
+  - TP/SL sequential/parallel sonuç eşdeğerliği
+
+Aşama 20 genel test kapsamı:
+  - Generic/case-insensitive Binance weight header parsing
+  - exchangeInfo limit discovery
+  - Kline request-weight tahmini
+  - Funding/OI rolling 5-minute sayaçları ve resume
+  - HTTP 429 Retry-After
+  - HTTP 418 circuit breaker
+  - Dynamic endpoint limiter
+  - Observe/fixed/adaptive profil davranışı
+  - Tam iki sağlıklı point sonrası promotion
+  - Sorunda tek kademe fallback
+  - Outcome ve TP/SL sembol paralelliği
+  - Aynı sembol için tek run-local candle fetch
+  - Deterministik ordering
+  - SCAN_ONLY/EVALUATION_ONLY/FULL_RUN
+  - Source/LIVE artifact izolasyonu
+
+Legacy breakout diferansiyeli:
+  20.000 deterministik mum dizisi
+  20.000 / 20.000 eşleşti
+  Fark: 0
+
+Değişmeyen çekirdek dosya hash'leri:
+  tp_sl.py:
+    baddab675c6c735e66a3f75d155bfecdacd986e376eca35a874ab7db91d74eac
+  backtest_lab.py:
+    e426d96243b96f7e531473dae95cbd8d8e815b9ce62daf5315c63c6e3ff60ada
+  test_main.py:
+    9ddf03c9f874597255ba987450adc2b1774881a41852460fd8837a742ce8aa32
+
+Canlı Binance fixed-profile benchmark:
+  Çalıştırılmadı.
+
+Temiz paket kabulü:
+  sha256sum -c SHA256SUMS.txt
+  python3 -m unittest -v

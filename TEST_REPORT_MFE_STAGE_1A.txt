@@ -1,0 +1,37 @@
+ParmTrade MFE Stage 1A Test Report
+==================================
+
+Kapsam:
+- Stage 20 EVALUATION_ONLY candidate variant evaluation
+- Source artifact immutability
+- Shared outcome candle cache reuse
+- Backward compatibility (candidate artifacts absent)
+- Candidate threshold boundary regressions
+- Variant continuity grace / expire / re-entry
+
+Candidate-specific tests:
+29 / 29 PASS
+
+Full regression suite:
+473 / 473 PASS
+
+Öne çıkan doğrulamalar:
+- SCAN_ONLY source candidate 4h outcome: PENDING
+- SCAN_ONLY source candidate 4h excursion: PENDING
+- EVALUATION_ONLY output üç variant 4h outcome: EVALUATED
+- EVALUATION_ONLY output üç variant 4h MFE/MAE: EVALUATED
+- signalId/signalPrice/signalTimeMs korunuyor
+- parent baseline lineage korunuyor
+- source candidate artifact hash'leri değişmiyor
+- candidate var/yok outcome candle fetch sayısı eşit
+- legacy lifecycle ve snapshot outputs candidate evaluation ile değişmiyor
+- candidate artifactsiz source run eski output sözleşmesini koruyor
+- tekrar evaluation duplicate candidate signalId üretmiyor
+- 1.49 / 1.99 / 9.00 threshold boundary testleri geçiyor
+- variant own grace sonrası EXPIRED ve baseline devam ederken re-NEW geçiyor
+
+Komut:
+python3 -m unittest discover -v
+
+Sonuç:
+OK

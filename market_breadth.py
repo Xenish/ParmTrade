@@ -1,0 +1,1972 @@
+"""Point-in-time Binance Futures breadth research for an existing backtest run.
+
+The module is intentionally separate from the scanner decision path.  It enriches
+completed baseline candidate lifecycles with market-wide values that were known at
+the signal timestamp, then evaluates the MFE >= 1% hypothesis.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import hashlib
+import json
+import math
+import os
+import statistics
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+import requests
+
+
+FUTURES_BASE_URL = "https://fapi.binance.com"
+SPOT_BASE_URL = "https://api.binance.com"
+FIFTEEN_MINUTES_MS = 15 * 60_000
+RVOL_LOOKBACK = 20
+VOLUME_24H_CANDLES = 96
+MIN_QUOTE_VOLUME_24H = 10_000_000.0
+OI_SAMPLES_1H = 5
+OI_DIRECTION_FLAT_EPSILON_PCT = 1e-9
+SL3_STOP_DISTANCE_PCT = 3.0
+EXCLUDED_SYMBOLS = frozenset({"GAIBUSDT"})
+ANALYSIS_VERSION = "2.4"
+CACHE_SCHEMA_VERSION = "2.0"
+FETCH_PAGE_LIMIT = 500
+
+
+def _finite(value: Any) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _median(values: Iterable[float | None]) -> float | None:
+    clean = [value for value in values if value is not None and math.isfinite(value)]
+    return statistics.median(clean) if clean else None
+
+
+def _iqr(values: Iterable[float | None]) -> float | None:
+    clean = sorted(value for value in values if value is not None and math.isfinite(value))
+    if len(clean) < 2:
+        return None
+    quartiles = statistics.quantiles(clean, n=4, method="inclusive")
+    return quartiles[2] - quartiles[0]
+
+
+def _change_pct(latest: float | None, earlier: float | None) -> float | None:
+    if latest is None or earlier in (None, 0):
+        return None
+    return (latest / earlier - 1.0) * 100.0
+
+
+def _pct(numerator: int, denominator: int) -> float | None:
+    return numerator / denominator * 100.0 if denominator else None
+
+
+def _iso_ms(timestamp_ms: int) -> str:
+    return datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc).isoformat()
+
+
+class BinanceReader:
+    def __init__(self, timeout: float = 20.0, retries: int = 4):
+        self.timeout = timeout
+        self.retries = retries
+        self._local = threading.local()
+
+    def _session(self) -> requests.Session:
+        session = getattr(self._local, "session", None)
+        if session is None:
+            session = requests.Session()
+            session.headers["User-Agent"] = "ParmTrade-market-breadth/1.0"
+            self._local.session = session
+        return session
+
+    def get(
+        self, path: str, params: dict[str, Any] | None = None, *,
+        base_url: str = FUTURES_BASE_URL,
+    ) -> Any:
+        last_error: Exception | None = None
+        for attempt in range(self.retries):
+            try:
+                response = self._session().get(
+                    base_url + path, params=params or {}, timeout=self.timeout
+                )
+                if response.status_code in {418, 429} or response.status_code >= 500:
+                    raise RuntimeError(
+                        f"Binance HTTP {response.status_code}: {response.text[:200]}"
+                    )
+                response.raise_for_status()
+                return response.json()
+            except (requests.RequestException, RuntimeError, ValueError) as error:
+                last_error = error
+                if attempt + 1 < self.retries:
+                    time.sleep(min(8.0, 0.5 * (2**attempt)))
+        raise RuntimeError(str(last_error) if last_error else "Binance request failed")
+
+
+def load_run_bounds(run_dir: Path) -> tuple[int, int, int]:
+    metadata = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf-8"))
+    start = int(datetime.fromisoformat(metadata["effectiveFromUtc"]).timestamp() * 1000)
+    end = int(datetime.fromisoformat(metadata["effectiveToUtc"]).timestamp() * 1000)
+    step = int(metadata["stepMinutes"]) * 60_000
+    if step != FIFTEEN_MINUTES_MS:
+        raise ValueError("Bu analiz yalnızca 15m backtest noktalarını destekliyor.")
+    return start, end, step
+
+
+def load_baseline_candidates(
+    run_dir: Path, lifecycle_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    path = lifecycle_path or (
+        run_dir / "candidate_variants" / "PRICE_1H_MIN_1_5" / "lifecycle_history.json"
+    )
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    records = []
+    for signal in payload.get("signals", []):
+        snapshot = signal.get("initialSnapshot") or {}
+        excursion = (signal.get("excursions") or {}).get("4h") or {}
+        mfe = _finite(excursion.get("mfePct")) if excursion.get("status") == "EVALUATED" else None
+        record = {
+            "variantLifecycleId": signal.get("signalId"),
+            "symbol": signal.get("symbol"),
+            "signalTimeMs": int(signal["signalTimeMs"]),
+            "signalTimeUtc": signal.get("signalTimeUtc") or _iso_ms(int(signal["signalTimeMs"])),
+            "candidatePriceChange1hPct": _finite(snapshot.get("priceChange1hPct")),
+            "candidateRvol15m": _finite(snapshot.get("relativeVolume15m")),
+            "candidateOiChange1hPct": _finite(snapshot.get("openInterestChange1hPct")),
+            "candidateNormalizedMove1h": _finite(snapshot.get("normalizedMove1h")),
+            "signalPrice": _finite(signal.get("signalPrice")),
+            "atr14_1h": _finite(snapshot.get("atr14_1h")),
+            "mfe4hPct": mfe,
+            "mfe1Hit": None if mfe is None else mfe >= 1.0,
+        }
+        record.update(momentum_features_from_observation_window(
+            snapshot.get("breakoutObservationWindow") or [], int(signal["signalTimeMs"])
+        ))
+        records.append(record)
+    return records
+
+
+def momentum_features_from_observation_window(
+    observations: list[dict[str, Any]], signal_time_ms: int,
+) -> dict[str, float | str | None]:
+    """Derive entry-time momentum segments from the untouched snapshot candles."""
+    visible = [
+        row for row in observations
+        if isinstance(row, dict)
+        and int(row.get("closeTime", signal_time_ms)) < signal_time_ms
+    ]
+    required_times = [
+        signal_time_ms - 1 - offset * FIFTEEN_MINUTES_MS for offset in range(4, -1, -1)
+    ]
+    rows_by_time: dict[int, list[dict[str, Any]]] = {}
+    for row in visible:
+        rows_by_time.setdefault(int(row["closeTime"]), []).append(row)
+    required_rows = [
+        rows_by_time.get(close_time, []) for close_time in required_times
+    ]
+    complete = all(
+        len(rows) == 1 and _finite(rows[0].get("close")) is not None
+        for rows in required_rows
+    )
+    closes = [
+        _finite(rows[0].get("close")) for rows in required_rows
+    ] if complete else []
+    output: dict[str, float | str | None] = {
+        "momentumDataQuality": "COMPLETE" if complete else "UNAVAILABLE"
+    }
+    for bars, label in ((1, "return_0_15"), (2, "return_0_30"),
+                        (3, "return_0_45"), (4, "return_0_60")):
+        output[label] = _change_pct(closes[-1], closes[-1 - bars]) if len(closes) > bars else None
+    segments = []
+    for offset in range(4):
+        latest_index = -1 - offset
+        prior_index = -2 - offset
+        segments.append(
+            _change_pct(closes[latest_index], closes[prior_index])
+            if len(closes) >= offset + 2 else None
+        )
+    for label, value in zip(("R0_15", "R15_30", "R30_45", "R45_60"), segments):
+        output[label] = value
+    output["acceleration15"] = (
+        segments[0] - segments[1]
+        if segments[0] is not None and segments[1] is not None else None
+    )
+    recent30 = output["return_0_30"]
+    prior30 = (
+        _change_pct(closes[-3], closes[-5]) if len(closes) >= 5 else None
+    )
+    output["recent30Return"] = recent30
+    output["prior30Return"] = prior30
+    output["acceleration30"] = (
+        recent30 - prior30 if recent30 is not None and prior30 is not None else None
+    )
+    return output
+
+
+def eligible_contracts(
+    exchange_info: dict[str, Any], start_ms: int, end_ms: int
+) -> dict[str, tuple[int, int | None]]:
+    contracts = {}
+    for item in exchange_info.get("symbols", []):
+        symbol = item.get("symbol")
+        onboard = int(item.get("onboardDate") or 0)
+        delivery = int(item["deliveryDate"]) if item.get("deliveryDate") else None
+        if (
+            item.get("contractType") == "PERPETUAL"
+            and item.get("quoteAsset") == "USDT"
+            and item.get("marginAsset") == "USDT"
+            and symbol not in EXCLUDED_SYMBOLS
+            and onboard <= end_ms
+            and (delivery is None or start_ms < delivery)
+        ):
+            contracts[symbol] = (onboard, delivery)
+    return dict(sorted(contracts.items()))
+
+
+def update_historical_universe_registry(
+    exchange_info: dict[str, Any], existing: list[dict[str, Any]] | None = None,
+    *, observed_at_ms: int | None = None,
+) -> list[dict[str, Any]]:
+    """Merge today's catalog without deleting contracts absent from it.
+
+    Keeping absent/delisted records is what lets future runs construct the
+    universe as-of T instead of applying today's survivorship-biased catalog.
+    """
+    observed_at_ms = int(observed_at_ms or time.time() * 1000)
+    registry = [dict(row) for row in (existing or [])]
+    by_contract = {
+        (
+            str(row.get("symbol") or ""), int(row.get("onboardDate") or 0),
+            str(row.get("contractType") or ""),
+        ): row
+        for row in registry
+    }
+    for item in exchange_info.get("symbols", []):
+        if item.get("quoteAsset") != "USDT" or item.get("marginAsset") != "USDT":
+            continue
+        symbol = str(item.get("symbol") or "")
+        if not symbol or symbol in EXCLUDED_SYMBOLS:
+            continue
+        onboard = int(item.get("onboardDate") or 0)
+        contract_type = str(item.get("contractType") or "")
+        delivery = int(item.get("deliveryDate") or 0) or None
+        identity = (symbol, onboard, contract_type)
+        record = by_contract.get(identity)
+        if record is None:
+            record = {}
+            registry.append(record)
+            by_contract[identity] = record
+        intervals = [dict(value) for value in record.get("statusIntervals", [])]
+        current_status = item.get("status")
+        if not intervals:
+            intervals.append({
+                "fromMs": observed_at_ms, "toMs": None, "status": current_status,
+                "source": "EXCHANGE_INFO_OBSERVATION",
+            })
+        elif intervals[-1].get("status") != current_status:
+            intervals[-1]["toMs"] = observed_at_ms
+            intervals.append({
+                "fromMs": observed_at_ms, "toMs": None, "status": current_status,
+                "source": "EXCHANGE_INFO_OBSERVATION",
+            })
+        record.update({
+            "symbol": symbol,
+            "onboardDate": onboard,
+            "deliveryDate": delivery,
+            "contractType": contract_type,
+            "status": current_status,
+            "statusInterval": {
+                "fromMs": onboard, "toMs": delivery,
+            },
+            "statusIntervals": intervals,
+            "lastObservedAtMs": observed_at_ms,
+        })
+    return sorted(
+        registry,
+        key=lambda row: (
+            str(row.get("symbol") or ""), int(row.get("onboardDate") or 0),
+            str(row.get("contractType") or ""),
+        ),
+    )
+
+
+def contract_windows_from_registry(
+    registry: list[dict[str, Any]], start_ms: int, end_ms: int,
+) -> dict[str, list[tuple[int, int | None]]]:
+    windows: dict[str, list[tuple[int, int | None]]] = {}
+    for row in registry:
+        onboard = int(row.get("onboardDate") or 0)
+        delivery = int(row["deliveryDate"]) if row.get("deliveryDate") else None
+        if (
+            row.get("contractType") == "PERPETUAL"
+            and onboard <= end_ms
+            and (delivery is None or start_ms < delivery)
+            and row.get("symbol") not in EXCLUDED_SYMBOLS
+        ):
+            windows.setdefault(str(row["symbol"]), []).append((onboard, delivery))
+    return {
+        symbol: sorted(values, key=lambda value: value[0])
+        for symbol, values in sorted(windows.items())
+    }
+
+
+def _read_gzip_json(path: Path) -> Any:
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _write_gzip_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    try:
+        with gzip.open(temporary, "wt", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+        with temporary.open("rb") as handle:
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        _fsync_directory(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _fsync_directory(path: Path) -> None:
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _cache_contract(
+    *, kind: str, symbol: str, request_symbol: str, start_ms: int, end_ms: int,
+    include_oi: bool | None = None,
+) -> dict[str, Any]:
+    contract = {
+        "schemaVersion": CACHE_SCHEMA_VERSION,
+        "kind": kind,
+        "symbol": symbol,
+        "requestSymbol": request_symbol,
+        "requestedStartMs": int(start_ms),
+        "requestedEndMs": int(end_ms),
+        "warmupStartMs": int(start_ms - (VOLUME_24H_CANDLES + 5) * FIFTEEN_MINUTES_MS),
+        "complete": True,
+    }
+    if include_oi is not None:
+        contract["includeOi"] = bool(include_oi)
+    return contract
+
+
+def _load_compatible_cache(path: Path, expected: dict[str, Any]) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    try:
+        cached = _read_gzip_json(path)
+    except (OSError, EOFError, ValueError, TypeError):
+        return None
+    if not isinstance(cached, dict):
+        return None
+    metadata = cached.get("metadata")
+    if not isinstance(metadata, dict):
+        return None
+    if any(metadata.get(key) != value for key, value in expected.items()):
+        return None
+    record_key = "klines" if expected["kind"] == "futures" else "records"
+    records = cached.get(record_key)
+    if not isinstance(records, list):
+        return None
+    try:
+        timestamps = [
+            int(row[0])
+            if expected["kind"] in {"futures", "spot"}
+            else int(row["timestamp"])
+            for row in records
+        ]
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+    if len(timestamps) != len(set(timestamps)):
+        return None
+    lower = int(expected["warmupStartMs"])
+    upper = int(expected["requestedEndMs"])
+    if any(
+        timestamp < lower
+        or (timestamp >= upper if expected["kind"] in {"futures", "spot"} else timestamp > upper)
+        for timestamp in timestamps
+    ):
+        return None
+    if expected.get("includeOi"):
+        oi_records = cached.get("oi")
+        if not isinstance(oi_records, list):
+            return None
+    return cached
+
+
+def _deduplicate_records(records: list, timestamp) -> list:
+    by_timestamp = {int(timestamp(record)): record for record in records}
+    return [by_timestamp[key] for key in sorted(by_timestamp)]
+
+
+def _fetch_paginated_klines(
+    reader: BinanceReader, *, path: str, symbol: str, start_ms: int, end_ms: int,
+    base_url: str = FUTURES_BASE_URL,
+) -> list:
+    records: list = []
+    cursor = int(start_ms)
+    last_allowed_open = int(end_ms) - 1
+    while cursor <= last_allowed_open:
+        page = reader.get(path, {
+            "symbol": symbol, "interval": "15m", "startTime": cursor,
+            "endTime": last_allowed_open, "limit": FETCH_PAGE_LIMIT,
+        }, base_url=base_url)
+        if not isinstance(page, list):
+            raise RuntimeError("Unexpected Binance kline payload")
+        if not page:
+            break
+        valid_page = [
+            row for row in page
+            if isinstance(row, list) and len(row) >= 7
+            and start_ms <= int(row[0]) < end_ms
+            and int(row[6]) < end_ms
+        ]
+        if not valid_page:
+            raise RuntimeError("Binance kline pagination did not return an in-range row")
+        records.extend(valid_page)
+        next_cursor = max(int(row[0]) for row in valid_page) + FIFTEEN_MINUTES_MS
+        if next_cursor <= cursor:
+            raise RuntimeError("Binance kline pagination did not advance")
+        cursor = next_cursor
+    return _deduplicate_records(records, lambda row: row[0])
+
+
+def _fetch_paginated_oi(
+    reader: BinanceReader, *, symbol: str, start_ms: int, end_ms: int,
+) -> list:
+    records: list = []
+    cursor = int(start_ms)
+    while cursor <= end_ms:
+        page = reader.get("/futures/data/openInterestHist", {
+            "symbol": symbol, "period": "15m", "startTime": cursor,
+            "endTime": end_ms, "limit": FETCH_PAGE_LIMIT,
+        })
+        if not isinstance(page, list):
+            raise RuntimeError("Unexpected Binance OI payload")
+        if not page:
+            break
+        valid_page = [
+            row for row in page
+            if isinstance(row, dict) and row.get("timestamp") is not None
+            and start_ms <= int(row["timestamp"]) <= end_ms
+        ]
+        if not valid_page:
+            raise RuntimeError("Binance OI pagination did not return an in-range row")
+        records.extend(valid_page)
+        next_cursor = max(int(row["timestamp"]) for row in valid_page) + 1
+        if next_cursor <= cursor:
+            raise RuntimeError("Binance OI pagination did not advance")
+        cursor = next_cursor
+    return _deduplicate_records(records, lambda row: row["timestamp"])
+
+
+def fetch_symbol_history(
+    reader: BinanceReader,
+    cache_dir: Path,
+    symbol: str,
+    start_ms: int,
+    end_ms: int, *, fetch_oi: bool = True,
+) -> tuple[str, list, list, str | None]:
+    cache_path = cache_dir / f"{symbol}.json.gz"
+    contract = _cache_contract(
+        kind="futures", symbol=symbol, request_symbol=symbol,
+        start_ms=start_ms, end_ms=end_ms, include_oi=fetch_oi,
+    )
+    cached = _load_compatible_cache(cache_path, contract)
+    if cached is not None:
+        return symbol, cached.get("klines", []), cached.get("oi", []), None
+    warmup_start = int(contract["warmupStartMs"])
+    try:
+        klines = _fetch_paginated_klines(
+            reader, path="/fapi/v1/klines", symbol=symbol,
+            start_ms=warmup_start, end_ms=end_ms,
+        )
+        oi = _fetch_paginated_oi(
+            reader, symbol=symbol, start_ms=warmup_start, end_ms=end_ms,
+        ) if fetch_oi else []
+        _write_gzip_json(cache_path, {
+            "metadata": contract, "klines": klines, "oi": oi,
+        })
+        return symbol, klines, oi, None
+    except Exception as error:  # keep universe coverage explicit instead of aborting
+        return symbol, [], [], str(error)
+
+
+def fetch_aux_history(
+    reader: BinanceReader, cache_dir: Path, symbol: str, start_ms: int, end_ms: int,
+    *, kind: str, request_symbol: str | None = None,
+) -> tuple[str, list, str | None]:
+    cache_path = cache_dir / f"{symbol}.json.gz"
+    api_symbol = request_symbol or symbol
+    contract = _cache_contract(
+        kind=kind, symbol=symbol, request_symbol=api_symbol,
+        start_ms=start_ms, end_ms=end_ms,
+    )
+    cached = _load_compatible_cache(cache_path, contract)
+    if cached is not None:
+        records = cached.get("records", [])
+        return (
+            (symbol, records, None)
+            if records else
+            (symbol, [], "NO_RECORDS_IN_REQUESTED_RANGE")
+        )
+    warmup_start = int(contract["warmupStartMs"])
+    try:
+        if kind == "oi":
+            records = _fetch_paginated_oi(
+                reader, symbol=api_symbol, start_ms=warmup_start, end_ms=end_ms,
+            )
+        elif kind == "spot":
+            records = _fetch_paginated_klines(
+                reader, path="/api/v3/klines", symbol=api_symbol,
+                start_ms=warmup_start, end_ms=end_ms, base_url=SPOT_BASE_URL,
+            )
+        else:
+            raise ValueError(f"Unknown auxiliary history kind: {kind}")
+        if not isinstance(records, list):
+            raise RuntimeError("Unexpected Binance payload")
+        _write_gzip_json(cache_path, {"metadata": contract, "records": records})
+        return (
+            (symbol, records, None)
+            if records else
+            (symbol, [], "NO_RECORDS_IN_REQUESTED_RANGE")
+        )
+    except Exception as error:
+        return symbol, [], str(error)
+
+
+def symbol_point_metrics(
+    klines: list, oi_records: list, points: list[int]
+) -> dict[int, dict[str, Any]]:
+    """Build point-in-time raw/features without looking beyond ``point``.
+
+    Binance kline index 7 is quote volume and index 10 is taker-buy quote
+    volume.  Returns use closed candles only. OI changes use exact,
+    non-interpolated 15m samples.
+    """
+    candles = [row for row in klines if isinstance(row, list) and len(row) >= 8]
+    candle_by_open = {int(row[0]): row for row in candles}
+    oi_by_time = {
+        int(row["timestamp"]): _finite(row.get("sumOpenInterest"))
+        for row in oi_records
+        if isinstance(row, dict) and row.get("timestamp") is not None
+    }
+    result: dict[int, dict[str, Any]] = {}
+    for point in points:
+        expected_price_rows = [
+            candle_by_open.get(point - (offset + 1) * FIFTEEN_MINUTES_MS)
+            for offset in range(9)
+        ]
+        exact_price_window = all(
+            row is not None
+            and int(row[6]) == point - offset * FIFTEEN_MINUTES_MS - 1
+            and _finite(row[4]) is not None
+            for offset, row in enumerate(expected_price_rows[:5])
+        )
+        latest = expected_price_rows[0]
+        latest_close = _finite(latest[4]) if latest is not None else None
+        returns: dict[int, float | None] = {}
+        for bars in (1, 2, 3, 4):
+            earlier_row = expected_price_rows[bars]
+            earlier = _finite(earlier_row[4]) if earlier_row is not None else None
+            returns[bars] = _change_pct(latest_close, earlier)
+
+        character_rows = expected_price_rows[:9]
+        character_closes = [
+            _finite(row[4]) if row is not None else None for row in character_rows
+        ]
+        character_lows = [
+            _finite(row[3]) if row is not None else None for row in character_rows[:8]
+        ]
+        exact_character_window = all(
+            row is not None
+            and int(row[6]) == point - offset * FIFTEEN_MINUTES_MS - 1
+            and character_closes[offset] is not None
+            and character_closes[offset] > 0
+            for offset, row in enumerate(character_rows)
+        ) and all(low is not None and low > 0 for low in character_lows)
+        max_abs_15m_move_2h = None
+        recent_low = prior_low = recovery_pct = minutes_since_recent_low = None
+        recent_new_low = prior_low_reclaimed = None
+        if exact_character_window:
+            moves = [
+                abs(_change_pct(character_closes[index], character_closes[index + 1]))
+                for index in range(8)
+            ]
+            max_abs_15m_move_2h = max(moves)
+            recent_low = min(character_lows[:3])
+            prior_low = min(character_lows[3:8])
+            recent_new_low = recent_low < prior_low
+            recovery_pct = _change_pct(latest_close, recent_low)
+            latest_low_index = next(
+                index for index, low in enumerate(character_lows[:3])
+                if low == recent_low
+            )
+            minutes_since_recent_low = latest_low_index * 15
+            prior_low_reclaimed = bool(recent_new_low and latest_close > prior_low)
+
+        quote_volume = _finite(latest[7]) if latest is not None else None
+        baseline_rows = [
+            candle_by_open.get(point - offset * FIFTEEN_MINUTES_MS)
+            for offset in range(2, RVOL_LOOKBACK + 2)
+        ]
+        baseline_values = [
+            _finite(row[7]) if row is not None else None for row in baseline_rows
+        ]
+        rvol_baseline = None
+        if all(value is not None for value in baseline_values):
+            rvol_baseline = sum(baseline_values) / RVOL_LOOKBACK
+        rvol = (
+            quote_volume / rvol_baseline
+            if quote_volume is not None and rvol_baseline not in (None, 0) else None
+        )
+
+        volume_24h = None
+        # Match build_historical_ticker's 24 fully closed 1h candles while
+        # reusing the prefetched 15m series (no extra request per scan point).
+        last_closed_hour_boundary = point // (60 * 60_000) * (60 * 60_000)
+        hourly_end_open = last_closed_hour_boundary - FIFTEEN_MINUTES_MS
+        hourly_window = [
+            candle_by_open.get(hourly_end_open - offset * FIFTEEN_MINUTES_MS)
+            for offset in range(VOLUME_24H_CANDLES)
+        ]
+        hourly_volumes = [
+            _finite(row[7]) if row is not None else None for row in hourly_window
+        ]
+        if all(value is not None for value in hourly_volumes):
+            volume_24h = sum(hourly_volumes)
+
+        taker_buy = (
+            _finite(latest[10]) if latest is not None and len(latest) > 10 else None
+        )
+        taker_sell = (
+            quote_volume - taker_buy
+            if quote_volume is not None and taker_buy is not None else None
+        )
+        taker_total = (
+            taker_buy + taker_sell
+            if taker_buy is not None and taker_sell is not None else None
+        )
+        taker_share = taker_buy / taker_total * 100.0 if taker_total else None
+        taker_imbalance = (
+            (taker_buy - taker_sell) / taker_total if taker_total else None
+        )
+        taker_1h_rows = expected_price_rows[:4]
+        taker_1h_quote = [
+            _finite(row[7]) if row is not None else None for row in taker_1h_rows
+        ]
+        taker_1h_buy = [
+            _finite(row[10]) if row is not None and len(row) > 10 else None
+            for row in taker_1h_rows
+        ]
+        taker_share_1h = (
+            sum(taker_1h_buy) / sum(taker_1h_quote) * 100.0
+            if all(value is not None for value in taker_1h_quote + taker_1h_buy)
+            and sum(taker_1h_quote) > 0 else None
+        )
+
+        oi_level = oi_by_time.get(point)
+        oi_changes: dict[int, float | None] = {1: None, 2: None, 4: None}
+        for bars in oi_changes:
+            oi_changes[bars] = _change_pct(
+                oi_level, oi_by_time.get(point - bars * FIFTEEN_MINUTES_MS)
+            )
+        oi_required_values = [
+            oi_by_time.get(point - bars * FIFTEEN_MINUTES_MS)
+            for bars in (0, 1, 2, 4)
+        ]
+        oi_quality = (
+            "UNAVAILABLE" if not oi_by_time else
+            "COMPLETE" if all(value is not None for value in oi_required_values) else
+            "PARTIAL"
+        )
+        price_complete = (
+            exact_price_window
+            and all(returns[bars] is not None for bars in (1, 2, 3, 4))
+            and quote_volume is not None
+            and rvol is not None
+            and volume_24h is not None
+            and taker_buy is not None
+            and taker_sell is not None
+        )
+        quality_reasons = []
+        if not exact_price_window:
+            quality_reasons.append("PRICE_WINDOW_NOT_CONTIGUOUS_AT_CUTOFF")
+        if rvol is None:
+            quality_reasons.append("RVOL_WINDOW_INCOMPLETE")
+        if volume_24h is None:
+            quality_reasons.append("LIQUIDITY_WINDOW_INCOMPLETE")
+        if taker_buy is None or taker_sell is None:
+            quality_reasons.append("TAKER_DATA_INCOMPLETE")
+        if oi_quality == "PARTIAL":
+            quality_reasons.append("OI_WINDOW_NOT_CONTIGUOUS_AT_CUTOFF")
+        result[point] = {
+            "close": latest_close,
+            "return15mPct": returns[1],
+            "return30mPct": returns[2],
+            "return45mPct": returns[3],
+            "return1hPct": returns[4],
+            "priceChange15mPct": returns[1],
+            "priceChange30mPct": returns[2],
+            "priceChange45mPct": returns[3],
+            "maxAbs15mMove2hPct": max_abs_15m_move_2h,
+            "recentNewLow45m": recent_new_low,
+            "recentLowPrice45m": recent_low,
+            "priorLow75m": prior_low,
+            "recoveryFromRecentLowPct": recovery_pct,
+            "minutesSinceRecentLow": minutes_since_recent_low,
+            "priorLowReclaimed": prior_low_reclaimed,
+            "preSignalPriceCharacterQuality": (
+                "COMPLETE" if exact_character_window else "UNAVAILABLE"
+            ),
+            "quoteVolume24h": volume_24h,
+            "futuresQuoteVolume15m": quote_volume,
+            "rvolBaseline": rvol_baseline,
+            "rvol15m": rvol,
+            "openInterest": oi_level,
+            "oiChange15mPct": oi_changes[1],
+            "oiChange30mPct": oi_changes[2],
+            "oiChange1hPct": oi_changes[4],
+            "takerBuyQuote15m": taker_buy,
+            "takerSellQuote15m": taker_sell,
+            "takerBuyShare15mPct": taker_share,
+            "takerBuyShare1hPct": taker_share_1h,
+            "takerImbalance15m": taker_imbalance,
+            "priceDataQuality": "COMPLETE" if price_complete else "PARTIAL",
+            "oiDataQuality": oi_quality,
+            "dataQuality": "COMPLETE" if price_complete else "PARTIAL",
+            "dataQualityReasons": quality_reasons,
+            "latestClosed15mCloseTimeMs": int(latest[6]) if latest is not None else None,
+            "openInterestTimestampMs": point if oi_level is not None else None,
+            "featureCutoffTimeMs": point,
+        }
+    return result
+
+
+def _panel_row(
+    point: int, symbol: str, metric: dict[str, Any], *, active: bool, liquid: bool,
+    spot_metric: dict[str, Any] | None = None,
+    spot_pair_available: bool | None = None,
+) -> dict[str, Any]:
+    spot_metric = spot_metric or {}
+    futures_rvol = metric.get("rvol15m")
+    spot_rvol = spot_metric.get("rvol15m")
+    price_quality = metric.get("priceDataQuality", metric.get("dataQuality"))
+    oi_quality = metric.get("oiDataQuality", "UNAVAILABLE")
+    overall_quality = (
+        "COMPLETE"
+        if price_quality == "COMPLETE" and (not liquid or oi_quality == "COMPLETE")
+        else "PARTIAL"
+    )
+    quality_reasons = list(metric.get("dataQualityReasons") or [])
+    if liquid and oi_quality != "COMPLETE" and "OI_WINDOW_NOT_CONTIGUOUS_AT_CUTOFF" not in quality_reasons:
+        quality_reasons.append("OI_WINDOW_NOT_CONTIGUOUS_AT_CUTOFF")
+    row = {
+        "effectiveTimeMs": point,
+        "effectiveTimeUtc": _iso_ms(point),
+        "symbol": symbol,
+        "activeUniverseEligible": active,
+        "liquidUniverseEligible": liquid,
+        **metric,
+        "dataQuality": overall_quality,
+        "dataQualityReasons": quality_reasons,
+        "spotDataQuality": spot_metric.get("priceDataQuality", "UNAVAILABLE"),
+        "spotDataAvailable": spot_rvol is not None,
+        "spotPairAvailable": spot_pair_available,
+        "spotObservationAvailable": spot_rvol is not None,
+        "spotUnavailableReason": (
+            None if spot_rvol is not None else
+            "NO_SPOT_PAIR" if spot_pair_available is False else
+            "SPOT_OBSERVATION_UNAVAILABLE"
+        ),
+        "spotQuoteVolume15m": spot_metric.get("futuresQuoteVolume15m"),
+        "spotRvol15m": spot_rvol,
+        "spotReturn15mPct": spot_metric.get("return15mPct"),
+        "spotReturn30mPct": spot_metric.get("return30mPct"),
+        "spotReturn1hPct": spot_metric.get("return1hPct"),
+        "spotFuturesRvolSpread": (
+            spot_rvol - futures_rvol
+            if spot_rvol is not None and futures_rvol is not None else None
+        ),
+    }
+    # Canonical v2 shape; flat fields above remain useful for JSONL analytics and
+    # preserve compatibility with the original breadth research.
+    row.update({
+        "universe": {"active": active, "liquid": liquid},
+        "price": {
+            "close": metric.get("close"),
+            "return15m": metric.get("return15mPct"),
+            "return30m": metric.get("return30mPct"),
+            "return45m": metric.get("return45mPct"),
+            "return60m": metric.get("return1hPct"),
+        },
+        "volume": {
+            "quoteVolume24h": metric.get("quoteVolume24h"),
+            "futuresQuoteVolume15m": metric.get("futuresQuoteVolume15m"),
+            "rvolBaseline": metric.get("rvolBaseline"),
+            "rvol15m": futures_rvol,
+        },
+        "oi": {
+            "level": metric.get("openInterest"),
+            "change15mPct": metric.get("oiChange15mPct"),
+            "change30mPct": metric.get("oiChange30mPct"),
+            "change60mPct": metric.get("oiChange1hPct"),
+        },
+        "taker": {
+            "buyQuote15m": metric.get("takerBuyQuote15m"),
+            "sellQuote15m": metric.get("takerSellQuote15m"),
+            "buyShare15mPct": metric.get("takerBuyShare15mPct"),
+            "imbalance15m": metric.get("takerImbalance15m"),
+        },
+        "spot": {
+            "quoteVolume15m": spot_metric.get("futuresQuoteVolume15m"),
+            "rvol15m": spot_rvol,
+            "return15m": spot_metric.get("return15mPct"),
+        },
+    })
+    return row
+
+
+def build_market_panel(
+    histories: dict[str, tuple[list, list]], points: list[int],
+    contract_windows: dict[
+        str, tuple[int, int | None] | list[tuple[int, int | None]]
+    ] | None = None,
+    spot_histories: dict[str, list] | None = None,
+    spot_pair_symbols: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    per_symbol = {
+        symbol: symbol_point_metrics(klines, oi, points)
+        for symbol, (klines, oi) in histories.items()
+    }
+    per_spot = {
+        symbol: symbol_point_metrics(klines, [], points)
+        for symbol, klines in (spot_histories or {}).items()
+    }
+    panel = []
+    for point in points:
+        for symbol, metrics in per_symbol.items():
+            window = contract_windows.get(symbol) if contract_windows else None
+            windows = (
+                window if isinstance(window, list) else [window]
+            ) if window is not None else []
+            active = window is None or any(
+                value[0] <= point and (value[1] is None or point < value[1])
+                for value in windows
+            )
+            if not active:
+                continue
+            metric = metrics[point]
+            liquid = (
+                metric.get("quoteVolume24h") is not None
+                and metric["quoteVolume24h"] >= MIN_QUOTE_VOLUME_24H
+            )
+            panel.append(_panel_row(
+                point, symbol, metric, active=True, liquid=liquid,
+                spot_metric=per_spot.get(symbol, {}).get(point),
+                spot_pair_available=(
+                    None if spot_pair_symbols is None else symbol in spot_pair_symbols
+                ),
+            ))
+    return panel
+
+
+def _summary_for_universe(rows: list[dict[str, Any]], *, liquid: bool) -> dict[str, Any]:
+    eligible = [row for row in rows if row["liquidUniverseEligible"]] if liquid else rows
+    r15 = [_finite(row.get("return15mPct")) for row in eligible]
+    r60 = [_finite(row.get("return1hPct")) for row in eligible]
+    valid15 = [value for value in r15 if value is not None]
+    valid60 = [value for value in r60 if value is not None]
+    result = {
+        "symbolCount": len(eligible),
+        "price15mValidN": len(valid15),
+        "price1hValidN": len(valid60),
+        "pctPositive15m": _pct(sum(value > 0 for value in valid15), len(valid15)),
+        "pctPositive1h": _pct(sum(value > 0 for value in valid60), len(valid60)),
+        "pctAbove1Pct1h": _pct(sum(value > 1 for value in valid60), len(valid60)),
+        "medianReturn1h": _median(valid60),
+    }
+    if not liquid:
+        result.update({"medianReturn15m": _median(valid15), "return1hIQR": _iqr(valid60)})
+    else:
+        result.update({
+            "medianRvol15m": _median(_finite(row.get("rvol15m")) for row in eligible),
+            "medianOiChange1h": _median(_finite(row.get("oiChange1hPct")) for row in eligible),
+        })
+    return result
+
+
+def build_market_context_summary(panel: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for row in panel:
+        grouped.setdefault(int(row["effectiveTimeMs"]), []).append(row)
+    summaries = []
+    symbol_sets: dict[int, set[str]] = {}
+    returns_by_time: dict[int, dict[str, float]] = {}
+    for point in sorted(grouped):
+        rows = grouped[point]
+        by_symbol = {row["symbol"]: row for row in rows}
+        active = _summary_for_universe(rows, liquid=False)
+        liquid = _summary_for_universe(rows, liquid=True)
+        symbol_sets[point] = set(by_symbol)
+        returns_by_time[point] = {
+            symbol: value for symbol, row in by_symbol.items()
+            if (value := _finite(row.get("return1hPct"))) is not None
+        }
+        btc, eth = by_symbol.get("BTCUSDT", {}), by_symbol.get("ETHUSDT", {})
+        summaries.append({
+            "effectiveTimeMs": point, "effectiveTimeUtc": _iso_ms(point),
+            "btc": {
+                "return15m": btc.get("return15mPct"),
+                "return30m": btc.get("return30mPct"),
+                "return1h": btc.get("return1hPct"),
+                "return15mPct": btc.get("return15mPct"),
+                "return30mPct": btc.get("return30mPct"),
+                "return1hPct": btc.get("return1hPct"),
+            },
+            "eth": {
+                "return15m": eth.get("return15mPct"),
+                "return30m": eth.get("return30mPct"),
+                "return1h": eth.get("return1hPct"),
+                "return15mPct": eth.get("return15mPct"),
+                "return30mPct": eth.get("return30mPct"),
+                "return1hPct": eth.get("return1hPct"),
+            },
+            "activeUniverse": active, "liquidUniverse": liquid,
+        })
+    by_time = {row["effectiveTimeMs"]: row for row in summaries}
+    for row in summaries:
+        point = row["effectiveTimeMs"]
+        prior_point = point - 2 * FIFTEEN_MINUTES_MS
+        prior = by_time.get(prior_point)
+        current_breadth = row["activeUniverse"]["pctPositive1h"]
+        prior_breadth = prior["activeUniverse"]["pctPositive1h"] if prior else None
+        current_above = row["activeUniverse"]["pctAbove1Pct1h"]
+        prior_above = prior["activeUniverse"]["pctAbove1Pct1h"] if prior else None
+        row["breadthPositive1hDelta30m"] = (
+            current_breadth - prior_breadth
+            if current_breadth is not None and prior_breadth is not None else None
+        )
+        row["breadthAbove1PctDelta30m"] = (
+            current_above - prior_above
+            if current_above is not None and prior_above is not None else None
+        )
+        common = symbol_sets.get(point, set()) & symbol_sets.get(prior_point, set())
+        current_returns, prior_returns = returns_by_time.get(point, {}), returns_by_time.get(prior_point, {})
+        common = {symbol for symbol in common if symbol in current_returns and symbol in prior_returns}
+        row["breadthCommonUniverseN"] = len(common)
+        row["breadthPositive1hDelta30mCommonUniverse"] = (
+            _pct(sum(current_returns[symbol] > 0 for symbol in common), len(common))
+            - _pct(sum(prior_returns[symbol] > 0 for symbol in common), len(common))
+            if common else None
+        )
+    return summaries
+
+
+def build_market_timeline(
+    histories: dict[str, tuple[list, list]], points: list[int],
+    contract_windows: dict[
+        str, tuple[int, int | None] | list[tuple[int, int | None]]
+    ] | None = None,
+) -> list[dict[str, Any]]:
+    panel = build_market_panel(histories, points, contract_windows)
+    summaries = build_market_context_summary(panel)
+    panel_by_time: dict[int, list[dict[str, Any]]] = {}
+    for item in panel:
+        panel_by_time.setdefault(item["effectiveTimeMs"], []).append(item)
+    rows = []
+    for summary in summaries:
+        active = summary["activeUniverse"]
+        liquid = summary["liquidUniverse"]
+        point_rows = panel_by_time[summary["effectiveTimeMs"]]
+        rows.append({
+            **summary,
+            # v1 compatibility aliases. New consumers should use the nested contracts.
+            "universeSymbolCount": active["symbolCount"],
+            "priceCoverageCount": active["price1hValidN"],
+            "rvolCoverageCount": sum(row.get("rvol15m") is not None for row in point_rows),
+            "oiCoverageCount": sum(row.get("oiChange1hPct") is not None for row in point_rows),
+            "btcReturn15mPct": summary["btc"]["return15mPct"],
+            "btcReturn1hPct": summary["btc"]["return1hPct"],
+            "ethReturn15mPct": summary["eth"]["return15mPct"],
+            "ethReturn1hPct": summary["eth"]["return1hPct"],
+            "breadthPositivePct": active["pctPositive1h"],
+            "breadthAbove1Pct": active["pctAbove1Pct1h"],
+            "medianPriceChange1hPct": liquid["medianReturn1h"],
+            "medianRvol15m": liquid["medianRvol15m"],
+            "marketRvolUniverseCount": liquid["symbolCount"],
+            "marketRvolValidCount": sum(
+                row.get("rvol15m") is not None
+                for row in point_rows if row.get("liquidUniverseEligible")
+            ),
+            "medianOiChange1hPct": liquid["medianOiChange1h"],
+            "breadthAcceleration30mPctPoints": summary["breadthPositive1hDelta30m"],
+            "breadthAbove1Acceleration30mPctPoints": summary["breadthAbove1PctDelta30m"],
+        })
+    return rows
+
+
+def enrich_candidates(
+    candidates: list[dict[str, Any]], timeline: list[dict[str, Any]],
+    panel: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    by_time = {row["effectiveTimeMs"]: row for row in timeline}
+    result = []
+    market_fields = [
+        "btcReturn15mPct", "btcReturn1hPct", "ethReturn15mPct", "ethReturn1hPct",
+        "breadthPositivePct", "breadthAbove1Pct", "medianPriceChange1hPct",
+        "medianRvol15m", "medianOiChange1hPct", "breadthAcceleration30mPctPoints",
+        "breadthAbove1Acceleration30mPctPoints", "priceCoverageCount",
+        "rvolCoverageCount", "oiCoverageCount", "universeSymbolCount",
+        "marketRvolUniverseCount", "marketRvolValidCount",
+    ]
+    for candidate in candidates:
+        row = dict(candidate)
+        market = by_time.get(candidate["signalTimeMs"], {})
+        row.update({field: market.get(field) for field in market_fields})
+        row.update({
+            "marketMedianRvol15m": market.get("medianRvol15m"),
+            "marketUniverseCount": market.get("marketRvolUniverseCount"),
+            "marketRvolValidCount": market.get("marketRvolValidCount"),
+            "marketRvolCoveragePct": _pct(
+                int(market.get("marketRvolValidCount") or 0),
+                int(market.get("marketRvolUniverseCount") or 0),
+            ),
+        })
+        candidate_return = row.get("candidatePriceChange1hPct")
+        median_return = row.get("medianPriceChange1hPct")
+        row["candidateExcessReturn1hPctPoints"] = (
+            candidate_return - median_return
+            if candidate_return is not None and median_return is not None else None
+        )
+        acceleration = row.get("breadthAcceleration30mPctPoints")
+        row["breadthRegime"] = (
+            "UNAVAILABLE" if acceleration is None else
+            "EXPANDING" if acceleration > 0 else
+            "CONTRACTING" if acceleration < 0 else "FLAT"
+        )
+        if panel is not None:
+            row.update(candidate_cross_section_features(candidate, panel))
+            row.update(candidate_panel_acceleration_features(candidate, panel))
+            if row.get("candidatePriceChange1hPct") is None:
+                row["candidatePriceChange1hPct"] = row.get("candidateReturn1h")
+            row["candidateExcessReturn1hPctPoints"] = row.get("excessReturn1h")
+        row["preEntryContext"] = build_pre_entry_context(row)
+        result.append(row)
+    return result
+
+
+def build_pre_entry_context(row: dict[str, Any]) -> dict[str, Any]:
+    """Build the frozen signal-time H1-H3 feature contract."""
+    oi_now = _finite(row.get("openInterestT"))
+    oi_15m_ago = _finite(row.get("openInterestTMinus15"))
+    oi_30m_ago = _finite(row.get("openInterestTMinus30"))
+    oi_return_15m = _change_pct(oi_now, oi_15m_ago)
+    oi_return_15m_prior = _change_pct(oi_15m_ago, oi_30m_ago)
+    oi_acceleration_15 = (
+        oi_return_15m - oi_return_15m_prior
+        if oi_return_15m is not None and oi_return_15m_prior is not None else None
+    )
+    oi_direction = (
+        None if oi_return_15m is None else
+        "FLAT" if abs(oi_return_15m) <= OI_DIRECTION_FLAT_EPSILON_PCT else
+        "EXPANSION" if oi_return_15m > 0 else "CONTRACTION"
+    )
+    spot_now = _finite(row.get("spotRvol15mT"))
+    spot_15m_ago = _finite(row.get("spotRvol15mTMinus15"))
+    futures_now = _finite(row.get("rvol15mT"))
+    futures_15m_ago = _finite(row.get("rvol15mTMinus15"))
+    spot_pair_available = row.get("spotPairAvailable")
+    spot_observation_available = spot_now is not None
+    spread = _finite(row.get("spotFuturesRvolSpread"))
+    spread_delta = _finite(row.get("spotFuturesRvolSpreadDelta15"))
+    context_state = (
+        "SPOT_UNKNOWN"
+        if not spot_observation_available or spread_delta is None else
+        "SPOT_CONFIRMING" if spread_delta > 0 else "SPOT_NOT_CONFIRMING"
+    )
+    return {
+        "preEntryContextVersion": "1.0",
+        "featureCutoffTimeMs": row.get("signalTimeMs"),
+        "oiNow": oi_now,
+        "oi15mAgo": oi_15m_ago,
+        "oi30mAgo": oi_30m_ago,
+        "oiReturn15m": oi_return_15m,
+        "absOiReturn15m": abs(oi_return_15m) if oi_return_15m is not None else None,
+        "oiDirection": oi_direction,
+        "oiAcceleration15": oi_acceleration_15,
+        "spotRvol15mNow": spot_now,
+        "spotRvol15m15mAgo": spot_15m_ago,
+        "futuresRvol15mNow": futures_now,
+        "futuresRvol15m15mAgo": futures_15m_ago,
+        "spotFuturesRvolSpread": spread,
+        "spotFuturesRvolSpreadDelta15": spread_delta,
+        "spotPairAvailable": spot_pair_available,
+        "spotObservationAvailable": spot_observation_available,
+        "spotUnavailableReason": (
+            None if spot_observation_available else
+            "NO_SPOT_PAIR" if spot_pair_available is False else
+            "SPOT_OBSERVATION_UNAVAILABLE"
+        ),
+        "spotContextState": context_state,
+        "marketMedianRvol15m": _finite(row.get("marketMedianRvol15m")),
+        "rvolPercentile": _finite(row.get("rvolPercentile")),
+        "marketUniverseCount": row.get("marketUniverseCount"),
+        "marketRvolValidCount": row.get("marketRvolValidCount"),
+        "marketRvolCoveragePct": _finite(row.get("marketRvolCoveragePct")),
+        "recent30Return": _finite(row.get("recent30Return")),
+        "prior30Return": _finite(row.get("prior30Return")),
+        "acceleration30": _finite(row.get("acceleration30")),
+    }
+
+
+def enrich_lifecycle_pre_entry_context(
+    lifecycle_payload: dict[str, Any], candidates: list[dict[str, Any]],
+) -> tuple[dict[str, Any], int]:
+    """Return an additive lifecycle copy with H1-H3 bound to initialSnapshot."""
+    enriched = json.loads(json.dumps(lifecycle_payload, ensure_ascii=False))
+    by_signal_id = {
+        row.get("variantLifecycleId"): row.get("preEntryContext")
+        for row in candidates if row.get("variantLifecycleId")
+    }
+    bound = 0
+    for signal in enriched.get("signals", []):
+        context = by_signal_id.get(signal.get("signalId"))
+        if not isinstance(context, dict):
+            continue
+        snapshot = signal.setdefault("initialSnapshot", {})
+        snapshot["preEntryContext"] = context
+        snapshot.update(context)
+        bound += 1
+    return enriched, bound
+
+
+def _rank_percentile(
+    rows: list[dict[str, Any]], symbol: str, field: str,
+) -> tuple[int | None, float | None, int, int, float | None]:
+    universe_n = len(rows)
+    valid = [(row["symbol"], _finite(row.get(field))) for row in rows]
+    valid = [(name, value) for name, value in valid if value is not None]
+    valid_n = len(valid)
+    target = next((value for name, value in valid if name == symbol), None)
+    coverage = _pct(valid_n, universe_n)
+    if target is None:
+        return None, None, universe_n, valid_n, coverage
+    better = sum(value > target for _, value in valid)
+    equal = sum(value == target for _, value in valid)
+    rank = better + 1
+    # Inclusive empirical percentile; the strongest observation is 100.
+    percentile = (sum(value < target for _, value in valid) + equal) / valid_n * 100.0
+    return rank, percentile, universe_n, valid_n, coverage
+
+
+def candidate_cross_section_features(
+    candidate: dict[str, Any], panel: list[dict[str, Any]],
+) -> dict[str, Any]:
+    point = int(candidate["signalTimeMs"])
+    symbol = str(candidate.get("symbol") or "")
+    universe = [
+        row for row in panel
+        if int(row["effectiveTimeMs"]) == point and row.get("liquidUniverseEligible")
+    ]
+    definitions = (
+        ("return1hPct", "return1hRank", "priceChange1hPercentile"),
+        ("rvol15m", "rvolRank", "rvolPercentile"),
+        ("oiChange1hPct", "oiRank", "oiChange1hPercentile"),
+    )
+    output: dict[str, Any] = {"crossSectionN": len(universe)}
+    for field, rank_name, percentile_name in definitions:
+        rank, percentile, total, valid, coverage = _rank_percentile(universe, symbol, field)
+        output[rank_name] = rank
+        output[percentile_name] = percentile
+        output[f"{field}CrossSectionValidN"] = valid
+        output[f"{field}CrossSectionCoveragePct"] = coverage
+    output["crossSectionValidN"] = sum(
+        all(_finite(row.get(field)) is not None for field, _, _ in definitions)
+        for row in universe
+    )
+    output["crossSectionCoveragePct"] = _pct(output["crossSectionValidN"], len(universe))
+    market_return = _median(_finite(row.get("return1hPct")) for row in universe)
+    candidate_row = next((row for row in universe if row["symbol"] == symbol), None)
+    candidate_return = _finite(candidate_row.get("return1hPct")) if candidate_row else None
+    output["candidateReturn1h"] = candidate_return
+    output["excessReturn1h"] = (
+        candidate_return - market_return
+        if candidate_return is not None and market_return is not None else None
+    )
+    return output
+
+
+def candidate_panel_acceleration_features(
+    candidate: dict[str, Any], panel: list[dict[str, Any]],
+) -> dict[str, Any]:
+    point = int(candidate["signalTimeMs"])
+    symbol = str(candidate.get("symbol") or "")
+    by_time = {
+        int(row["effectiveTimeMs"]): row for row in panel if row["symbol"] == symbol
+    }
+    current = by_time.get(point, {})
+    prior15 = by_time.get(point - FIFTEEN_MINUTES_MS, {})
+    prior30 = by_time.get(point - 2 * FIFTEEN_MINUTES_MS, {})
+    prior45 = by_time.get(point - 3 * FIFTEEN_MINUTES_MS, {})
+    prior60 = by_time.get(point - 4 * FIFTEEN_MINUTES_MS, {})
+
+    def delta(field: str, prior: dict[str, Any]) -> float | None:
+        now, before = _finite(current.get(field)), _finite(prior.get(field))
+        return now - before if now is not None and before is not None else None
+
+    output = {
+        "rvolDelta15": delta("rvol15m", prior15),
+        "rvolDelta30": delta("rvol15m", prior30),
+        "rvolDelta15m": delta("rvol15m", prior15),
+        "rvolDelta30m": delta("rvol15m", prior30),
+        "oiDelta15m": delta("oiChange1hPct", prior15),
+        "oiDelta30m": delta("oiChange1hPct", prior30),
+        "takerBuyShareDelta15m": delta("takerBuyShare1hPct", prior15),
+        "takerBuyShareDelta30m": delta("takerBuyShare1hPct", prior30),
+        "takerAcceleration15": delta("takerImbalance15m", prior15),
+        "spotDataAvailable": current.get("spotDataAvailable") is True,
+        "spotPairAvailable": current.get("spotPairAvailable"),
+        "spotObservationAvailable": current.get("spotObservationAvailable") is True,
+        "spotUnavailableReason": current.get("spotUnavailableReason"),
+        "spotFuturesRvolSpread": _finite(current.get("spotFuturesRvolSpread")),
+        "spotFuturesRvolSpreadDelta15": delta("spotFuturesRvolSpread", prior15),
+    }
+    for field in (
+        "priceChange15mPct", "priceChange30mPct", "priceChange45mPct",
+        "maxAbs15mMove2hPct", "recentNewLow45m", "recentLowPrice45m",
+        "priorLow75m", "recoveryFromRecentLowPct", "minutesSinceRecentLow",
+        "priorLowReclaimed", "preSignalPriceCharacterQuality",
+    ):
+        output[field] = current.get(field)
+    output["momentum1hNow"] = _finite(current.get("return1hPct"))
+    output["momentum1h30mAgo"] = _finite(prior30.get("return1hPct"))
+    output["momentumDelta30m"] = (
+        output["momentum1hNow"] - output["momentum1h30mAgo"]
+        if output["momentum1hNow"] is not None
+        and output["momentum1h30mAgo"] is not None else None
+    )
+    output["spotToFuturesRvolRatio"] = (
+        _finite(current.get("spotRvol15m")) / _finite(current.get("rvol15m"))
+        if _finite(current.get("spotRvol15m")) is not None
+        and _finite(current.get("rvol15m")) not in (None, 0) else None
+    )
+    output["spotPriceChange15mPct"] = _finite(current.get("spotReturn15mPct"))
+    output["spotPriceChange30mPct"] = _finite(current.get("spotReturn30mPct"))
+    output["spotPriceChange1hPct"] = _finite(current.get("spotReturn1hPct"))
+    signal_price = _finite(candidate.get("signalPrice"))
+    atr14 = _finite(candidate.get("atr14_1h"))
+    output["recoveryFromRecentLowAtr"] = (
+        (signal_price - output["recentLowPrice45m"]) / atr14
+        if signal_price is not None and output["recentLowPrice45m"] is not None
+        and atr14 not in (None, 0) else None
+    )
+    output["stopDistancePct"] = SL3_STOP_DISTANCE_PCT
+    output["stopDistanceAtr"] = (
+        signal_price * SL3_STOP_DISTANCE_PCT / 100.0 / atr14
+        if signal_price is not None and atr14 not in (None, 0) else None
+    )
+    output["stopReferenceType"] = "FIXED_SIGNAL_PRICE_PCT_SL3"
+    # Derive non-overlapping OI returns only from exact panel levels.  A metric
+    # row can contain a precomputed change whose source row is absent from the
+    # eligible panel (for example at a contract's first eligible point); using
+    # it would make oi15mAgo=null disagree with a populated oiReturn15m.
+    oi_level_0 = _finite(current.get("openInterest"))
+    oi_level_15 = _finite(prior15.get("openInterest"))
+    oi_level_30 = _finite(prior30.get("openInterest"))
+    oi_level_45 = _finite(prior45.get("openInterest"))
+    oi_level_60 = _finite(prior60.get("openInterest"))
+    oi0 = _change_pct(oi_level_0, oi_level_15)
+    oi15_30 = _change_pct(oi_level_15, oi_level_30)
+    oi30_45 = _change_pct(oi_level_30, oi_level_45)
+    oi45_60 = _change_pct(oi_level_45, oi_level_60)
+    output["oiReturn_0_15"] = oi0
+    output["oiReturn_15_30"] = oi15_30
+    output["oiReturn_30_45"] = oi30_45
+    output["oiReturn_45_60"] = oi45_60
+    output["oiAcceleration15"] = (
+        oi0 - oi15_30 if oi0 is not None and oi15_30 is not None else None
+    )
+    output["absOiReturn15m"] = abs(oi0) if oi0 is not None else None
+    output["oiDirection"] = (
+        None if oi0 is None else
+        "FLAT" if abs(oi0) <= OI_DIRECTION_FLAT_EPSILON_PCT else
+        "EXPANSION" if oi0 > 0 else "CONTRACTION"
+    )
+    spread_delta = output["spotFuturesRvolSpreadDelta15"]
+    output["spotConfirmation"] = (
+        "SPOT_UNKNOWN"
+        if not output["spotDataAvailable"] or spread_delta is None else
+        "SPOT_CONFIRMING" if spread_delta > 0 else "SPOT_NOT_CONFIRMING"
+    )
+    # Preserve raw lag inputs in the candidate artifact for auditability.
+    for field in (
+        "futuresQuoteVolume15m", "rvolBaseline", "rvol15m", "openInterest",
+        "takerBuyQuote15m", "takerSellQuote15m", "takerImbalance15m",
+        "spotQuoteVolume15m", "spotRvol15m", "spotReturn15mPct",
+        "spotReturn30mPct", "spotReturn1hPct", "takerBuyShare15mPct",
+        "takerBuyShare1hPct",
+        "spotFuturesRvolSpread",
+    ):
+        for suffix, source in (
+            ("T", current), ("TMinus15", prior15), ("TMinus30", prior30),
+            ("TMinus45", prior45), ("TMinus60", prior60),
+        ):
+            output[f"{field}{suffix}"] = source.get(field)
+    return output
+
+
+def _group_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+    evaluated = [row for row in records if row.get("mfe1Hit") is not None]
+    hits = sum(bool(row["mfe1Hit"]) for row in evaluated)
+    mfes = [_finite(row.get("mfe4hPct")) for row in evaluated]
+    return {
+        "candidateCount": len(records),
+        "evaluatedCount": len(evaluated),
+        "mfe1HitCount": hits,
+        "mfe1HitRatePct": _pct(hits, len(evaluated)),
+        "medianMfe4hPct": _median(mfes),
+        "medianCandidateExcessReturn1hPctPoints": _median(
+            _finite(row.get("candidateExcessReturn1hPctPoints")) for row in evaluated
+        ),
+        "medianBreadthAcceleration30mPctPoints": _median(
+            _finite(row.get("breadthAcceleration30mPctPoints")) for row in evaluated
+        ),
+    }
+
+
+def _two_proportion_test(
+    left: dict[str, Any], right: dict[str, Any]
+) -> dict[str, Any]:
+    left_n = int(left["evaluatedCount"])
+    right_n = int(right["evaluatedCount"])
+    left_hits = int(left["mfe1HitCount"])
+    right_hits = int(right["mfe1HitCount"])
+    if not left_n or not right_n:
+        return {"status": "INSUFFICIENT_DATA"}
+    left_rate = left_hits / left_n
+    right_rate = right_hits / right_n
+    pooled = (left_hits + right_hits) / (left_n + right_n)
+    standard_error = math.sqrt(pooled * (1.0 - pooled) * (1.0 / left_n + 1.0 / right_n))
+    z_score = (left_rate - right_rate) / standard_error if standard_error else None
+    return {
+        "status": "EVALUATED" if z_score is not None else "ZERO_VARIANCE",
+        "leftGroup": "EXPANDING",
+        "rightGroup": "CONTRACTING",
+        "hitRateDifferencePctPoints": (left_rate - right_rate) * 100.0,
+        "zScore": z_score,
+        "pValueTwoSided": _normal_p_two_sided(z_score) if z_score is not None else None,
+    }
+
+
+def _normal_p_two_sided(z: float) -> float:
+    return math.erfc(abs(z) / math.sqrt(2.0))
+
+
+def _solve(matrix: list[list[float]], vector: list[float]) -> list[float]:
+    n = len(vector)
+    augmented = [matrix[i][:] + [vector[i]] for i in range(n)]
+    for column in range(n):
+        pivot = max(range(column, n), key=lambda row: abs(augmented[row][column]))
+        if abs(augmented[pivot][column]) < 1e-12:
+            raise ValueError("Singular matrix")
+        augmented[column], augmented[pivot] = augmented[pivot], augmented[column]
+        divisor = augmented[column][column]
+        augmented[column] = [value / divisor for value in augmented[column]]
+        for row in range(n):
+            if row == column:
+                continue
+            factor = augmented[row][column]
+            augmented[row] = [
+                augmented[row][index] - factor * augmented[column][index]
+                for index in range(n + 1)
+            ]
+    return [augmented[i][-1] for i in range(n)]
+
+
+def _inverse(matrix: list[list[float]]) -> list[list[float]]:
+    n = len(matrix)
+    columns = []
+    for index in range(n):
+        target = [1.0 if row == index else 0.0 for row in range(n)]
+        columns.append(_solve(matrix, target))
+    return [[columns[column][row] for column in range(n)] for row in range(n)]
+
+
+def logistic_regression(records: list[dict[str, Any]]) -> dict[str, Any]:
+    predictors = [
+        "candidatePriceChange1hPct", "candidateRvol15m", "candidateOiChange1hPct",
+        "btcReturn1hPct", "ethReturn1hPct", "breadthAcceleration30mPctPoints",
+    ]
+    usable = [
+        row for row in records
+        if row.get("mfe1Hit") is not None
+        and all(_finite(row.get(field)) is not None for field in predictors)
+    ]
+    if len(usable) < len(predictors) + 10:
+        return {"status": "INSUFFICIENT_DATA", "observationCount": len(usable)}
+    means = {field: statistics.mean(_finite(row[field]) for row in usable) for field in predictors}
+    deviations = {
+        field: statistics.pstdev(_finite(row[field]) for row in usable) for field in predictors
+    }
+    if any(value == 0 for value in deviations.values()):
+        return {"status": "ZERO_VARIANCE", "observationCount": len(usable)}
+    x = [[1.0] + [(_finite(row[field]) - means[field]) / deviations[field] for field in predictors]
+         for row in usable]
+    y = [1.0 if row["mfe1Hit"] else 0.0 for row in usable]
+    beta = [0.0] * (len(predictors) + 1)
+    hessian = None
+    for _ in range(100):
+        probabilities = []
+        for values in x:
+            linear = max(-30.0, min(30.0, sum(a * b for a, b in zip(values, beta))))
+            probabilities.append(1.0 / (1.0 + math.exp(-linear)))
+        size = len(beta)
+        gradient = [0.0] * size
+        hessian = [[0.0] * size for _ in range(size)]
+        for values, target, probability in zip(x, y, probabilities):
+            weight = max(probability * (1.0 - probability), 1e-8)
+            for i in range(size):
+                gradient[i] += values[i] * (target - probability)
+                for j in range(size):
+                    hessian[i][j] += values[i] * weight * values[j]
+        for index in range(size):
+            hessian[index][index] += 1e-8
+        delta = _solve(hessian, gradient)
+        beta = [value + change for value, change in zip(beta, delta)]
+        if max(abs(change) for change in delta) < 1e-8:
+            break
+    covariance = _inverse(hessian)
+    terms = {}
+    names = ["intercept"] + predictors
+    for index, name in enumerate(names):
+        standard_error = math.sqrt(max(0.0, covariance[index][index]))
+        z = beta[index] / standard_error if standard_error else None
+        terms[name] = {
+            "coefficientLogOddsPerSd": beta[index],
+            "oddsRatioPerSd": math.exp(max(-30.0, min(30.0, beta[index]))),
+            "standardError": standard_error,
+            "zScore": z,
+            "pValueTwoSided": _normal_p_two_sided(z) if z is not None else None,
+        }
+    return {
+        "status": "EVALUATED",
+        "observationCount": len(usable),
+        "outcome": "mfe4hPct >= 1",
+        "standardizedPredictors": predictors,
+        "terms": terms,
+        "caveat": "Exploratory ordinary-logit inference; overlapping signals are not cluster-adjusted.",
+    }
+
+
+def build_hypothesis_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
+    evaluated = [row for row in records if row.get("mfe1Hit") is not None]
+    excess_cutoff = _median(_finite(row.get("candidateExcessReturn1hPctPoints")) for row in evaluated)
+    regimes = {
+        regime: _group_summary([row for row in evaluated if row.get("breadthRegime") == regime])
+        for regime in ("EXPANDING", "CONTRACTING", "FLAT", "UNAVAILABLE")
+    }
+    high_momentum = [
+        row for row in evaluated
+        if excess_cutoff is not None
+        and _finite(row.get("candidateExcessReturn1hPctPoints")) is not None
+        and row["candidateExcessReturn1hPctPoints"] >= excess_cutoff
+    ]
+    intersections = {
+        regime: _group_summary([row for row in high_momentum if row.get("breadthRegime") == regime])
+        for regime in ("EXPANDING", "CONTRACTING", "FLAT")
+    }
+    expanding = regimes["EXPANDING"]["mfe1HitRatePct"]
+    contracting = regimes["CONTRACTING"]["mfe1HitRatePct"]
+    high_expanding = intersections["EXPANDING"]["mfe1HitRatePct"]
+    high_contracting = intersections["CONTRACTING"]["mfe1HitRatePct"]
+    return {
+        "analysisVersion": ANALYSIS_VERSION,
+        "primaryOutcome": "4h MFE >= 1%",
+        "breadthDefinition": "Percent of price-covered USDT perpetual symbols with 1h return > 0",
+        "breadthAccelerationDefinition": "current breadth minus breadth 30 minutes earlier, percentage points",
+        "candidateMomentumDefinitionForIntersection": (
+            "candidate 1h excess return at or above the sample median"
+        ),
+        "candidateMomentumMedianCutoffPctPoints": excess_cutoff,
+        "overall": _group_summary(evaluated),
+        "byBreadthRegime": regimes,
+        "highMomentumByBreadthRegime": intersections,
+        "expandingMinusContractingHitRatePctPoints": (
+            expanding - contracting if expanding is not None and contracting is not None else None
+        ),
+        "highMomentumExpandingMinusContractingHitRatePctPoints": (
+            high_expanding - high_contracting
+            if high_expanding is not None and high_contracting is not None else None
+        ),
+        "expandingVsContractingTwoProportionTest": _two_proportion_test(
+            regimes["EXPANDING"], regimes["CONTRACTING"]
+        ),
+        "highMomentumExpandingVsContractingTwoProportionTest": _two_proportion_test(
+            intersections["EXPANDING"], intersections["CONTRACTING"]
+        ),
+        "independenceLogit": logistic_regression(evaluated),
+    }
+
+
+@contextmanager
+def _atomic_text_file(path: Path, *, newline: str | None = None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    try:
+        with temporary.open("w", encoding="utf-8", newline=newline) as handle:
+            yield handle
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        _fsync_directory(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    with _atomic_text_file(path) as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2, allow_nan=False)
+        handle.write("\n")
+
+
+def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    with _atomic_text_file(path) as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+
+
+def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    if not rows:
+        with _atomic_text_file(path):
+            pass
+        return
+    with _atomic_text_file(path, newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def run_momentum_only(run_dir: Path) -> dict[str, Any]:
+    """Research #3 from saved snapshots; performs no API calls or backtest."""
+    run_dir = run_dir.resolve()
+    output_dir = run_dir / "research_market_context"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    candidates = load_baseline_candidates(run_dir, run_dir / "lifecycle_history.json")
+    _write_jsonl(output_dir / "candidate_momentum_features.jsonl", candidates)
+    complete = sum(row.get("momentumDataQuality") == "COMPLETE" for row in candidates)
+    result = {
+        "analysisVersion": ANALYSIS_VERSION,
+        "candidateCount": len(candidates),
+        "completeMomentumCount": complete,
+        "coveragePct": _pct(complete, len(candidates)),
+        "source": "initialSnapshot.breakoutObservationWindow",
+        "futureLeakagePolicy": "Only candles with closeTime < signalTimeMs are used",
+    }
+    _write_json(output_dir / "candidate_momentum_summary.json", result)
+    return result
+
+
+def build_data_quality_report(
+    panel: list[dict[str, Any]], context: list[dict[str, Any]],
+    candidates: list[dict[str, Any]], manifest: dict[str, Any],
+) -> dict[str, Any]:
+    liquid = [row for row in panel if row.get("liquidUniverseEligible")]
+
+    def coverage(rows: list[dict[str, Any]], fields: tuple[str, ...]) -> dict[str, Any]:
+        return {
+            field: {
+                "validN": sum(_finite(row.get(field)) is not None for row in rows),
+                "totalN": len(rows),
+                "coveragePct": _pct(
+                    sum(_finite(row.get(field)) is not None for row in rows), len(rows)
+                ),
+            }
+            for field in fields
+        }
+
+    price_partial_count = sum(
+        row.get("priceDataQuality") != "COMPLETE" for row in panel
+    )
+    liquid_partial_count = sum(
+        row.get("dataQuality") != "COMPLETE" for row in liquid
+    )
+    auxiliary_failure_count = sum(
+        len(values) for values in (manifest.get("auxiliaryFailures") or {}).values()
+    )
+    return {
+        "analysisVersion": ANALYSIS_VERSION,
+        "status": (
+            "COMPLETE"
+            if not manifest.get("failedSymbols")
+            and not auxiliary_failure_count
+            and not price_partial_count
+            and not liquid_partial_count
+            else "PARTIAL"
+        ),
+        "panelRowCount": len(panel),
+        "contextRowCount": len(context),
+        "candidateRowCount": len(candidates),
+        "pricePartialRowCount": price_partial_count,
+        "liquidPartialRowCount": liquid_partial_count,
+        "activePanelCoverage": coverage(panel, (
+            "return15mPct", "return30mPct", "return45mPct", "return1hPct",
+            "maxAbs15mMove2hPct", "recentLowPrice45m", "priorLow75m",
+            "recoveryFromRecentLowPct", "minutesSinceRecentLow",
+            "quoteVolume24h", "futuresQuoteVolume15m", "rvol15m",
+            "takerBuyQuote15m", "takerSellQuote15m", "takerBuyShare1hPct",
+            "takerImbalance15m",
+        )),
+        "liquidPanelCoverage": coverage(liquid, (
+            "return1hPct", "rvol15m", "openInterest", "oiChange15mPct",
+            "oiChange30mPct", "oiChange1hPct", "spotRvol15m",
+        )),
+        "contextCoverage": coverage(context, (
+            "breadthPositive1hDelta30m", "breadthAbove1PctDelta30m",
+            "breadthPositive1hDelta30mCommonUniverse",
+        )),
+        "candidateCoverage": coverage(candidates, (
+            "priceChange1hPercentile", "rvolPercentile", "oiChange1hPercentile",
+            "return1hRank", "rvolRank", "oiRank", "excessReturn1h",
+            "acceleration15", "acceleration30", "rvolDelta15", "rvolDelta30",
+            "momentum1h30mAgo", "momentumDelta30m", "oiDelta15m", "oiDelta30m",
+            "rvolDelta15m", "rvolDelta30m", "takerBuyShareDelta15m",
+            "takerBuyShareDelta30m", "spotToFuturesRvolRatio",
+            "recoveryFromRecentLowAtr", "stopDistanceAtr",
+            "oiAcceleration15", "takerAcceleration15",
+            "spotFuturesRvolSpreadDelta15",
+        )),
+        "noSpotPairSymbolCount": manifest.get("noSpotPairSymbolCount"),
+        "failedPriceSymbolCount": manifest.get("failedSymbolCount"),
+        "auxiliaryFailures": manifest.get("auxiliaryFailures"),
+        "notes": [
+            "OI is intentionally collected only for LIQUID_UNIVERSE symbols.",
+            "Spot fields are null when no exact Binance spot pair exists.",
+            "Feature coverage uses only values available at or before effectiveTimeMs.",
+        ],
+    }
+
+
+def run_analysis(
+    run_dir: Path, workers: int = 6, registry_path: Path | None = None,
+    shared_cache_dir: Path | None = None,
+) -> dict[str, Any]:
+    run_dir = run_dir.resolve()
+    output_dir = run_dir / "research_market_context"
+    cache_dir = (
+        shared_cache_dir.resolve() if shared_cache_dir is not None
+        else output_dir / "cache"
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(output_dir / "manifest.json", {
+        "analysisVersion": ANALYSIS_VERSION,
+        "status": "RUNNING",
+        "sourceRunDir": str(run_dir),
+        "startedAtUtc": datetime.now(timezone.utc).isoformat(),
+    })
+    start_ms, end_ms, step_ms = load_run_bounds(run_dir)
+    source_run_metadata = json.loads(
+        (run_dir / "run_metadata.json").read_text(encoding="utf-8")
+    )
+    points = list(range(start_ms, end_ms + 1, step_ms))
+    reader = BinanceReader()
+    exchange_info = reader.get("/fapi/v1/exchangeInfo")
+    registry_file = registry_path.resolve() if registry_path else output_dir / "historical_universe_registry.json"
+    existing_registry = (
+        json.loads(registry_file.read_text(encoding="utf-8"))
+        if registry_file.exists() else []
+    )
+    registry = update_historical_universe_registry(exchange_info, existing_registry)
+    contracts = contract_windows_from_registry(registry, start_ms, end_ms)
+    symbols = list(contracts)
+    histories: dict[str, tuple[list, list]] = {}
+    failures: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="market-breadth") as executor:
+        futures = {
+            executor.submit(
+                fetch_symbol_history, reader, cache_dir / "futures", symbol,
+                start_ms, end_ms, fetch_oi=False,
+            ): symbol
+            for symbol in symbols
+        }
+        for completed, future in enumerate(as_completed(futures), 1):
+            symbol, klines, oi, error = future.result()
+            if klines:
+                histories[symbol] = (klines, oi)
+            else:
+                histories[symbol] = ([], [])
+                failures[symbol] = error or "NO_KLINES"
+            if completed % 50 == 0 or completed == len(futures):
+                print(f"Market price fetch: {completed}/{len(futures)}", flush=True)
+
+    # Determine liquidity from the already-prefetched price panel. OI and spot are
+    # fetched only for symbols that are liquid at least once in the run.
+    price_panel = build_market_panel(histories, points, contracts)
+    liquid_symbols = sorted({
+        row["symbol"] for row in price_panel if row["liquidUniverseEligible"]
+    })
+    oi_histories: dict[str, list] = {}
+    spot_histories: dict[str, list] = {}
+    auxiliary_failures: dict[str, dict[str, str]] = {"oi": {}, "spot": {}}
+    spot_exchange_info = reader.get("/api/v3/exchangeInfo", base_url=SPOT_BASE_URL)
+    spot_catalog = {
+        item.get("symbol") for item in spot_exchange_info.get("symbols", [])
+        if item.get("status") == "TRADING"
+    }
+    spot_symbol_map = {
+        symbol: (
+            symbol if symbol in spot_catalog else
+            symbol[4:] if symbol.startswith("1000") and symbol[4:] in spot_catalog else
+            None
+        )
+        for symbol in liquid_symbols
+    }
+    no_spot_pair_symbols = sorted(
+        symbol for symbol, spot_symbol in spot_symbol_map.items() if spot_symbol is None
+    )
+    for kind, destination, requested_symbols in (
+        ("oi", oi_histories, {symbol: symbol for symbol in liquid_symbols}),
+        ("spot", spot_histories, {
+            symbol: spot_symbol for symbol, spot_symbol in spot_symbol_map.items()
+            if spot_symbol is not None
+        }),
+    ):
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"market-{kind}") as executor:
+            futures = {
+                executor.submit(
+                    fetch_aux_history, reader, cache_dir / kind, symbol,
+                    start_ms, end_ms, kind=kind, request_symbol=api_symbol,
+                ): symbol
+                for symbol, api_symbol in requested_symbols.items()
+            }
+            for future in as_completed(futures):
+                symbol, records, error = future.result()
+                if records:
+                    destination[symbol] = records
+                elif error:
+                    auxiliary_failures[kind][symbol] = error
+    histories = {
+        symbol: (klines, oi_histories.get(symbol, []))
+        for symbol, (klines, _) in histories.items()
+    }
+    # Four pre-run points are retained internally so T=start candidates and the
+    # first two breadth rows still have leak-free T-15/T-30/T-45/T-60 inputs.
+    feature_points = list(range(start_ms - 4 * FIFTEEN_MINUTES_MS,
+                                end_ms + 1, step_ms))
+    feature_panel = build_market_panel(
+        histories, feature_points, contracts, spot_histories,
+        spot_pair_symbols={
+            symbol for symbol, spot_symbol in spot_symbol_map.items()
+            if spot_symbol is not None
+        },
+    )
+    panel = [row for row in feature_panel if row["effectiveTimeMs"] >= start_ms]
+    context_summary = [
+        row for row in build_market_context_summary(feature_panel)
+        if row["effectiveTimeMs"] >= start_ms
+    ]
+    timeline = [
+        row for row in build_market_timeline(histories, feature_points, contracts)
+        if row["effectiveTimeMs"] >= start_ms
+    ]
+    lifecycle_source = run_dir / "lifecycle_history.json"
+    candidates = enrich_candidates(
+        load_baseline_candidates(run_dir, lifecycle_source), timeline, feature_panel
+    )
+    lifecycle_payload = json.loads(lifecycle_source.read_text(encoding="utf-8"))
+    enriched_lifecycle, bound_lifecycle_count = enrich_lifecycle_pre_entry_context(
+        lifecycle_payload, candidates
+    )
+    summary = build_hypothesis_summary(candidates)
+    manifest = {
+        "analysisVersion": ANALYSIS_VERSION,
+        "status": "RUNNING",
+        "sourceRunDir": str(run_dir),
+        "datasetId": source_run_metadata.get("datasetId"),
+        "datasetRole": source_run_metadata.get("datasetRole"),
+        "codeCommitSha": source_run_metadata.get("codeCommitSha"),
+        "workingTreeDirty": source_run_metadata.get("workingTreeDirty"),
+        "codeSourceHash": source_run_metadata.get("codeSourceHash"),
+        "configHash": source_run_metadata.get("configHash"),
+        "featureContractVersion": source_run_metadata.get("featureContractVersion"),
+        "preEntryContextVersion": "1.0",
+        "fromUtc": _iso_ms(start_ms),
+        "toUtc": _iso_ms(end_ms),
+        "stepMinutes": 15,
+        "pointCount": len(points),
+        "candidateSource": str(lifecycle_source),
+        "candidateCount": len(candidates),
+        "preEntryContextBoundLifecycleCount": bound_lifecycle_count,
+        "cacheSchemaVersion": CACHE_SCHEMA_VERSION,
+        "cacheRoot": str(cache_dir),
+        "cacheSharingPolicy": (
+            "EXPLICIT_SHARED_CACHE" if shared_cache_dir is not None
+            else "RUN_LOCAL_RESEARCH_CACHE"
+        ),
+        "catalogSymbolCount": len(symbols),
+        "activeUniversePolicy": "USDT-margined perpetual active as-of effectiveTimeMs",
+        "liquidUniversePolicy": "ACTIVE_UNIVERSE and trailing closed-candle quoteVolume24h >= 10,000,000 USDT",
+        "liquidEverSymbolCount": len(liquid_symbols),
+        "fetchedSymbolCount": len(histories) - len(failures),
+        "failedSymbolCount": len(failures),
+        "failedSymbols": failures,
+        "auxiliaryFailures": auxiliary_failures,
+        "noSpotPairSymbolCount": len(no_spot_pair_symbols),
+        "noSpotPairSymbols": no_spot_pair_symbols,
+        "spotSymbolAliases": {
+            symbol: spot_symbol for symbol, spot_symbol in spot_symbol_map.items()
+            if spot_symbol is not None and spot_symbol != symbol
+        },
+        "universePolicy": "Historical registry filtered point-in-time by onboardDate/deliveryDate; GAIBUSDT excluded",
+        "survivorshipPolicy": "Registry records absent from today's exchangeInfo are retained; completeness still depends on prior registry capture/import",
+        "timePolicy": "Exact contiguous closed-candle windows ending at point-1ms and exact OI samples at point; stale values are never carried forward",
+        "definitions": {
+            "return15mPct": "latest closed 15m close / prior close - 1",
+            "return30mPct": "latest closed 15m close / close two candles earlier - 1",
+            "return45mPct": "latest closed 15m close / close three candles earlier - 1",
+            "return1hPct": "latest closed 15m close / close four 15m candles earlier - 1",
+            "maxAbs15mMove2hPct": (
+                "maximum absolute close-to-close return across the latest eight "
+                "fully closed 15m candles"
+            ),
+            "recentLowPrice45m": "minimum low of the latest three fully closed 15m candles",
+            "priorLow75m": "minimum low of the preceding five fully closed 15m candles",
+            "minutesSinceRecentLow": (
+                "15m slot distance from candidate time; latest closed candle is zero"
+            ),
+            "momentumDelta30m": "momentum1hNow - momentum1h30mAgo",
+            "oiDelta30m": "oiChange1hPct(T) - oiChange1hPct(T-30m)",
+            "rvolDelta30m": "rvol15m(T) - rvol15m(T-30m)",
+            "takerBuyShareDelta30m": (
+                "takerBuyShare1hPct(T) - takerBuyShare1hPct(T-30m)"
+            ),
+            "spotToFuturesRvolRatio": "spotRvol15m / rvol15m when denominator is positive",
+            "recoveryFromRecentLowAtr": (
+                "(signalPrice - recentLowPrice45m) / initialSnapshot.atr14_1h"
+            ),
+            "stopDistanceAtr": (
+                "SL3 signal-close stop distance / initialSnapshot.atr14_1h"
+            ),
+            "stopReferenceType": "FIXED_SIGNAL_PRICE_PCT_SL3",
+            "rvol15m": "latest closed 15m quote volume / prior 20 closed candles mean",
+            "oiChange1hPct": "latest / exact sample 60m earlier - 1",
+            "absOiReturn15m": "absolute value of oiReturn_0_15, in percentage points",
+            "oiDirection": (
+                "EXPANSION above +1e-9 pct points, CONTRACTION below -1e-9 pct "
+                "points, otherwise FLAT"
+            ),
+            "spotDataAvailable": "true when spotRvol15m is calculable at candidate time",
+            "spotFuturesRvolSpread": "spotRvol15mT - rvol15mT",
+            "spotConfirmation": (
+                "SPOT_UNKNOWN when spot data or T-15 spread is unavailable; otherwise "
+                "SPOT_CONFIRMING when spread delta is positive, SPOT_NOT_CONFIRMING otherwise"
+            ),
+            "percentileUniverse": "LIQUID_UNIVERSE before price/RVOL/OI candidate thresholds",
+        },
+    }
+    panel_path = output_dir / "market_panel.jsonl"
+    context_path = output_dir / "market_context_summary.jsonl"
+    candidate_jsonl_path = output_dir / "candidate_context_features.jsonl"
+    candidate_csv_path = output_dir / "candidate_context_features.csv"
+    summary_path = output_dir / "hypothesis_summary.json"
+    quality_path = output_dir / "data_quality_report.json"
+    enriched_lifecycle_path = output_dir / "lifecycle_history_pre_entry_context.json"
+    _write_jsonl(panel_path, panel)
+    _write_jsonl(context_path, context_summary)
+    _write_jsonl(candidate_jsonl_path, candidates)
+    _write_csv(candidate_csv_path, candidates)
+    _write_json(summary_path, summary)
+    registry_file.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(registry_file, registry)
+    quality = build_data_quality_report(panel, context_summary, candidates, manifest)
+    manifest["status"] = quality["status"]
+    _write_json(quality_path, quality)
+    _write_json(enriched_lifecycle_path, enriched_lifecycle)
+    manifest["artifacts"] = {
+        path.name: {
+            "sha256": _sha256_file(path),
+            **({"rowCount": row_count} if row_count is not None else {}),
+        }
+        for path, row_count in (
+            (panel_path, len(panel)),
+            (context_path, len(context_summary)),
+            (candidate_jsonl_path, len(candidates)),
+            (candidate_csv_path, len(candidates)),
+            (summary_path, None),
+            (quality_path, None),
+            (enriched_lifecycle_path, bound_lifecycle_count),
+        )
+    }
+    manifest["universeRegistry"] = {
+        "path": str(registry_file),
+        "sha256": _sha256_file(registry_file),
+        "recordCount": len(registry),
+    }
+    # The manifest is the commit marker and is intentionally replaced last.
+    _write_json(output_dir / "manifest.json", manifest)
+    return {"manifest": manifest, "summary": summary}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Point-in-time Binance Futures market breadth analysis")
+    parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--universe-registry", type=Path)
+    parser.add_argument(
+        "--shared-cache-dir", type=Path,
+        help="Scanner/research süreçlerinin ortak kullandığı attested series cache kökü.",
+    )
+    parser.add_argument(
+        "--momentum-only", action="store_true",
+        help="Saved breakoutObservationWindow verisinden API/backtest olmadan momentum üretir.",
+    )
+    args = parser.parse_args()
+    if args.momentum_only:
+        print(json.dumps(run_momentum_only(args.run_dir), ensure_ascii=False, indent=2))
+        return
+    result = run_analysis(
+        args.run_dir, workers=max(1, min(args.workers, 12)),
+        registry_path=args.universe_registry,
+        shared_cache_dir=args.shared_cache_dir,
+    )
+    print(json.dumps(result["summary"], ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

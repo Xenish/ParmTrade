@@ -1,0 +1,82 @@
+{
+  "fixtureVersion": "post-entry-stage1-contract-v1",
+  "versions": {
+    "schemaVersion": "1.0",
+    "engineVersion": "1.0-shadow",
+    "researchMode": "SHADOW"
+  },
+  "config": {
+    "enabled": true,
+    "intervalMinutes": 15,
+    "horizonMinutes": 240,
+    "includeEntrySnapshot": true,
+    "sourceDirections": [
+      "LONG"
+    ]
+  },
+  "configHash": "1329cce0f5fbe85e2140430b185a765eb924884fbacd9b1948ab010823e8af7d",
+  "lifecyclePlan": {
+    "lifecycleId": "TESTUSDT-1785947400000",
+    "symbol": "TESTUSDT",
+    "sourceDirection": "LONG",
+    "entryTimeMs": 1785947400000,
+    "entryPrice": 100.0,
+    "endTimeMs": 1785961800000,
+    "plannedSnapshotCount": 17,
+    "plannedSnapshotTimesMs": [
+      1785947400000,
+      1785948300000,
+      1785949200000,
+      1785950100000,
+      1785951000000,
+      1785951900000,
+      1785952800000,
+      1785953700000,
+      1785954600000,
+      1785955500000,
+      1785956400000,
+      1785957300000,
+      1785958200000,
+      1785959100000,
+      1785960000000,
+      1785960900000,
+      1785961800000
+    ]
+  },
+  "entrySnapshotIdentity": {
+    "pathSnapshotId": "TESTUSDT-1785947400000:1785947400000",
+    "lifecycleId": "TESTUSDT-1785947400000",
+    "symbol": "TESTUSDT",
+    "sourceDirection": "LONG",
+    "entryTimeMs": 1785947400000,
+    "entryPrice": 100.0,
+    "analysisTimeMs": 1785947400000,
+    "minutesSinceEntry": 0,
+    "barsSinceEntry": 0,
+    "isEntrySnapshot": true
+  },
+  "middleSnapshotIdentity": {
+    "pathSnapshotId": "TESTUSDT-1785947400000:1785950100000",
+    "lifecycleId": "TESTUSDT-1785947400000",
+    "symbol": "TESTUSDT",
+    "sourceDirection": "LONG",
+    "entryTimeMs": 1785947400000,
+    "entryPrice": 100.0,
+    "analysisTimeMs": 1785950100000,
+    "minutesSinceEntry": 45,
+    "barsSinceEntry": 3,
+    "isEntrySnapshot": false
+  },
+  "lastSnapshotIdentity": {
+    "pathSnapshotId": "TESTUSDT-1785947400000:1785961800000",
+    "lifecycleId": "TESTUSDT-1785947400000",
+    "symbol": "TESTUSDT",
+    "sourceDirection": "LONG",
+    "entryTimeMs": 1785947400000,
+    "entryPrice": 100.0,
+    "analysisTimeMs": 1785961800000,
+    "minutesSinceEntry": 240,
+    "barsSinceEntry": 16,
+    "isEntrySnapshot": false
+  }
+}

@@ -1,0 +1,89 @@
+Post-Entry Stage 4 v1.4 / Stage 4D — Frozen Fixture Validation & Semantic Parity Fix
+===================================================================================
+
+Scope
+-----
+Fixture/test/package-only. Runtime collector/scanner modules are unchanged from Stage 4 v1.3.
+
+Source-tree regression
+----------------------
+Stage 0:                         9 / 9 PASS
+Stage 1:                        44 / 44 PASS
+Stage 2 feature core:           21 / 21 PASS
+Stage 2 integration:            29 / 29 PASS
+Stage 3 tracker:                20 / 20 PASS
+Stage 3 scheduler:              12 / 12 PASS
+Stage 3 state-store:             9 / 9 PASS
+Stage 3 regression:             12 / 12 PASS
+Stage 4 total:                  67 / 67 PASS
+------------------------------------------------------------
+Stage 0–4 targeted:            223 / 223 PASS
+unittest full project:         794 / 794 PASS
+python -m pytest:              840 passed + 252 subtests passed
+Python compile:                 72 / 72 PASS
+
+Stage 4D frozen fixture checks
+------------------------------
+PASS: 17 / 17 feature rows validate_post_entry_feature_record
+PASS: feature JSONL reopens via PostEntryFeatureArtifactStore + validator
+PASS: 16 / 16 raw MS rows validate_market_structure_raw_record
+PASS: raw MS JSONL reopens via PostEntryMarketStructureArtifactStore + validator
+PASS: every non-null marketStructureRef resolves to raw record
+PASS: compact summary == rebuild(raw MarketStructure)
+PASS: T0 bar.close == features.latestClose == analysisPrice == currentPrice
+PASS: T0 bar open/close times == feature signal candle open/close times
+PASS: tracker state COMPLETED with 17 / 17 completed snapshots
+
+Fixture revision
+----------------
+fixtureVersion: post-entry-stage4-example-v1.2
+
+post_entry_collection_progress.json
+72bde579f0e8640a233194703e60eef05e5440cf0835d6c83266e9611b106372  unchanged
+
+post_entry_collection_summary.json
+88adba1602748c4468857de0e7b5fcc5829b18ee1ac252c4458be5994e0f017a  changed
+
+post_entry_feature_path.jsonl
+7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c  changed
+
+post_entry_market_structure_raw.jsonl
+4043fb1cfed2be259191f86dba5dbef8eabd1bf987e9cabe21e4d87be69fdb31  unchanged
+
+post_entry_tracker_state.json
+9cdd6d4624a73f18342ad48de689dedf1c26fcc80ed9b5efc928c3beb02b041b  unchanged
+
+Frozen earlier-stage references
+-------------------------------
+Stage 0 semantic hash:
+dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d
+
+Stage 1 fixture SHA:
+08116b88f129fd27df70062a03c184f6354359d42e26622206d514a007e1a07a
+
+Stage 2 scanner parity fixture SHA:
+fa26dae347e1bb4dd0126f8e4b8aebfce2e618cd0b47b017d661375acd50ea9c
+
+Stage 3 tracker fixture SHA:
+8cecaca1d7d2becabb7859b2ddef4ea5067d84542306773b07cd09cdbe0126e8
+
+Runtime isolation
+-----------------
+PASS: main.py unchanged
+PASS: feature_snapshot.py unchanged
+PASS: post_entry_research/collector.py unchanged
+PASS: post_entry_research/eligibility.py unchanged
+PASS: post_entry_research/market_structure_snapshot.py unchanged
+PASS: post_entry_research/acquisition.py unchanged
+PASS: post_entry_research/artifacts.py unchanged
+PASS: tracker.py / scheduler.py unchanged
+PASS: MarketStructure / TP-SL / MFE / candidate variant runtime unchanged
+
+Packaging verification
+----------------------
+SHA256SUMS:                    472 / 472 PASS
+Stage 0–4 targeted:            223 / 223 PASS
+unittest full project:         794 / 794 PASS
+python -m pytest:              840 passed + 252 subtests passed
+Python compile:                 72 / 72 PASS
+Packaged fixture smoke:         17 / 17 feature rows + 16 / 16 raw MS rows PASS

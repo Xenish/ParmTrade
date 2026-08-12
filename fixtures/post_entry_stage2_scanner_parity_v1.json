@@ -1,0 +1,1562 @@
+{
+  "fixtureVersion": "post-entry-stage2-scanner-parity-v1",
+  "baseline": {
+    "stage0SemanticHash": "dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d",
+    "preRefactorMainSha256": "495be4fdaf5b677f81d15edbd1fd8cc9a0fa1423472cec9f42fa9f594d0f6930",
+    "stage1ContractSha256": "08116b88f129fd27df70062a03c184f6354359d42e26622206d514a007e1a07a",
+    "normalizedFields": [
+      "uncertainSymbols:set->sorted-list-for-json-only",
+      "summary.tickerStageDurationSeconds:omitted-nondeterministic-timing",
+      "summary.phase1StageDurationSeconds:omitted-nondeterministic-timing",
+      "summary.fundingStageDurationSeconds:omitted-nondeterministic-timing",
+      "summary.analysisStageDurationSeconds:omitted-nondeterministic-timing",
+      "stageDurations.tickerStageDurationSeconds:omitted-nondeterministic-timing",
+      "stageDurations.phase1StageDurationSeconds:omitted-nondeterministic-timing",
+      "stageDurations.fundingStageDurationSeconds:omitted-nondeterministic-timing",
+      "stageDurations.analysisStageDurationSeconds:omitted-nondeterministic-timing"
+    ]
+  },
+  "cases": {
+    "matchedComplete": {
+      "output": {
+        "analysisContext": {
+          "mode": "HISTORICAL",
+          "timezone": "UTC",
+          "requestedTimeUtc": "2026-08-05T16:30:00+00:00",
+          "effectiveTimeUtc": "2026-08-05T16:30:00+00:00",
+          "requestedTimeMs": 1785947400000,
+          "effectiveTimeMs": 1785947400000,
+          "serverTimeMs": 1785974400000
+        },
+        "summary": {
+          "activeSymbols": 1,
+          "matchedSymbols": 1,
+          "volumeCandidateSymbols": 1,
+          "watchSymbols": 0,
+          "confirmedSymbols": 1,
+          "phase1PassedSymbols": 1,
+          "preOiEligibleSymbols": 1,
+          "marketStructureAvailableSymbols": 0,
+          "marketStructurePartialSymbols": 0,
+          "marketStructureUnavailableSymbols": 1
+        },
+        "stageDurations": {},
+        "parallelExecution": {
+          "profileName": "CUSTOM",
+          "tickerWorkers": 2,
+          "phase1Workers": 2,
+          "fundingWorkers": 2,
+          "phase2Workers": 2,
+          "outcomeWorkers": 1,
+          "tpSlWorkers": 1,
+          "klineConcurrency": 8,
+          "fundingConcurrency": 4,
+          "oiConcurrency": 6,
+          "spotConcurrency": 4,
+          "outcomeKlineConcurrency": 4
+        },
+        "rejectionSummary": {},
+        "results": [
+          {
+            "symbol": "TESTUSDT",
+            "signalStatus": "CONFIRMED",
+            "score": 88,
+            "legacyScore": 88,
+            "lastPrice": 102.0,
+            "quoteVolume24h": 20000000.0,
+            "priceChange24hPct": 2.0,
+            "priceChange1hPct": 2.0,
+            "atrPct1h": 1,
+            "smaAtrPct1h": 1,
+            "atr14_1h": 1,
+            "smaAtr14_1h": 1,
+            "normalizedMove1h": 2.0,
+            "ema20_1h": 100,
+            "ema50_1h": 99,
+            "emaDistanceAtr": 2.0,
+            "trend1h": "BULLISH",
+            "relativeVolume15m": 3.0,
+            "rvolBasis": "LATEST_CANDLE",
+            "rvolCandleOpenTime": 26100000,
+            "breakoutCandleRvol15m": 3.0,
+            "breakoutCandleOpenTime": 26100000,
+            "takerBuyShare15mPct": 60.0,
+            "takerBuyShare1hPct": 60.0,
+            "cvdProxy1hQuote": 12.0,
+            "cvdDeltaRatio1hPct": 20.0,
+            "cvdDirection": "POSITIVE",
+            "takerDeltaDirection": "POSITIVE",
+            "openInterestChange1hPct": 10.0,
+            "openInterestOldest": 100.0,
+            "openInterestLatest": 110.0,
+            "openInterestValueOldest": 1000.0,
+            "openInterestValueLatest": 1100.0,
+            "openInterestLatestTimestamp": 27000000,
+            "openInterestCutoffTime": 27000000,
+            "openInterestWindowMinutes": 60.0,
+            "fundingRatePct": 0.0,
+            "excessVolatilityRisk": false,
+            "buyerAbsorptionRisk": false,
+            "leverageOnlyMove": false,
+            "breakout": true,
+            "breakoutLevel": 101.0,
+            "breakoutHolding": true,
+            "barsSinceBreakout": 0,
+            "breakoutFreshness": "FRESH_BREAKOUT",
+            "breakoutObservationWindow": [
+              {
+                "openTime": 0,
+                "closeTime": 899999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 900000,
+                "closeTime": 1799999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 1800000,
+                "closeTime": 2699999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 2700000,
+                "closeTime": 3599999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 3600000,
+                "closeTime": 4499999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 4500000,
+                "closeTime": 5399999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 5400000,
+                "closeTime": 6299999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 6300000,
+                "closeTime": 7199999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 7200000,
+                "closeTime": 8099999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 8100000,
+                "closeTime": 8999999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 9000000,
+                "closeTime": 9899999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 9900000,
+                "closeTime": 10799999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 10800000,
+                "closeTime": 11699999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 11700000,
+                "closeTime": 12599999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 12600000,
+                "closeTime": 13499999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 13500000,
+                "closeTime": 14399999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 14400000,
+                "closeTime": 15299999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 15300000,
+                "closeTime": 16199999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 16200000,
+                "closeTime": 17099999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 17100000,
+                "closeTime": 17999999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 18000000,
+                "closeTime": 18899999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 18900000,
+                "closeTime": 19799999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 19800000,
+                "closeTime": 20699999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 20700000,
+                "closeTime": 21599999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 21600000,
+                "closeTime": 22499999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 22500000,
+                "closeTime": 23399999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 23400000,
+                "closeTime": 24299999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 24300000,
+                "closeTime": 25199999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 25200000,
+                "closeTime": 26099999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 26100000,
+                "closeTime": 26999999,
+                "low": 99.0,
+                "close": 102.0
+              }
+            ],
+            "breakoutAttempts": [
+              {
+                "attemptId": "26100000-101",
+                "level": 101.0,
+                "breakoutCandleOpenTime": 26100000,
+                "breakoutCandleCloseTime": 26999999,
+                "status": "HOLDING",
+                "barsSinceBreakout": 0,
+                "firstFailureTime": null,
+                "retestCount": 0,
+                "retestCandleCloseTimes": []
+              }
+            ],
+            "initialVisibleBreakoutAttempt": {
+              "attemptId": "26100000-101",
+              "level": 101.0,
+              "breakoutCandleOpenTime": 26100000,
+              "breakoutCandleCloseTime": 26999999,
+              "status": "HOLDING",
+              "barsSinceBreakout": 0,
+              "firstFailureTime": null,
+              "retestCount": 0,
+              "retestCandleCloseTimes": []
+            },
+            "latestBreakoutAttempt": {
+              "attemptId": "26100000-101",
+              "level": 101.0,
+              "breakoutCandleOpenTime": 26100000,
+              "breakoutCandleCloseTime": 26999999,
+              "status": "HOLDING",
+              "barsSinceBreakout": 0,
+              "firstFailureTime": null,
+              "retestCount": 0,
+              "retestCandleCloseTimes": []
+            },
+            "initialBreakoutLevel": 101.0,
+            "latestBreakoutLevel": 101.0,
+            "initialSetupHolding": true,
+            "latestBreakoutAttemptHolding": true,
+            "breakoutAttemptCount": 1,
+            "retestCount": 0,
+            "breakoutExtensionAtr": 1.0,
+            "setupType": "BREAKOUT_NOW",
+            "spotSymbol": "TESTUSDT",
+            "spotRvol15m": 2.0,
+            "spotConfirmation": "STRONG",
+            "spotDataQuality": "AVAILABLE",
+            "oiDataAvailable": true,
+            "fundingDataAvailable": true,
+            "spotDataAvailable": true,
+            "timeAlignmentAvailable": true,
+            "positioningScenario": "FRESH_LONG_MOMENTUM",
+            "positioningScore": 18,
+            "signalPrice": 102.0,
+            "analysisPrice": 102.0,
+            "currentPrice": 102.0,
+            "dataQuality": "COMPLETE",
+            "dataSourceMode": "POINT_IN_TIME",
+            "historicalUniversePolicy": "CURRENT_CATALOG_FILTERED_BY_LISTING_DATES",
+            "signalCandleOpenTime": 26100000,
+            "signalCandleCloseTime": 26999999,
+            "signalDirection": "LONG",
+            "signalTimeMs": 27000000,
+            "signalTimeUtc": "1970-01-01T07:30:00+00:00",
+            "outcomes": {
+              "15m": {
+                "horizonMinutes": 15,
+                "dueTimeMs": 27900000,
+                "dueTimeUtc": "1970-01-01T07:45:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              },
+              "30m": {
+                "horizonMinutes": 30,
+                "dueTimeMs": 28800000,
+                "dueTimeUtc": "1970-01-01T08:00:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              },
+              "1h": {
+                "horizonMinutes": 60,
+                "dueTimeMs": 30600000,
+                "dueTimeUtc": "1970-01-01T08:30:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              },
+              "2h": {
+                "horizonMinutes": 120,
+                "dueTimeMs": 34200000,
+                "dueTimeUtc": "1970-01-01T09:30:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              },
+              "4h": {
+                "horizonMinutes": 240,
+                "dueTimeMs": 41400000,
+                "dueTimeUtc": "1970-01-01T11:30:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              }
+            },
+            "excursions": {
+              "1h": {
+                "status": "PENDING",
+                "mfePct": null,
+                "maePct": null,
+                "evaluatedAt": null
+              },
+              "4h": {
+                "status": "PENDING",
+                "mfePct": null,
+                "maePct": null,
+                "evaluatedAt": null
+              }
+            },
+            "outcomeSummary": {
+              "evaluatedHorizonCount": 0,
+              "positiveHorizonCount": 0,
+              "negativeOrFlatHorizonCount": 0,
+              "pendingHorizonCount": 5
+            },
+            "distanceFromSignalPct": 0,
+            "scoreBreakdown": {
+              "liquidity": 4,
+              "normalizedMomentum": 20,
+              "futuresRvol": 16,
+              "breakoutFreshness": 15,
+              "trend1h": 5,
+              "spotConfirmation": 10,
+              "positioning": 18,
+              "fundingModifier": 0,
+              "riskModifier": 0,
+              "rawScore": 88,
+              "maxPossibleScore": 95
+            },
+            "labels": [
+              "CONFIRMED",
+              "FRESH_BREAKOUT",
+              "FUNDING_NEUTRAL",
+              "FRESH_LONG_MOMENTUM",
+              "BULLISH_1H_TREND",
+              "SPOT_CONFIRMED",
+              "EXTENDED_FROM_BREAKOUT"
+            ],
+            "reasons": [
+              "1 saatlik hareket normal volatilitenin 2.00 katı",
+              "Futures 15 dakikalık hacmi ortalamanın 3.00 katı",
+              "Son tamamlanan mum direnç üzerinde kapandı",
+              "1 saatlik trend EMA20 ve EMA50 ile uyumlu",
+              "Spot hacmi hareketi doğruluyor",
+              "Artan OI ve güçlü taker alımı; funding aşırı değil"
+            ],
+            "warnings": [],
+            "scannedAt": "2026-08-05T16:30:00+00:00",
+            "scores": {
+              "opportunity": 64,
+              "setupQuality": 97,
+              "risk": 35,
+              "confidence": 100
+            },
+            "scoreDetails": {
+              "opportunity": {
+                "value": 64,
+                "components": {
+                  "normalizedMomentum": 8.0,
+                  "futuresRvol": 8.5714,
+                  "breakoutRvol": 5.0,
+                  "liquidity": 2.0,
+                  "openInterestMovement": 15.0,
+                  "takerParticipation": 10.0,
+                  "cvdParticipation": 15.0
+                },
+                "availableComponentCount": 7,
+                "missingComponents": [],
+                "clamped": false,
+                "availableWeight": 100.0,
+                "componentInputs": {
+                  "normalizedMomentum": 2.0,
+                  "futuresRvol": 3.0,
+                  "breakoutRvol": 3.0,
+                  "liquidity": 20000000.0,
+                  "openInterestMovement": 10.0,
+                  "takerParticipation": 60.0,
+                  "cvdParticipation": 20.0
+                }
+              },
+              "setupQuality": {
+                "value": 97,
+                "components": {
+                  "breakoutHolding": 10.0,
+                  "breakoutFreshness": 15.0,
+                  "trendAlignment": 15.0,
+                  "spotConfirmation": 15.0,
+                  "positioningCoherence": 15.0,
+                  "initialBreakoutHolding": 10.0,
+                  "latestAttemptHolding": 10.0,
+                  "attemptStructure": 5.0,
+                  "retestQuality": 2.0
+                },
+                "availableComponentCount": 9,
+                "missingComponents": [],
+                "clamped": false,
+                "availableWeight": 100.0,
+                "componentInputs": {
+                  "breakoutHolding": true,
+                  "breakoutFreshness": "FRESH_BREAKOUT",
+                  "trendAlignment": "BULLISH",
+                  "spotConfirmation": "STRONG",
+                  "positioningCoherence": "FRESH_LONG_MOMENTUM",
+                  "initialBreakoutHolding": true,
+                  "latestAttemptHolding": true,
+                  "attemptStructure": 1,
+                  "retestQuality": 0
+                }
+              },
+              "risk": {
+                "value": 35,
+                "components": {
+                  "emaDistance": 12.0,
+                  "breakoutExtension": 7.5,
+                  "fundingCrowding": 0.0,
+                  "positioningRisk": 5.4,
+                  "liquidityRisk": 10.0,
+                  "spotLeverageRisk": 0.0,
+                  "excessVolatilityRisk": 0.0,
+                  "buyerAbsorptionRisk": 0.0,
+                  "leverageOnlyMove": 0.0
+                },
+                "availableComponentCount": 9,
+                "missingComponents": [],
+                "clamped": false,
+                "availableWeight": 100.0,
+                "componentInputs": {
+                  "emaDistance": 2.0,
+                  "breakoutExtension": 1.0,
+                  "fundingCrowding": 0.0,
+                  "positioningRisk": "FRESH_LONG_MOMENTUM",
+                  "liquidityRisk": 20000000.0,
+                  "spotLeverageRisk": "STRONG",
+                  "excessVolatilityRisk": false,
+                  "buyerAbsorptionRisk": false,
+                  "leverageOnlyMove": false
+                }
+              },
+              "confidence": {
+                "value": 100,
+                "components": {
+                  "dataQuality": 20.0,
+                  "oiAvailability": 15.0,
+                  "fundingAvailability": 15.0,
+                  "spotAvailability": 10.0,
+                  "spotDataQuality": 15.0,
+                  "timeAlignment": 15.0,
+                  "oiWindowAlignment": 10.0
+                },
+                "availableComponentCount": 7,
+                "missingComponents": [],
+                "clamped": false,
+                "availableWeight": 100.0,
+                "componentInputs": {
+                  "dataQuality": "COMPLETE",
+                  "oiAvailability": true,
+                  "fundingAvailability": true,
+                  "spotAvailability": true,
+                  "spotDataQuality": "AVAILABLE",
+                  "timeAlignment": true,
+                  "oiWindowAlignment": 60.0
+                }
+              }
+            },
+            "scoreVersion": "2.0-shadow",
+            "decisionScoreVersion": "1.x",
+            "opportunityType": "QUALITY_BREAKOUT",
+            "opportunityTags": [
+              "FUTURES_LED",
+              "OI_EXPANDING",
+              "EARLY_STAGE",
+              "INITIAL_BREAKOUT_HOLDING"
+            ],
+            "opportunityReasonCodes": [
+              "FRESH_ALIGNED_BREAKOUT_STRUCTURE",
+              "TAG_FUTURES_LED",
+              "TAG_OI_EXPANDING",
+              "TAG_EARLY_STAGE",
+              "TAG_INITIAL_BREAKOUT_HOLDING"
+            ],
+            "classificationQuality": "COMPLETE",
+            "opportunityClassificationVersion": "1.0-shadow",
+            "opportunityTypeChanged": false,
+            "marketPhaseCandidate": "IGNITION",
+            "marketPhase": "IGNITION",
+            "marketPhaseReasonCodes": [
+              "FIRST_COMPLETE_OBSERVATION"
+            ],
+            "phaseConfirmationCount": 0,
+            "marketPhaseVersion": "1.0.1-shadow",
+            "marketPhaseChanged": false,
+            "marketStructure": null,
+            "marketStructureStatus": "UNAVAILABLE",
+            "marketStructureQualityReasons": [
+              "MARKET_STRUCTURE_ANALYSIS_FAILED"
+            ],
+            "marketStructureError": "ValueError: 1h candle serisi contiguous/aligned değil: durationErrors=30, gapCount=29, epochAlignmentErrors=22",
+            "marketStructureIntegrationVersion": "1.0-shadow",
+            "signalEvent": "HISTORICAL_SNAPSHOT"
+          }
+        ],
+        "uncertainSymbols": [],
+        "failedSymbols": 0
+      },
+      "requestContract": {
+        "historicalTickerRequestCount": 1,
+        "futuresKlineLogicalCallCount": 3,
+        "hourlyMetricCalculationCount": 1,
+        "fundingRequestCount": 1,
+        "openInterestRequestCount": 1,
+        "spotRequestCount": 1,
+        "marketStructureHistoryCallCount": 2
+      }
+    },
+    "priceChangeTooLow": {
+      "output": {
+        "analysisContext": {
+          "mode": "HISTORICAL",
+          "timezone": "UTC",
+          "requestedTimeUtc": "2026-08-05T16:30:00+00:00",
+          "effectiveTimeUtc": "2026-08-05T16:30:00+00:00",
+          "requestedTimeMs": 1785947400000,
+          "effectiveTimeMs": 1785947400000,
+          "serverTimeMs": 1785974400000
+        },
+        "summary": {
+          "activeSymbols": 1,
+          "matchedSymbols": 0,
+          "volumeCandidateSymbols": 1,
+          "watchSymbols": 0,
+          "confirmedSymbols": 0,
+          "phase1PassedSymbols": 0,
+          "preOiEligibleSymbols": 0,
+          "marketStructureAvailableSymbols": 0,
+          "marketStructurePartialSymbols": 0,
+          "marketStructureUnavailableSymbols": 0
+        },
+        "stageDurations": {},
+        "parallelExecution": {
+          "profileName": "CUSTOM",
+          "tickerWorkers": 2,
+          "phase1Workers": 2,
+          "fundingWorkers": 2,
+          "phase2Workers": 2,
+          "outcomeWorkers": 1,
+          "tpSlWorkers": 1,
+          "klineConcurrency": 8,
+          "fundingConcurrency": 4,
+          "oiConcurrency": 6,
+          "spotConcurrency": 4,
+          "outcomeKlineConcurrency": 4
+        },
+        "rejectionSummary": {
+          "priceChangeTooLow": 1
+        },
+        "results": [],
+        "uncertainSymbols": [],
+        "failedSymbols": 0
+      },
+      "requestContract": {
+        "historicalTickerRequestCount": 1,
+        "futuresKlineLogicalCallCount": 1,
+        "hourlyMetricCalculationCount": 0,
+        "fundingRequestCount": 0,
+        "openInterestRequestCount": 0,
+        "spotRequestCount": 0,
+        "marketStructureHistoryCallCount": 0
+      }
+    },
+    "priceChangeTooHigh": {
+      "output": {
+        "analysisContext": {
+          "mode": "HISTORICAL",
+          "timezone": "UTC",
+          "requestedTimeUtc": "2026-08-05T16:30:00+00:00",
+          "effectiveTimeUtc": "2026-08-05T16:30:00+00:00",
+          "requestedTimeMs": 1785947400000,
+          "effectiveTimeMs": 1785947400000,
+          "serverTimeMs": 1785974400000
+        },
+        "summary": {
+          "activeSymbols": 1,
+          "matchedSymbols": 0,
+          "volumeCandidateSymbols": 1,
+          "watchSymbols": 0,
+          "confirmedSymbols": 0,
+          "phase1PassedSymbols": 0,
+          "preOiEligibleSymbols": 0,
+          "marketStructureAvailableSymbols": 0,
+          "marketStructurePartialSymbols": 0,
+          "marketStructureUnavailableSymbols": 0
+        },
+        "stageDurations": {},
+        "parallelExecution": {
+          "profileName": "CUSTOM",
+          "tickerWorkers": 2,
+          "phase1Workers": 2,
+          "fundingWorkers": 2,
+          "phase2Workers": 2,
+          "outcomeWorkers": 1,
+          "tpSlWorkers": 1,
+          "klineConcurrency": 8,
+          "fundingConcurrency": 4,
+          "oiConcurrency": 6,
+          "spotConcurrency": 4,
+          "outcomeKlineConcurrency": 4
+        },
+        "rejectionSummary": {
+          "priceChangeTooHigh": 1
+        },
+        "results": [],
+        "uncertainSymbols": [],
+        "failedSymbols": 0
+      },
+      "requestContract": {
+        "historicalTickerRequestCount": 1,
+        "futuresKlineLogicalCallCount": 1,
+        "hourlyMetricCalculationCount": 0,
+        "fundingRequestCount": 0,
+        "openInterestRequestCount": 0,
+        "spotRequestCount": 0,
+        "marketStructureHistoryCallCount": 0
+      }
+    },
+    "rvolTooLow": {
+      "output": {
+        "analysisContext": {
+          "mode": "HISTORICAL",
+          "timezone": "UTC",
+          "requestedTimeUtc": "2026-08-05T16:30:00+00:00",
+          "effectiveTimeUtc": "2026-08-05T16:30:00+00:00",
+          "requestedTimeMs": 1785947400000,
+          "effectiveTimeMs": 1785947400000,
+          "serverTimeMs": 1785974400000
+        },
+        "summary": {
+          "activeSymbols": 1,
+          "matchedSymbols": 0,
+          "volumeCandidateSymbols": 1,
+          "watchSymbols": 0,
+          "confirmedSymbols": 0,
+          "phase1PassedSymbols": 0,
+          "preOiEligibleSymbols": 0,
+          "marketStructureAvailableSymbols": 0,
+          "marketStructurePartialSymbols": 0,
+          "marketStructureUnavailableSymbols": 0
+        },
+        "stageDurations": {},
+        "parallelExecution": {
+          "profileName": "CUSTOM",
+          "tickerWorkers": 2,
+          "phase1Workers": 2,
+          "fundingWorkers": 2,
+          "phase2Workers": 2,
+          "outcomeWorkers": 1,
+          "tpSlWorkers": 1,
+          "klineConcurrency": 8,
+          "fundingConcurrency": 4,
+          "oiConcurrency": 6,
+          "spotConcurrency": 4,
+          "outcomeKlineConcurrency": 4
+        },
+        "rejectionSummary": {
+          "rvolTooLow": 1
+        },
+        "results": [],
+        "uncertainSymbols": [],
+        "failedSymbols": 0
+      },
+      "requestContract": {
+        "historicalTickerRequestCount": 1,
+        "futuresKlineLogicalCallCount": 1,
+        "hourlyMetricCalculationCount": 0,
+        "fundingRequestCount": 0,
+        "openInterestRequestCount": 0,
+        "spotRequestCount": 0,
+        "marketStructureHistoryCallCount": 0
+      }
+    },
+    "hourlyDataInsufficient": {
+      "output": {
+        "analysisContext": {
+          "mode": "HISTORICAL",
+          "timezone": "UTC",
+          "requestedTimeUtc": "2026-08-05T16:30:00+00:00",
+          "effectiveTimeUtc": "2026-08-05T16:30:00+00:00",
+          "requestedTimeMs": 1785947400000,
+          "effectiveTimeMs": 1785947400000,
+          "serverTimeMs": 1785974400000
+        },
+        "summary": {
+          "activeSymbols": 1,
+          "matchedSymbols": 0,
+          "volumeCandidateSymbols": 1,
+          "watchSymbols": 0,
+          "confirmedSymbols": 0,
+          "phase1PassedSymbols": 0,
+          "preOiEligibleSymbols": 1,
+          "marketStructureAvailableSymbols": 0,
+          "marketStructurePartialSymbols": 0,
+          "marketStructureUnavailableSymbols": 0
+        },
+        "stageDurations": {},
+        "parallelExecution": {
+          "profileName": "CUSTOM",
+          "tickerWorkers": 2,
+          "phase1Workers": 2,
+          "fundingWorkers": 2,
+          "phase2Workers": 2,
+          "outcomeWorkers": 1,
+          "tpSlWorkers": 1,
+          "klineConcurrency": 8,
+          "fundingConcurrency": 4,
+          "oiConcurrency": 6,
+          "spotConcurrency": 4,
+          "outcomeKlineConcurrency": 4
+        },
+        "rejectionSummary": {
+          "hourlyDataInsufficient": 1
+        },
+        "results": [],
+        "uncertainSymbols": [],
+        "failedSymbols": 0
+      },
+      "requestContract": {
+        "historicalTickerRequestCount": 1,
+        "futuresKlineLogicalCallCount": 1,
+        "hourlyMetricCalculationCount": 1,
+        "fundingRequestCount": 0,
+        "openInterestRequestCount": 0,
+        "spotRequestCount": 0,
+        "marketStructureHistoryCallCount": 0
+      }
+    },
+    "normalizedMoveTooLow": {
+      "output": {
+        "analysisContext": {
+          "mode": "HISTORICAL",
+          "timezone": "UTC",
+          "requestedTimeUtc": "2026-08-05T16:30:00+00:00",
+          "effectiveTimeUtc": "2026-08-05T16:30:00+00:00",
+          "requestedTimeMs": 1785947400000,
+          "effectiveTimeMs": 1785947400000,
+          "serverTimeMs": 1785974400000
+        },
+        "summary": {
+          "activeSymbols": 1,
+          "matchedSymbols": 0,
+          "volumeCandidateSymbols": 1,
+          "watchSymbols": 0,
+          "confirmedSymbols": 0,
+          "phase1PassedSymbols": 0,
+          "preOiEligibleSymbols": 1,
+          "marketStructureAvailableSymbols": 0,
+          "marketStructurePartialSymbols": 0,
+          "marketStructureUnavailableSymbols": 0
+        },
+        "stageDurations": {},
+        "parallelExecution": {
+          "profileName": "CUSTOM",
+          "tickerWorkers": 2,
+          "phase1Workers": 2,
+          "fundingWorkers": 2,
+          "phase2Workers": 2,
+          "outcomeWorkers": 1,
+          "tpSlWorkers": 1,
+          "klineConcurrency": 8,
+          "fundingConcurrency": 4,
+          "oiConcurrency": 6,
+          "spotConcurrency": 4,
+          "outcomeKlineConcurrency": 4
+        },
+        "rejectionSummary": {
+          "normalizedMoveTooLow": 1
+        },
+        "results": [],
+        "uncertainSymbols": [],
+        "failedSymbols": 0
+      },
+      "requestContract": {
+        "historicalTickerRequestCount": 1,
+        "futuresKlineLogicalCallCount": 1,
+        "hourlyMetricCalculationCount": 1,
+        "fundingRequestCount": 0,
+        "openInterestRequestCount": 0,
+        "spotRequestCount": 0,
+        "marketStructureHistoryCallCount": 0
+      }
+    },
+    "oiWindowMisaligned": {
+      "output": {
+        "analysisContext": {
+          "mode": "HISTORICAL",
+          "timezone": "UTC",
+          "requestedTimeUtc": "2026-08-05T16:30:00+00:00",
+          "effectiveTimeUtc": "2026-08-05T16:30:00+00:00",
+          "requestedTimeMs": 1785947400000,
+          "effectiveTimeMs": 1785947400000,
+          "serverTimeMs": 1785974400000
+        },
+        "summary": {
+          "activeSymbols": 1,
+          "matchedSymbols": 0,
+          "volumeCandidateSymbols": 1,
+          "watchSymbols": 0,
+          "confirmedSymbols": 0,
+          "phase1PassedSymbols": 1,
+          "preOiEligibleSymbols": 1,
+          "marketStructureAvailableSymbols": 0,
+          "marketStructurePartialSymbols": 0,
+          "marketStructureUnavailableSymbols": 0
+        },
+        "stageDurations": {},
+        "parallelExecution": {
+          "profileName": "CUSTOM",
+          "tickerWorkers": 2,
+          "phase1Workers": 2,
+          "fundingWorkers": 2,
+          "phase2Workers": 2,
+          "outcomeWorkers": 1,
+          "tpSlWorkers": 1,
+          "klineConcurrency": 8,
+          "fundingConcurrency": 4,
+          "oiConcurrency": 6,
+          "spotConcurrency": 4,
+          "outcomeKlineConcurrency": 4
+        },
+        "rejectionSummary": {
+          "oiWindowMisaligned": 1
+        },
+        "results": [],
+        "uncertainSymbols": [
+          "TESTUSDT"
+        ],
+        "failedSymbols": 0
+      },
+      "requestContract": {
+        "historicalTickerRequestCount": 1,
+        "futuresKlineLogicalCallCount": 1,
+        "hourlyMetricCalculationCount": 1,
+        "fundingRequestCount": 1,
+        "openInterestRequestCount": 1,
+        "spotRequestCount": 0,
+        "marketStructureHistoryCallCount": 0
+      }
+    },
+    "partialExternalData": {
+      "output": {
+        "analysisContext": {
+          "mode": "HISTORICAL",
+          "timezone": "UTC",
+          "requestedTimeUtc": "2026-08-05T16:30:00+00:00",
+          "effectiveTimeUtc": "2026-08-05T16:30:00+00:00",
+          "requestedTimeMs": 1785947400000,
+          "effectiveTimeMs": 1785947400000,
+          "serverTimeMs": 1785974400000
+        },
+        "summary": {
+          "activeSymbols": 1,
+          "matchedSymbols": 1,
+          "volumeCandidateSymbols": 1,
+          "watchSymbols": 1,
+          "confirmedSymbols": 0,
+          "phase1PassedSymbols": 1,
+          "preOiEligibleSymbols": 1,
+          "marketStructureAvailableSymbols": 0,
+          "marketStructurePartialSymbols": 0,
+          "marketStructureUnavailableSymbols": 1
+        },
+        "stageDurations": {},
+        "parallelExecution": {
+          "profileName": "CUSTOM",
+          "tickerWorkers": 2,
+          "phase1Workers": 2,
+          "fundingWorkers": 2,
+          "phase2Workers": 2,
+          "outcomeWorkers": 1,
+          "tpSlWorkers": 1,
+          "klineConcurrency": 8,
+          "fundingConcurrency": 4,
+          "oiConcurrency": 6,
+          "spotConcurrency": 4,
+          "outcomeKlineConcurrency": 4
+        },
+        "rejectionSummary": {},
+        "results": [
+          {
+            "symbol": "TESTUSDT",
+            "signalStatus": "WATCH",
+            "score": 70,
+            "legacyScore": 70,
+            "lastPrice": 102.0,
+            "quoteVolume24h": 20000000.0,
+            "priceChange24hPct": 2.0,
+            "priceChange1hPct": 2.0,
+            "atrPct1h": 1,
+            "smaAtrPct1h": 1,
+            "atr14_1h": 1,
+            "smaAtr14_1h": 1,
+            "normalizedMove1h": 2.0,
+            "ema20_1h": 100,
+            "ema50_1h": 99,
+            "emaDistanceAtr": 2.0,
+            "trend1h": "BULLISH",
+            "relativeVolume15m": 3.0,
+            "rvolBasis": "LATEST_CANDLE",
+            "rvolCandleOpenTime": 26100000,
+            "breakoutCandleRvol15m": 3.0,
+            "breakoutCandleOpenTime": 26100000,
+            "takerBuyShare15mPct": 60.0,
+            "takerBuyShare1hPct": 60.0,
+            "cvdProxy1hQuote": 12.0,
+            "cvdDeltaRatio1hPct": 20.0,
+            "cvdDirection": "POSITIVE",
+            "takerDeltaDirection": "POSITIVE",
+            "openInterestChange1hPct": 10.0,
+            "openInterestOldest": 100.0,
+            "openInterestLatest": 110.0,
+            "openInterestValueOldest": 1000.0,
+            "openInterestValueLatest": 1100.0,
+            "openInterestLatestTimestamp": 27000000,
+            "openInterestCutoffTime": 27000000,
+            "openInterestWindowMinutes": 60.0,
+            "fundingRatePct": null,
+            "excessVolatilityRisk": false,
+            "buyerAbsorptionRisk": false,
+            "leverageOnlyMove": false,
+            "breakout": true,
+            "breakoutLevel": 101.0,
+            "breakoutHolding": true,
+            "barsSinceBreakout": 0,
+            "breakoutFreshness": "FRESH_BREAKOUT",
+            "breakoutObservationWindow": [
+              {
+                "openTime": 0,
+                "closeTime": 899999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 900000,
+                "closeTime": 1799999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 1800000,
+                "closeTime": 2699999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 2700000,
+                "closeTime": 3599999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 3600000,
+                "closeTime": 4499999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 4500000,
+                "closeTime": 5399999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 5400000,
+                "closeTime": 6299999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 6300000,
+                "closeTime": 7199999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 7200000,
+                "closeTime": 8099999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 8100000,
+                "closeTime": 8999999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 9000000,
+                "closeTime": 9899999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 9900000,
+                "closeTime": 10799999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 10800000,
+                "closeTime": 11699999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 11700000,
+                "closeTime": 12599999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 12600000,
+                "closeTime": 13499999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 13500000,
+                "closeTime": 14399999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 14400000,
+                "closeTime": 15299999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 15300000,
+                "closeTime": 16199999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 16200000,
+                "closeTime": 17099999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 17100000,
+                "closeTime": 17999999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 18000000,
+                "closeTime": 18899999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 18900000,
+                "closeTime": 19799999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 19800000,
+                "closeTime": 20699999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 20700000,
+                "closeTime": 21599999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 21600000,
+                "closeTime": 22499999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 22500000,
+                "closeTime": 23399999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 23400000,
+                "closeTime": 24299999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 24300000,
+                "closeTime": 25199999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 25200000,
+                "closeTime": 26099999,
+                "low": 99.0,
+                "close": 100.0
+              },
+              {
+                "openTime": 26100000,
+                "closeTime": 26999999,
+                "low": 99.0,
+                "close": 102.0
+              }
+            ],
+            "breakoutAttempts": [
+              {
+                "attemptId": "26100000-101",
+                "level": 101.0,
+                "breakoutCandleOpenTime": 26100000,
+                "breakoutCandleCloseTime": 26999999,
+                "status": "HOLDING",
+                "barsSinceBreakout": 0,
+                "firstFailureTime": null,
+                "retestCount": 0,
+                "retestCandleCloseTimes": []
+              }
+            ],
+            "initialVisibleBreakoutAttempt": {
+              "attemptId": "26100000-101",
+              "level": 101.0,
+              "breakoutCandleOpenTime": 26100000,
+              "breakoutCandleCloseTime": 26999999,
+              "status": "HOLDING",
+              "barsSinceBreakout": 0,
+              "firstFailureTime": null,
+              "retestCount": 0,
+              "retestCandleCloseTimes": []
+            },
+            "latestBreakoutAttempt": {
+              "attemptId": "26100000-101",
+              "level": 101.0,
+              "breakoutCandleOpenTime": 26100000,
+              "breakoutCandleCloseTime": 26999999,
+              "status": "HOLDING",
+              "barsSinceBreakout": 0,
+              "firstFailureTime": null,
+              "retestCount": 0,
+              "retestCandleCloseTimes": []
+            },
+            "initialBreakoutLevel": 101.0,
+            "latestBreakoutLevel": 101.0,
+            "initialSetupHolding": true,
+            "latestBreakoutAttemptHolding": true,
+            "breakoutAttemptCount": 1,
+            "retestCount": 0,
+            "breakoutExtensionAtr": 1.0,
+            "setupType": "BREAKOUT_NOW",
+            "spotSymbol": "TESTUSDT",
+            "spotRvol15m": null,
+            "spotConfirmation": "UNAVAILABLE",
+            "spotDataQuality": "UNAVAILABLE",
+            "oiDataAvailable": true,
+            "fundingDataAvailable": false,
+            "spotDataAvailable": false,
+            "timeAlignmentAvailable": true,
+            "positioningScenario": "MOMENTUM_FUNDING_UNAVAILABLE",
+            "positioningScore": 10,
+            "signalPrice": 102.0,
+            "analysisPrice": 102.0,
+            "currentPrice": 102.0,
+            "dataQuality": "PARTIAL",
+            "dataSourceMode": "POINT_IN_TIME",
+            "historicalUniversePolicy": "CURRENT_CATALOG_FILTERED_BY_LISTING_DATES",
+            "signalCandleOpenTime": 26100000,
+            "signalCandleCloseTime": 26999999,
+            "signalDirection": "LONG",
+            "signalTimeMs": 27000000,
+            "signalTimeUtc": "1970-01-01T07:30:00+00:00",
+            "outcomes": {
+              "15m": {
+                "horizonMinutes": 15,
+                "dueTimeMs": 27900000,
+                "dueTimeUtc": "1970-01-01T07:45:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              },
+              "30m": {
+                "horizonMinutes": 30,
+                "dueTimeMs": 28800000,
+                "dueTimeUtc": "1970-01-01T08:00:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              },
+              "1h": {
+                "horizonMinutes": 60,
+                "dueTimeMs": 30600000,
+                "dueTimeUtc": "1970-01-01T08:30:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              },
+              "2h": {
+                "horizonMinutes": 120,
+                "dueTimeMs": 34200000,
+                "dueTimeUtc": "1970-01-01T09:30:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              },
+              "4h": {
+                "horizonMinutes": 240,
+                "dueTimeMs": 41400000,
+                "dueTimeUtc": "1970-01-01T11:30:00+00:00",
+                "status": "PENDING",
+                "price": null,
+                "returnPct": null,
+                "isPositive": null,
+                "evaluatedAt": null
+              }
+            },
+            "excursions": {
+              "1h": {
+                "status": "PENDING",
+                "mfePct": null,
+                "maePct": null,
+                "evaluatedAt": null
+              },
+              "4h": {
+                "status": "PENDING",
+                "mfePct": null,
+                "maePct": null,
+                "evaluatedAt": null
+              }
+            },
+            "outcomeSummary": {
+              "evaluatedHorizonCount": 0,
+              "positiveHorizonCount": 0,
+              "negativeOrFlatHorizonCount": 0,
+              "pendingHorizonCount": 5
+            },
+            "distanceFromSignalPct": 0,
+            "scoreBreakdown": {
+              "liquidity": 4,
+              "normalizedMomentum": 20,
+              "futuresRvol": 16,
+              "breakoutFreshness": 15,
+              "trend1h": 5,
+              "spotConfirmation": 0,
+              "positioning": 10,
+              "fundingModifier": 0,
+              "riskModifier": 0,
+              "rawScore": 70,
+              "maxPossibleScore": 95
+            },
+            "labels": [
+              "WATCH",
+              "FRESH_BREAKOUT",
+              "FUNDING_UNAVAILABLE",
+              "MOMENTUM_FUNDING_UNAVAILABLE",
+              "DATA_INCOMPLETE",
+              "BULLISH_1H_TREND",
+              "EXTENDED_FROM_BREAKOUT"
+            ],
+            "reasons": [
+              "1 saatlik hareket normal volatilitenin 2.00 katı",
+              "Futures 15 dakikalık hacmi ortalamanın 3.00 katı",
+              "Son tamamlanan mum direnç üzerinde kapandı",
+              "1 saatlik trend EMA20 ve EMA50 ile uyumlu"
+            ],
+            "warnings": [
+              "Funding verisi olmadığı için pozisyonlanma teyidi eksik"
+            ],
+            "scannedAt": "2026-08-05T16:30:00+00:00",
+            "scores": {
+              "opportunity": 64,
+              "setupQuality": 96,
+              "risk": 45,
+              "confidence": 47
+            },
+            "scoreDetails": {
+              "opportunity": {
+                "value": 64,
+                "components": {
+                  "normalizedMomentum": 8.0,
+                  "futuresRvol": 8.5714,
+                  "breakoutRvol": 5.0,
+                  "liquidity": 2.0,
+                  "openInterestMovement": 15.0,
+                  "takerParticipation": 10.0,
+                  "cvdParticipation": 15.0
+                },
+                "availableComponentCount": 7,
+                "missingComponents": [],
+                "clamped": false,
+                "availableWeight": 100.0,
+                "componentInputs": {
+                  "normalizedMomentum": 2.0,
+                  "futuresRvol": 3.0,
+                  "breakoutRvol": 3.0,
+                  "liquidity": 20000000.0,
+                  "openInterestMovement": 10.0,
+                  "takerParticipation": 60.0,
+                  "cvdParticipation": 20.0
+                }
+              },
+              "setupQuality": {
+                "value": 96,
+                "components": {
+                  "breakoutHolding": 10.0,
+                  "breakoutFreshness": 15.0,
+                  "trendAlignment": 15.0,
+                  "initialBreakoutHolding": 10.0,
+                  "latestAttemptHolding": 10.0,
+                  "attemptStructure": 5.0,
+                  "retestQuality": 2.0
+                },
+                "availableComponentCount": 7,
+                "missingComponents": [
+                  "spotConfirmation",
+                  "positioningCoherence"
+                ],
+                "clamped": false,
+                "availableWeight": 70.0,
+                "componentInputs": {
+                  "breakoutHolding": true,
+                  "breakoutFreshness": "FRESH_BREAKOUT",
+                  "trendAlignment": "BULLISH",
+                  "spotConfirmation": "UNAVAILABLE",
+                  "positioningCoherence": "MOMENTUM_FUNDING_UNAVAILABLE",
+                  "initialBreakoutHolding": true,
+                  "latestAttemptHolding": true,
+                  "attemptStructure": 1,
+                  "retestQuality": 0
+                }
+              },
+              "risk": {
+                "value": 45,
+                "components": {
+                  "emaDistance": 12.0,
+                  "breakoutExtension": 7.5,
+                  "liquidityRisk": 10.0,
+                  "excessVolatilityRisk": 0.0,
+                  "buyerAbsorptionRisk": 0.0,
+                  "leverageOnlyMove": 0.0
+                },
+                "availableComponentCount": 6,
+                "missingComponents": [
+                  "fundingCrowding",
+                  "positioningRisk",
+                  "spotLeverageRisk"
+                ],
+                "clamped": false,
+                "availableWeight": 65.0,
+                "componentInputs": {
+                  "emaDistance": 2.0,
+                  "breakoutExtension": 1.0,
+                  "fundingCrowding": null,
+                  "positioningRisk": "MOMENTUM_FUNDING_UNAVAILABLE",
+                  "liquidityRisk": 20000000.0,
+                  "spotLeverageRisk": "UNAVAILABLE",
+                  "excessVolatilityRisk": false,
+                  "buyerAbsorptionRisk": false,
+                  "leverageOnlyMove": false
+                }
+              },
+              "confidence": {
+                "value": 47,
+                "components": {
+                  "dataQuality": 7.0,
+                  "oiAvailability": 15.0,
+                  "fundingAvailability": 0.0,
+                  "spotAvailability": 0.0,
+                  "spotDataQuality": 0.0,
+                  "timeAlignment": 15.0,
+                  "oiWindowAlignment": 10.0
+                },
+                "availableComponentCount": 7,
+                "missingComponents": [],
+                "clamped": false,
+                "availableWeight": 100.0,
+                "componentInputs": {
+                  "dataQuality": "PARTIAL",
+                  "oiAvailability": true,
+                  "fundingAvailability": false,
+                  "spotAvailability": false,
+                  "spotDataQuality": "UNAVAILABLE",
+                  "timeAlignment": true,
+                  "oiWindowAlignment": 60.0
+                }
+              }
+            },
+            "scoreVersion": "2.0-shadow",
+            "decisionScoreVersion": "1.x",
+            "opportunityType": "QUALITY_BREAKOUT",
+            "opportunityTags": [
+              "FUTURES_LED",
+              "OI_EXPANDING",
+              "EARLY_STAGE",
+              "INITIAL_BREAKOUT_HOLDING"
+            ],
+            "opportunityReasonCodes": [
+              "FRESH_ALIGNED_BREAKOUT_STRUCTURE",
+              "TAG_FUTURES_LED",
+              "TAG_OI_EXPANDING",
+              "TAG_EARLY_STAGE",
+              "TAG_INITIAL_BREAKOUT_HOLDING"
+            ],
+            "classificationQuality": "PARTIAL",
+            "opportunityClassificationVersion": "1.0-shadow",
+            "opportunityTypeChanged": false,
+            "marketPhaseCandidate": "IGNITION",
+            "marketPhase": "IGNITION",
+            "marketPhaseReasonCodes": [
+              "FIRST_COMPLETE_OBSERVATION"
+            ],
+            "phaseConfirmationCount": 0,
+            "marketPhaseVersion": "1.0.1-shadow",
+            "marketPhaseChanged": false,
+            "marketStructure": null,
+            "marketStructureStatus": "UNAVAILABLE",
+            "marketStructureQualityReasons": [
+              "MARKET_STRUCTURE_ANALYSIS_FAILED"
+            ],
+            "marketStructureError": "ValueError: 1h candle serisi contiguous/aligned değil: durationErrors=30, gapCount=29, epochAlignmentErrors=22",
+            "marketStructureIntegrationVersion": "1.0-shadow",
+            "signalEvent": "HISTORICAL_SNAPSHOT"
+          }
+        ],
+        "uncertainSymbols": [],
+        "failedSymbols": 0
+      },
+      "requestContract": {
+        "historicalTickerRequestCount": 1,
+        "futuresKlineLogicalCallCount": 3,
+        "hourlyMetricCalculationCount": 1,
+        "fundingRequestCount": 1,
+        "openInterestRequestCount": 1,
+        "spotRequestCount": 1,
+        "marketStructureHistoryCallCount": 2
+      }
+    }
+  },
+  "semanticHash": "da0526e43f75192e8b312d7dfc52205b8410164c1d9d117531b57ad759ad0a2f"
+}

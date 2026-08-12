@@ -1,0 +1,36 @@
+ParmTrade — Post-Entry Stage 6A Test Report
+===========================================
+
+Stage-6A hardening tests:                       8 / 8 PASS
+Stage-6 targeted (Stage6 + Stage6A):          112 / 112 PASS
+Stage 0–6 targeted:                           403 / 403 PASS
+Full unittest suite:                          974 / 974 PASS
+PYTHONPATH=. python -m pytest:                1020 PASS + 542 subtests PASS
+Python compile:                               100 / 100 PASS
+
+Stage-6A mutation coverage:
+- default 15m/240m source schedule accepted
+- Stage6 interval 30m vs Stage4/5 15m rejected with PostEntryFutureLabelSourceScheduleMismatch
+- Stage6 interval 60m vs Stage4/5 15m rejected
+- Stage6 tracked horizon 480m vs source 240m rejected
+- Stage6 tracked horizon 120m vs source 240m rejected
+- thresholds NaN/+Inf/-Inf/0/negative rejected in constructor
+- fixedHorizonAvailability persisted mutation rejected by durable-row summary reconstruction
+- remaining/peak/trough/giveback persisted summary count mutations rejected
+- family complete+partial counts verified against labelRowCount
+
+Frozen default outputs unchanged:
+- Stage6 label SHA:   060e0ca7a0c26f171a85c71deb7931f993c914e25a9310372b12c8f7184d971d
+- Stage6 summary SHA: 29fc2f53cc29dd5c66dfc2443a2257ebccff00dee38c0f015937a6288ffaf681
+- Stage5 derived SHA: c8c152a29f83faee4e5333a99c0998ab2dfd4a9addc7aaf616dca5e6e0cddcc4
+- Stage4 feature SHA: 7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c
+
+Final clean-package verification is recorded in IMPLEMENTATION_REPORT_POST_ENTRY_STAGE_6.md after manifest-driven packaging.
+
+Clean Stage-6A staging verification:
+- Stage0–6 targeted:    403 / 403 PASS
+- Full unittest:        974 / 974 PASS
+- python -m pytest:     1020 PASS + 542 subtests PASS
+- Python compile:       100 / 100 PASS
+- clean pre-manifest files: 245
+- generated *\_\_run-* directories are removed between test gates and excluded from delivery.

@@ -1,0 +1,18 @@
+Post-Entry Stage 9 final release regression
+
+Coverage:
+- Real offline Stage4 -> Stage8 producer E2E
+- Evidence-derived Stage4/5/6/7/8 acceptance status
+- Stage8 COMPLETE result with >=30 lifecycle support
+- Real producer A/B byte determinism
+- Dynamic Stage6 mutation/missing leakage canaries
+- Exact SHA manifest project-package whitelist
+- Extra-file clean-room rejection
+- Test/security/clean-room/determinism hashes in final manifest
+- Release lock written from the final manifest
+
+Command:
+python3 -m unittest -q test_post_entry_stage9_release.py
+
+Result:
+6 / 6 PASS

@@ -1,0 +1,354 @@
+{
+  "fixtureVersion": "post-entry-stage0-v1.2",
+  "semanticHash": "f1a1e910efa55b8b484ed0c944ee836d20e6b0de00ad2798c2ff0245d8df332c",
+  "payload": {
+    "versions": {
+      "schemaVersion": "2.0",
+      "modelVersion": "1.4.0",
+      "decisionMode": "LEGACY",
+      "legacyScoreVersion": "1.x",
+      "shadowScoreVersion": "2.0-shadow",
+      "opportunityClassificationVersion": "1.0-shadow",
+      "marketPhaseVersion": "1.0.1-shadow",
+      "snapshotOutcomeVersion": "1.1",
+      "tpSlSimulationVersion": "1.0",
+      "candidateVariantEngineVersion": "1.1",
+      "candidateVariantConfigHash": "d73e798afac9bcc84be938f8e5b584d8fd062337c8dd344bcfe24cf56109f92d",
+      "mfePathVersion": "1.1",
+      "marketStructureIntegrationVersion": "2.2-shadow",
+      "marketStructureEngineVersion": "1.5.3",
+      "marketStructureSchemaVersion": "1.11",
+      "marketStructureConfigHash": "ec482ba7fd3a4e55d7a147bc0b50439fd6ba43bda5d7e74d90001729a70d2208",
+      "configHash": "188e9bcd9a51b3e0ddbfcc18b974058a6e6dbc8047eb5cfa5f7154643c39b1f7"
+    },
+    "scanner": {
+      "matchedSymbols": [
+        "TESTUSDT"
+      ],
+      "rejectionReason": "normalizedMoveTooLow",
+      "result": {
+        "symbol": "TESTUSDT",
+        "signalStatus": "CONFIRMED",
+        "score": 88,
+        "legacyScore": 88,
+        "scores": {
+          "opportunity": 64,
+          "setupQuality": 97,
+          "risk": 35,
+          "confidence": 100
+        },
+        "setupType": "BREAKOUT_NOW",
+        "positioningScenario": "FRESH_LONG_MOMENTUM",
+        "opportunityType": "QUALITY_BREAKOUT",
+        "opportunityTags": [
+          "FUTURES_LED",
+          "OI_EXPANDING",
+          "EARLY_STAGE",
+          "INITIAL_BREAKOUT_HOLDING"
+        ],
+        "opportunityReasonCodes": [
+          "FRESH_ALIGNED_BREAKOUT_STRUCTURE",
+          "TAG_FUTURES_LED",
+          "TAG_OI_EXPANDING",
+          "TAG_EARLY_STAGE",
+          "TAG_INITIAL_BREAKOUT_HOLDING"
+        ],
+        "marketPhase": "IGNITION",
+        "marketPhaseCandidate": "IGNITION",
+        "signalPrice": 102.0,
+        "analysisPrice": 102.0,
+        "dataQuality": "COMPLETE",
+        "breakoutFreshness": "FRESH_BREAKOUT",
+        "initialBreakoutLevel": 101.0,
+        "latestBreakoutLevel": 101.0,
+        "initialSetupHolding": true,
+        "latestBreakoutAttemptHolding": true,
+        "breakoutAttemptCount": 1,
+        "retestCount": 0,
+        "marketStructureStatus": "UNAVAILABLE"
+      },
+      "featureContract": {
+        "signalDirection": "LONG",
+        "signalTimeMs": 27000000,
+        "signalTimeUtc": "1970-01-01T07:30:00+00:00",
+        "signalCandleOpenTime": 26100000,
+        "signalCandleCloseTime": 26999999,
+        "signalPrice": 102.0,
+        "analysisPrice": 102.0,
+        "currentPrice": 102.0,
+        "priceChange1hPct": 2.0,
+        "priceChange24hPct": 2.0,
+        "quoteVolume24h": 20000000.0,
+        "normalizedMove1h": 2.0,
+        "atr14_1h": 1,
+        "atrPct1h": 1,
+        "smaAtr14_1h": 1,
+        "smaAtrPct1h": 1,
+        "ema20_1h": 100,
+        "ema50_1h": 99,
+        "emaDistanceAtr": 2.0,
+        "trend1h": "BULLISH",
+        "relativeVolume15m": 3.0,
+        "breakoutCandleRvol15m": 3.0,
+        "rvolBasis": "LATEST_CANDLE",
+        "rvolCandleOpenTime": 26100000,
+        "breakoutCandleOpenTime": 26100000,
+        "takerBuyShare15mPct": 60.0,
+        "takerBuyShare1hPct": 60.0,
+        "cvdProxy1hQuote": 12.0,
+        "cvdDeltaRatio1hPct": 20.0,
+        "cvdDirection": "POSITIVE",
+        "takerDeltaDirection": "POSITIVE",
+        "openInterestChange1hPct": 10.0,
+        "openInterestWindowMinutes": 60.0,
+        "openInterestCutoffTime": 27000000,
+        "openInterestLatestTimestamp": 27000000,
+        "oiDataAvailable": true,
+        "fundingRatePct": 0.0,
+        "fundingDataAvailable": true,
+        "spotConfirmation": "STRONG",
+        "spotRvol15m": 2.0,
+        "spotDataQuality": "AVAILABLE",
+        "spotDataAvailable": true,
+        "breakout": true,
+        "breakoutLevel": 101.0,
+        "breakoutHolding": true,
+        "barsSinceBreakout": 0,
+        "breakoutExtensionAtr": 1.0,
+        "initialBreakoutLevel": 101.0,
+        "latestBreakoutLevel": 101.0,
+        "breakoutAttemptCount": 1,
+        "retestCount": 0,
+        "dataQuality": "COMPLETE",
+        "timeAlignmentAvailable": true
+      },
+      "scoreDetailsHash": "8505daa766da344f24d41e3ed583267b2503ad7e0de2726f39d40088b583d7ed"
+    },
+    "lifecycle": {
+      "signalId": "TESTUSDT-27000000",
+      "signalPrice": 102.0,
+      "initialSignalStatus": "CONFIRMED",
+      "latestSignalStatus": "CONFIRMED",
+      "initialScore": 88,
+      "latestScore": 88,
+      "initialScores": {
+        "opportunity": 64,
+        "setupQuality": 97,
+        "risk": 35,
+        "confidence": 100
+      },
+      "latestScores": {
+        "opportunity": 64,
+        "setupQuality": 97,
+        "risk": 35,
+        "confidence": 100
+      },
+      "scoreExtremes": {
+        "maxOpportunity": 64,
+        "maxSetupQuality": 97,
+        "minRisk": 35,
+        "maxRisk": 35,
+        "maxConfidence": 100
+      },
+      "initialSetupType": "BREAKOUT_NOW",
+      "latestSetupType": "BREAKOUT_NOW",
+      "initialOpportunityType": "QUALITY_BREAKOUT",
+      "latestOpportunityType": "QUALITY_BREAKOUT",
+      "initialMarketPhase": "IGNITION",
+      "latestMarketPhase": "EXPANSION",
+      "initialBreakoutLevel": 101.0,
+      "latestBreakoutLevel": 101.0,
+      "breakoutAttemptCount": 1,
+      "retestCount": 0,
+      "lifecycleStatus": "EXPIRED",
+      "events": [
+        "NEW",
+        "UNCHANGED",
+        "EXPIRED"
+      ],
+      "opportunityTypeHistory": [
+        {
+          "type": "QUALITY_BREAKOUT",
+          "enteredAt": "2026-08-05T16:30:00+00:00",
+          "reasonCodes": [
+            "FRESH_ALIGNED_BREAKOUT_STRUCTURE",
+            "TAG_FUTURES_LED",
+            "TAG_OI_EXPANDING",
+            "TAG_EARLY_STAGE",
+            "TAG_INITIAL_BREAKOUT_HOLDING"
+          ]
+        }
+      ],
+      "phaseHistory": [
+        {
+          "phase": "IGNITION",
+          "enteredAt": "2026-08-05T16:30:00+00:00",
+          "reasonCodes": [
+            "INITIAL_IGNITION"
+          ]
+        },
+        {
+          "phase": "EXPANSION",
+          "enteredAt": "2026-08-05T16:45:00+00:00",
+          "reasonCodes": [
+            "NORMALIZED_MOVE_ACTIVE",
+            "RVOL_ACTIVE",
+            "TAKER_BUYING_ACTIVE",
+            "CVD_NON_NEGATIVE"
+          ]
+        }
+      ],
+      "breakoutAttemptHistory": [
+        {
+          "attemptId": "26100000-101",
+          "level": 101.0,
+          "breakoutCandleOpenTime": 26100000,
+          "breakoutCandleCloseTime": 26999999,
+          "status": "HOLDING",
+          "barsSinceBreakout": 0,
+          "firstFailureTime": null,
+          "retestCount": 0,
+          "retestCandleCloseTimes": []
+        }
+      ],
+      "transitionContract": {
+        "transitions": {
+          "new": "NEW",
+          "same": "UNCHANGED",
+          "scoreChanged": "UPDATED",
+          "confirmedToWatch": "DOWNGRADED",
+          "watchToConfirmed": "UPGRADED",
+          "partialEvaluation": "UNCHANGED",
+          "firstMissingWithinGrace": null,
+          "missingBeyondGrace": "EXPIRED"
+        },
+        "eventSequence": [
+          "NEW",
+          "UNCHANGED",
+          "UPDATED",
+          "DOWNGRADED",
+          "UPGRADED",
+          "UNCHANGED",
+          "EXPIRED"
+        ],
+        "finalLifecycleStatus": "EXPIRED",
+        "finalMissingStepCount": 2
+      },
+      "outcomeReturns": {
+        "15m": 0.9803921568627451,
+        "30m": 1.9607843137254901,
+        "1h": 3.9215686274509802,
+        "2h": 5.88235294117647,
+        "4h": -0.9803921568627451
+      },
+      "excursions": {
+        "1h": {
+          "mfePct": 4.901960784313726,
+          "maePct": -3.9215686274509802
+        },
+        "4h": {
+          "mfePct": 7.8431372549019605,
+          "maePct": -6.862745098039216
+        }
+      }
+    },
+    "snapshotOutcome": {
+      "snapshotId": "v1.4.0-TESTUSDT-27000000",
+      "lifecycleId": "TESTUSDT-27000000",
+      "symbol": "TESTUSDT",
+      "effectiveTimeMs": 27000000,
+      "signalEvent": "NEW",
+      "marketPhase": "IGNITION",
+      "opportunityType": "QUALITY_BREAKOUT",
+      "legacyScore": 88,
+      "scores": {
+        "opportunity": 64,
+        "setupQuality": 97,
+        "risk": 35,
+        "confidence": 100
+      },
+      "referencePrice": 102.0,
+      "referencePriceBasis": "SNAPSHOT_ANALYSIS_PRICE",
+      "outcomeTrackingStatus": "PENDING"
+    },
+    "candidateVariants": {
+      "PRICE_1H_MIN_1_5": {
+        "eligible": true,
+        "minPriceChange1hPct": 1.5,
+        "actualPriceChange1hPct": 1.75,
+        "evaluationStatus": "COMPLETE"
+      },
+      "PRICE_1H_MIN_2_0": {
+        "eligible": false,
+        "minPriceChange1hPct": 2.0,
+        "actualPriceChange1hPct": 1.75,
+        "evaluationStatus": "COMPLETE",
+        "rejectionReason": "PRICE_CHANGE_BELOW_VARIANT_MIN"
+      }
+    },
+    "mfePath": {
+      "mfePct": 7.8431372549019605,
+      "maePct": -6.862745098039216,
+      "timeToMfeMinutes": 150.0,
+      "timeToMaeMinutes": 165.0,
+      "preMfeMaePct": -5.88235294117647,
+      "maxGivebackFromMfePctPoints": 14.705882352941178,
+      "endReturnPct": -0.9803921568627451,
+      "mfeRetainedAtEndPct": -12.5,
+      "retentionClass": "FULL_REVERSAL",
+      "timeTo1PctMinutes": 15.0,
+      "timeTo2PctMinutes": 30.0,
+      "timeTo3PctMinutes": 45.0,
+      "timeTo5PctMinutes": 90.0
+    },
+    "tpSl": {
+      "scenarioIds": [
+        "PCT_TP1_SL0_5",
+        "PCT_TP2_SL1",
+        "PCT_TP3_SL1",
+        "PCT_TP3_SL1_5",
+        "ATR_TP1_SL0_5",
+        "ATR_TP1_5_SL1"
+      ],
+      "entryModels": [
+        "SIGNAL_CLOSE",
+        "NEXT_CANDLE_OPEN"
+      ],
+      "ambiguousPolicies": [
+        "CONSERVATIVE",
+        "OPTIMISTIC",
+        "EXCLUDE"
+      ],
+      "sample": {
+        "direction": "LONG",
+        "entryPrice": 102.0,
+        "takeProfitPrice": 104.0,
+        "stopLossPrice": 100.0,
+        "rawExitType": "TAKE_PROFIT",
+        "resolvedExitType": "TAKE_PROFIT",
+        "exitPrice": 104.0,
+        "holdingMinutes": 15.0,
+        "returnPct": 1.9607843137254901,
+        "ambiguousBothHit": false,
+        "excludedFromStatistics": false,
+        "resultBasis": "GROSS_PRICE_MOVEMENT",
+        "feesIncluded": false,
+        "slippageIncluded": false,
+        "fundingCostIncluded": false
+      }
+    },
+    "batchSummary": {
+      "snapshotHitCount": 2,
+      "uniqueLifecycleSignalCount": 1,
+      "duplicateSnapshotHitsSuppressed": 1,
+      "newCount": 1,
+      "updatedCount": 0,
+      "upgradedCount": 0,
+      "downgradedCount": 0,
+      "unchangedCount": 1,
+      "expiredCount": 1,
+      "initialConfirmedCount": 1,
+      "latestConfirmedCount": 1
+    }
+  }
+}

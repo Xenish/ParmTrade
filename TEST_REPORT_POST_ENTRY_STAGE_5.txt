@@ -1,0 +1,133 @@
+ParmTrade Post-Entry Stage 5 v1.3 Persisted Metadata Contract Hardening — Test Report
+===============================================
+
+Scope
+-----
+Stage 5A/5B/5C harden causal completeness and persisted-derived semantics without
+changing the approved running MFE/MAE excursion mathematics. Stage 5 remains
+an offline, zero-market-API research pass over immutable Stage-4 artifacts.
+
+Source-tree verification
+------------------------
+Stage 5 targeted tests:          68 / 68 PASS
+Stage 0–5 targeted tests:       291 / 291 PASS
+Full unittest discovery:        862 / 862 PASS
+python -m pytest:               908 PASS + 441 subtests PASS
+Python compile:                  87 / 87 PASS
+
+Stage-5 version / config
+------------------------
+POST_ENTRY_DERIVED_SCHEMA_VERSION = 1.1
+POST_ENTRY_DERIVED_ENGINE_VERSION = 1.1-shadow
+Default derived config hash:
+840e66a84800dfae160f580291108cf76d886fda68a4639f410902460c3927db
+
+Freeze / regression verification
+--------------------------------
+Stage 0 semanticHash:
+dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d  PASS
+
+Stage 1 fixture SHA256:
+08116b88f129fd27df70062a03c184f6354359d42e26622206d514a007e1a07a  UNCHANGED
+
+Stage 2 scanner parity fixture SHA256:
+fa26dae347e1bb4dd0126f8e4b8aebfce2e618cd0b47b017d661375acd50ea9c  UNCHANGED
+
+Stage 3 tracker fixture SHA256:
+8cecaca1d7d2becabb7859b2ddef4ea5067d84542306773b07cd09cdbe0126e8  UNCHANGED
+
+Stage 4 feature artifact SHA256:
+7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c  UNCHANGED
+
+Stage 4 raw MarketStructure artifact SHA256:
+4043fb1cfed2be259191f86dba5dbef8eabd1bf987e9cabe21e4d87be69fdb31  UNCHANGED
+
+Stage 5 frozen fixture version:
+post-entry-stage5-derived-v1.1
+
+Stage 5 frozen derived artifact SHA256:
+c8c152a29f83faee4e5333a99c0998ab2dfd4a9addc7aaf616dca5e6e0cddcc4
+
+Stage 5 frozen derived summary SHA256:
+47cecc9fb568b5fb36c9ffda6537ccc56e49ed4db14530ddfc59af2e34a28d10
+
+Core Stage-5 acceptance evidence
+--------------------------------
+- T0 entry-anchor semantics: PASS
+- T+15+ OHLC high/low excursion: PASS
+- 1,000 randomized 16-candle LONG paths vs main.directional_excursion_pct:
+  MFE mismatches = 0, MAE mismatches = 0
+- final MFE/MAE/peak/trough parity with mfe_path.calculate_excursion_path: PASS
+- MFE monotonicity / MAE monotonicity: PASS
+- peak/trough monotonicity: PASS
+- currentReturn formula: PASS
+- giveback formula and ratio > 1: PASS
+- no fabricated intrabar exact timestamp: PASS
+- exact-time 15m/30m/60m delta lookup: PASS
+- no forward-fill: PASS
+- OI unavailable => null delta: PASS
+- same-symbol overlapping lifecycle isolation: PASS
+- MarketPhase T0 initialization from legacy truth: PASS
+- no FIRST_COMPLETE_OBSERVATION reset after T0: PASS
+- production phase hysteresis/confirmation persistence: PASS
+- Stage-4 inputs revalidated/reconciled before Stage-5: PASS
+- deterministic rebuild and source-SHA binding: PASS
+- Stage-5 market API call count = 0: PASS
+
+Stage 5A causal-completeness / durable-contract evidence
+-------------------------------------------------------
+- Missing scheduled post-entry bar permanently flips
+  runningStateHistoryComplete=false: PASS
+- T45..T240 remain runningState PARTIAL after a T30 gap: PASS
+- Hidden/missing extreme can understate observed MFE but is never labeled exact: PASS
+- Missing T0 never fabricates MarketPhase initialization/IGNITION: PASS
+- Missing T0 phase remains null/PARTIAL with MISSING_T0_MARKET_PHASE_STATE: PASS
+- Middle scheduled gap permanently flips marketPhaseHistoryComplete=false: PASS
+- Best-effort phase replay after a gap remains PARTIAL with MARKET_PHASE_HISTORY_GAP: PASS
+- Sequence validator rejects false->true causal-completeness recovery: PASS
+- Active S/R zone set = supports union resistances, not all historical zones: PASS
+- Broken zone leaves active set and is emitted in removed set-diff: PASS
+- Future-label families finalPeak*/shortMfe*/shortMae*/longExitLabel*/
+  flipLabel*/shortOpportunity*/flipOpportunity* rejected: PASS
+- Legitimate Binance futures* keys remain allowed: PASS
+- Persisted derivedQuality/dataQuality/missingDerivedFeatures re-derived exactly: PASS
+- Temporal MarketPhase candidate/phase enum is strict: PASS
+- Unavailable transition semantic payloads must be null/unavailable: PASS
+
+Scope / non-goals preserved
+---------------------------
+No future remaining-MFE/MAE labels, future short outcomes, future giveback,
+LONG-exit/flip labels, dynamic TP/SL, trailing stop, ML model, new scanner
+score/rule, or market-data acquisition was added.
+
+Clean-staging verification
+--------------------------
+Stage 5 targeted:          68 / 68 PASS
+Stage 0–5 targeted:       291 / 291 PASS
+Full unittest discovery: 862 / 862 PASS
+python -m pytest:         908 PASS + 441 subtests PASS
+Python compile:            87 / 87 PASS
+Causal/frozen SHA smoke:   PASS
+
+Final clean manifest
+--------------------
+SHA256SUMS:               495 / 495 PASS
+
+Stage 5B persisted-contract evidence
+------------------------------------
+- COMPLETE MarketPhase requires non-null phase/candidate/confirmationCount: PASS
+- PARTIAL missing-T0/null phase semantics remain valid: PASS
+- transition str endpoints reject mapping/list payloads: PASS
+- transition bool endpoints reject non-bool payloads: PASS
+- nested tpSlOutcome/mfePct payload smuggling through transition endpoints: REJECTED
+- frozen Stage-5 derived artifact SHA unchanged: PASS
+
+
+Stage 5C marketPhaseVersion metadata evidence
+---------------------------------------------
+- COMPLETE + marketPhaseVersion=None: REJECTED
+- COMPLETE + marketPhaseVersion="": REJECTED
+- COMPLETE + marketPhaseVersion=whitespace-only: REJECTED
+- Normal builder version `1.0.1-shadow`: PASS
+- PARTIAL missing-T0/null phase semantics remain valid: PASS
+- frozen Stage-5 derived artifact SHA unchanged: PASS

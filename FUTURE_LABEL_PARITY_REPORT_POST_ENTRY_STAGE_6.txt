@@ -1,0 +1,36 @@
+ParmTrade — Post-Entry Stage 6 Future Label Parity Report
+==========================================================
+
+Frozen source lifecycle: TESTUSDT-STAGE4
+Entry/reference: 100.0
+Snapshots: 17 (T0..T+240, 15m)
+
+T0 remaining LONG parity
+------------------------
+Stage6 remainingLongMfePct:  0.20000000000000018
+Stage5 final runningMfePct:  0.20000000000000018
+Legacy 4h LONG MFE:          0.20000000000000281
+
+Stage6 remainingLongMaePct: -0.30000000000000027
+Stage5 final runningMaePct: -0.30000000000000027
+Legacy 4h LONG MAE:         -0.29999999999999716
+
+Differences are floating-point representation only.
+
+LONG/SHORT symmetry
+-------------------
+Every COMPLETE fixed horizon is independently compared against
+main.directional_excursion_pct() for both LONG and SHORT.
+All comparisons PASS.
+
+Fixed horizon COMPLETE counts
+-----------------------------
+15m:  16
+30m:  15
+60m:  13
+120m: 9
+240m: 1 (T0 only)
+
+Stage6 does not synthesize 240m labels after T0 because Stage4 source data ends
+at original lifecycle T+240. Extended 4h-from-each-snapshot ground truth would
+require source collection to T+480 in a separate future stage.

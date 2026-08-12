@@ -1,0 +1,33 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.tmp
+*.log
+.DS_Store
+__MACOSX/
+
+# Local credentials and machine-specific configuration.
+.env
+.env.*
+*.pem
+*.key
+
+# Generated scanner/backtest state and research caches.
+scanner_state.json
+signal_history.json
+scan_results.json
+historical_runs/
+historical_runs 2/
+backtest_runs/
+historical_series_cache/
+historical_universe_registry.json
+
+# Generated packages, backups and release artifacts.
+deliverables/
+releases/
+integration_backups/
+*.zip
+
+# Finder-created duplicate folders are not source trees.
+market_structure 2/

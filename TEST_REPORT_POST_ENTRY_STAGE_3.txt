@@ -1,0 +1,96 @@
+ParmTrade Post-Entry Stage 3 — Test Report
+===========================================
+
+Stage 0 semantic baseline
+-------------------------
+expected: dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d
+actual:   dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d
+verified: PASS
+
+Stage 1 immutable contract
+--------------------------
+Core/version/config/models/analysis_contract/fixture SHA checks: PASS
+Post-entry config hash:
+1329cce0f5fbe85e2140430b185a765eb924884fbacd9b1948ab010823e8af7d
+
+Stage 2 regression
+------------------
+Parity fixture SHA:
+fa26dae347e1bb4dd0126f8e4b8aebfce2e618cd0b47b017d661375acd50ea9c
+Eight-case output parity:  PASS
+Eight-case request parity: PASS
+Feature Snapshot Core SHA unchanged:
+f5110718250a29f935858405c0f648e08dcffb20e60977ed84cd6c9b3087a3c4
+
+Stage 3 targeted modules
+------------------------
+test_post_entry_stage3_tracker:    20/20 PASS
+test_post_entry_stage3_scheduler:  12/12 PASS
+test_post_entry_stage3_state_store: 9/9 PASS
+test_post_entry_stage3_regression: 12/12 PASS
+Stage 3 total:                     53/53 PASS
+
+Combined targeted suite
+-----------------------
+Command:
+python -m unittest -q \
+  test_post_entry_stage0 \
+  test_post_entry_stage1 \
+  test_feature_snapshot \
+  test_post_entry_stage2 \
+  test_post_entry_stage3_tracker \
+  test_post_entry_stage3_scheduler \
+  test_post_entry_stage3_state_store \
+  test_post_entry_stage3_regression
+
+Result: 156/156 PASS
+
+Full project
+------------
+Command: python -m unittest discover -q
+Result: 727/727 PASS
+
+Python compile
+--------------
+Command: python -m compileall -q -f .
+Python files: 64
+Errors: 0
+Result: PASS
+
+Key Stage 3 mutation/safety coverage
+------------------------------------
+PASS duplicate lifecycle registration is idempotent
+PASS same lifecycle + changed entry price conflicts
+PASS same lifecycle + changed direction conflicts
+PASS T+45 catch-up returns all missed obligations
+PASS duplicate ACK is idempotent
+PASS non-planned T+17 ACK rejected
+PASS wrong pathSnapshotId rejected
+PASS scanner EXPIRED does not cancel tracker
+PASS overlapping same-symbol lifecycles isolated
+PASS ACK lifecycle A does not mutate lifecycle B
+PASS candidate-variant NEW skipped
+PASS brand-new SHORT skipped
+PASS partial MAIN NEW may register with valid identity
+PASS disabled config produces no tracker/state file
+PASS corrupt state hard-fails
+PASS config/schema/engine mismatch hard-fails
+PASS INCOMPLETE + 17/17 completed state is rejected as corruption
+PASS resume existing enabled state with disabled config hard-fails
+PASS enabled→disabled resume mismatch preserves existing state bytes
+PASS atomic replace failure preserves old state
+PASS public tracker status/completed-set mutation blocked
+PASS batch creates ACTIVE 17-pending state without auto-ACK
+PASS interrupted batch resume keeps one tracker and catch-up obligations
+PASS tracker/scheduler/registration add no market request path
+PASS Stage 4+ feature/outcome runtime artifacts remain absent
+
+Package verification
+--------------------
+Final clean ZIP extraction verification:
+SHA256SUMS:     454/454 PASS
+Targeted suite: 156/156 PASS
+Full suite:     727/727 PASS
+Python compile: 64/64 PASS
+
+No test-generated historical run artifacts are included beyond the Stage-2 reference file set.

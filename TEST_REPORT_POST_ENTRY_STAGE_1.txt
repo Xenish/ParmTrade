@@ -1,0 +1,38 @@
+ParmTrade — Post-Entry Stage 1 Test Report
+
+Stage-0 reference before implementation:
+- Full suite: 580/580 PASS
+- Semantic hash: dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d
+
+Stage-1 final verification after factory-only hardening:
+- Stage-0 targeted tests: 9/9 PASS
+- Stage-1 targeted tests: 44/44 PASS
+- Combined Stage-0 + Stage-1 targeted: 53/53 PASS
+- Full project suite: 624/624 PASS
+- Python compile: 53 files, 0 errors
+- Stage-0 semantic hash after implementation: dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d
+- Post-entry config hash: 1329cce0f5fbe85e2140430b185a765eb924884fbacd9b1948ab010823e8af7d
+
+Boundary/mutation coverage includes:
+- interval 0 / negative / bool rejection
+- invalid/non-divisible horizon rejection
+- NaN / +/-Inf / zero / negative / bool entry-price rejection
+- same-symbol multiple-lifecycle isolation
+- deterministic pathSnapshotId
+- T+7m / T+241m / T+255m rejection
+- config and serialized-dict immutability
+- nested futureLabels and futureShortMfe4h detection
+- package import filesystem side-effect check
+- protected dependency/import isolation
+- protected Stage-0/production SHA regression
+- Stage-0 semantic fixture regression
+- direct LifecyclePlan construction rejection (including zero-arg)
+- direct SnapshotIdentity construction rejection (including zero-arg)
+- builder-created domain object immutability
+- internal lifecycle constructor invalid derived schedule rejection
+- internal snapshot constructor wrong pathSnapshotId rejection
+- internal snapshot constructor wrong minutesSinceEntry rejection
+
+Runtime behavior changed: NO
+Network/API behavior changed: NO
+Production scanner imports post_entry_research: NO

@@ -1,0 +1,26 @@
+{
+  "configHash": "481c6038e0397ac35c55122dbb436fba8dee8c51beb8a4bbb81862ad9677777a",
+  "engineVersion": "1.0-research",
+  "fileSha256": {
+    "post_entry_future_labels.jsonl": "060e0ca7a0c26f171a85c71deb7931f993c914e25a9310372b12c8f7184d971d",
+    "post_entry_future_labels_summary.json": "58876b86ef05f1d95ced07128274bd3489e2ccf69205ca575fac8df04760bd1f"
+  },
+  "fixedHorizonAvailability": {
+    "120m": 9,
+    "15m": 16,
+    "240m": 1,
+    "30m": 15,
+    "60m": 13
+  },
+  "fixtureVersion": "post-entry-stage6-future-labels-v1",
+  "inputDerivedArtifactSha256": "62e9053753cb62c231b3ef862aaf31d592a055cd47a7de1282847bfa20b55f2a",
+  "inputFeatureArtifactSha256": "7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c",
+  "inputStage4FixtureVersion": "post-entry-stage4-example-v1.2",
+  "inputStage5FixtureVersion": "post-entry-stage5-derived-v1.1",
+  "labelRowCount": 17,
+  "legacy4hMaePct": -0.29999999999999716,
+  "legacy4hMfePct": 0.20000000000000281,
+  "schemaVersion": "1.0",
+  "t0RemainingLongMaePct": -0.30000000000000027,
+  "t0RemainingLongMfePct": 0.20000000000000018
+}

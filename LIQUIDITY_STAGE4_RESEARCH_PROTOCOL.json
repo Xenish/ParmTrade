@@ -1,0 +1,192 @@
+{
+  "acceptance": {
+    "automaticProductionPromotion": false,
+    "comparison": "MODEL_D_VS_MODEL_C",
+    "evidence": "OUT_OF_FOLD_INCREMENTAL_INFORMATION",
+    "inSampleOnlyAccepted": false,
+    "minimumImportantTargets": 1
+  },
+  "cohort": "FOUR_FILTER_PASSING_LIFECYCLES",
+  "cohortPredicate": {
+    "scannerEligibilityAtTime.passesAtrPctGate": true,
+    "scannerEligibilityAtTime.passesNormalizedMoveGate": true,
+    "scannerEligibilityAtTime.passesPriceGate": true,
+    "scannerEligibilityAtTime.passesRvolGate": true
+  },
+  "execution": {
+    "estimator": "DETERMINISTIC_RIDGE_LOGISTIC",
+    "hyperparameterSelection": "INNER_GROUP_KFOLD",
+    "missingValuePolicy": "TRAIN_FOLD_MEDIAN",
+    "probabilityThresholdSelection": "INNER_GROUP_KFOLD",
+    "runner": "post_entry_research.analysis_lab.liquidity_oof.run_nested_oof_model_comparison"
+  },
+  "hypotheses": [
+    {
+      "context": [
+        "liquidity.buySideReclaim1h",
+        "resistanceDistanceAtr1h"
+      ],
+      "expectedEffect": "LOWER_LONG_CONTINUATION_QUALITY",
+      "hypothesisId": "LIQ-H1",
+      "productionRule": false
+    },
+    {
+      "context": [
+        "liquidity.sellSideReclaim1h",
+        "supportDistanceAtr1h"
+      ],
+      "expectedEffect": "HIGHER_LONG_CONTINUATION_QUALITY",
+      "hypothesisId": "LIQ-H2",
+      "productionRule": false
+    },
+    {
+      "context": [
+        "liquidity.buySideDistanceAtr1h"
+      ],
+      "expectedEffect": "NEARER_BUY_SIDE_REDUCES_MOVEMENT_ROOM",
+      "hypothesisId": "LIQ-H3",
+      "productionRule": false
+    },
+    {
+      "context": [
+        "LIQUIDITY_TAKEN",
+        "LIQUIDITY_SWEPT_AND_RECLAIMED"
+      ],
+      "expectedEffect": "OUTCOME_DISTRIBUTIONS_DIFFER",
+      "features": [
+        "liquidity.buySideTaken15m",
+        "liquidity.sellSideTaken15m",
+        "liquidity.buySideTaken1h",
+        "liquidity.sellSideTaken1h",
+        "liquidity.buySideReclaim15m",
+        "liquidity.sellSideReclaim15m",
+        "liquidity.buySideReclaim1h",
+        "liquidity.sellSideReclaim1h"
+      ],
+      "hypothesisId": "LIQ-H4",
+      "productionRule": false
+    }
+  ],
+  "models": {
+    "MODEL_A": [
+      "priceChange1hPct",
+      "atrPct1h",
+      "relativeVolume15m",
+      "normalizedMove1h"
+    ],
+    "MODEL_B": [
+      "priceChange1hPct",
+      "atrPct1h",
+      "relativeVolume15m",
+      "normalizedMove1h",
+      "resistanceDistanceAtr15m",
+      "supportDistanceAtr15m",
+      "insideResistance15m",
+      "insideSupport15m",
+      "resistanceDistanceAtr1h",
+      "supportDistanceAtr1h"
+    ],
+    "MODEL_C": [
+      "priceChange1hPct",
+      "atrPct1h",
+      "relativeVolume15m",
+      "normalizedMove1h",
+      "resistanceDistanceAtr15m",
+      "supportDistanceAtr15m",
+      "insideResistance15m",
+      "insideSupport15m",
+      "resistanceDistanceAtr1h",
+      "supportDistanceAtr1h",
+      "insideBearishFvg15m",
+      "insideBullishFvg15m",
+      "actionableBullishFvgCount15m",
+      "actionableBearishFvgCount15m"
+    ],
+    "MODEL_D": [
+      "priceChange1hPct",
+      "atrPct1h",
+      "relativeVolume15m",
+      "normalizedMove1h",
+      "resistanceDistanceAtr15m",
+      "supportDistanceAtr15m",
+      "insideResistance15m",
+      "insideSupport15m",
+      "resistanceDistanceAtr1h",
+      "supportDistanceAtr1h",
+      "insideBearishFvg15m",
+      "insideBullishFvg15m",
+      "actionableBullishFvgCount15m",
+      "actionableBearishFvgCount15m",
+      "liquidity.buySideDistanceAtr15m",
+      "liquidity.sellSideDistanceAtr15m",
+      "liquidity.buySideSweep15m",
+      "liquidity.sellSideSweep15m",
+      "liquidity.buySideReclaim15m",
+      "liquidity.sellSideReclaim15m",
+      "liquidity.barsSinceBuySideSweep15m",
+      "liquidity.barsSinceSellSideSweep15m",
+      "liquidity.buySideDistanceAtr1h",
+      "liquidity.sellSideDistanceAtr1h",
+      "liquidity.buySideSweep1h",
+      "liquidity.sellSideSweep1h",
+      "liquidity.buySideReclaim1h",
+      "liquidity.sellSideReclaim1h",
+      "liquidity.barsSinceBuySideSweep1h",
+      "liquidity.barsSinceSellSideSweep1h",
+      "liquidity.buySideTaken15m",
+      "liquidity.sellSideTaken15m",
+      "liquidity.buySideTaken1h",
+      "liquidity.sellSideTaken1h"
+    ]
+  },
+  "observationUnit": "ONE_ENTRY_SNAPSHOT_PER_LIFECYCLE",
+  "protocolHash": "dc31d631a1860d9aeeaa7ed08c432ede05a787feb974c785a0e05f2ff9934647",
+  "protocolVersion": "1.1",
+  "split": {
+    "evaluation": "OUTER_TEST_ONLY",
+    "featureSelection": "INNER_TRAIN_ONLY",
+    "group": "symbol",
+    "thresholdSelection": "INNER_TRAIN_ONLY",
+    "type": "NESTED_GROUP_KFOLD"
+  },
+  "targets": {
+    "MAE_LE_NEG_10": {
+      "operator": "LE",
+      "source": "remainingTrackedPath.remainingLongMaePct",
+      "threshold": -10.0
+    },
+    "MAE_LE_NEG_5": {
+      "operator": "LE",
+      "source": "remainingTrackedPath.remainingLongMaePct",
+      "threshold": -5.0
+    },
+    "MFE_GE_1": {
+      "operator": "IDENTITY_BOOL",
+      "source": "longThresholdHits.1pct.hit"
+    },
+    "MFE_GE_3": {
+      "operator": "IDENTITY_BOOL",
+      "source": "longThresholdHits.3pct.hit"
+    },
+    "SL3_BEFORE_TP3": {
+      "ambiguityPolicy": "EXCLUDE_SAME_BAR",
+      "operator": "FIRST_HIT_ORDER_INVERSE",
+      "sources": [
+        "longThresholdHits.3pct.firstHitObservedAtMs",
+        "shortThresholdHits.3pct.firstHitObservedAtMs"
+      ],
+      "stopLossPct": 3.0,
+      "takeProfitPct": 3.0
+    },
+    "TP3_BEFORE_SL3": {
+      "ambiguityPolicy": "EXCLUDE_SAME_BAR",
+      "operator": "FIRST_HIT_ORDER",
+      "sources": [
+        "longThresholdHits.3pct.firstHitObservedAtMs",
+        "shortThresholdHits.3pct.firstHitObservedAtMs"
+      ],
+      "stopLossPct": 3.0,
+      "takeProfitPct": 3.0
+    }
+  }
+}

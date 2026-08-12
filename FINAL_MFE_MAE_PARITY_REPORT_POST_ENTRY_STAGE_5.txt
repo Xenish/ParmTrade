@@ -1,0 +1,63 @@
+ParmTrade Post-Entry Stage 5 — Final MFE/MAE Parity Report
+===========================================================
+
+Purpose
+-------
+Verify that Stage-5 causal running excursion math preserves the approved legacy
+LONG entry-anchor semantics and does not invent a new MFE/MAE definition.
+
+Test A — main.directional_excursion_pct
+---------------------------------------
+Entry price: 100.0
+Post-entry bars: 16 x 15m
+
+Stage5 runningMfePct :  7.000000000000006
+Legacy MFE           :  7.000000000000001
+Stage5 runningMaePct : -10.999999999999998
+Legacy MAE           : -11.0
+Stage5 peak price    : 107.0
+Stage5 trough price  : 89.0
+
+Result: PASS (floating-point representation only)
+
+Test B — mfe_path.calculate_excursion_path
+-------------------------------------------
+Entry price: 100.0
+Post-entry bars: 16 x 15m
+Horizon: 240 minutes
+
+Stage5 runningMfePct :  3.200000000000003
+Legacy mfePct        :  3.200000000000003
+Stage5 runningMaePct : -2.400000000000002
+Legacy maePct        : -2.4000000000000057
+Stage5 peak price    : 103.2
+Legacy mfePrice      : 103.2
+Stage5 trough price  : 97.6
+Legacy maePrice      : 97.6
+Legacy pathStatus    : EVALUATED
+
+Result: PASS (existing float tolerance)
+
+Entry-anchor edge semantics
+---------------------------
+- T0 MFE/MAE = 0.
+- T0 signal-candle high/low is not included in post-entry excursion.
+- If no favorable post-entry excursion exists, peak remains entry anchor.
+- If no adverse post-entry excursion exists, trough remains entry anchor.
+
+Conclusion
+----------
+Stage-5 running MFE/MAE is semantically compatible with both existing excursion
+engines used by ParmTrade. No MFE/MAE production mathematics was modified.
+
+Stage 5A randomized regression
+------------------------------
+After causal-completeness hardening, 1,000 deterministic-random 16-candle LONG paths
+were compared again against main.directional_excursion_pct().
+
+Paths checked : 1000
+MFE mismatch  : 0
+MAE mismatch  : 0
+
+Result: PASS. Stage 5A changed confidence/quality semantics only; excursion mathematics
+remain identical.

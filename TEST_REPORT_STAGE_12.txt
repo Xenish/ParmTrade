@@ -1,0 +1,38 @@
+ParmTrade Aşama 12 — Final Test Raporu
+=====================================
+
+Python derleme: BAŞARILI
+Unit/regression testleri: 192 / 192 BAŞARILI
+Başarısız test: 0
+
+Kapanış regresyonları:
+- TIME_MISMATCH actual result zaman hizalaması: BAŞARILI
+- TIME_MISMATCH confidence = 47 ve timeAlignment component = 0: BAŞARILI
+- NO_SPOT_PAIR veri/zaman hatası değildir: BAŞARILI
+- excessVolatilityRisk risk skorunu artırır: BAŞARILI
+- buyerAbsorptionRisk risk skorunu artırır: BAŞARILI
+- leverageOnlyMove risk skorunu artırır: BAŞARILI
+- Derived feature'lar opportunity/setup/confidence skorlarını değiştirmez: BAŞARILI
+- Legacy label/blocker ortak boolean kullanımı: BAŞARILI
+- Risk component ağırlıkları toplamı = 100: BAŞARILI
+- Transform değişiklikleri configHash değerini değiştirir: BAŞARILI
+- Worker değişikliği configHash değerini değiştirmez: BAŞARILI
+- Transform değişikliği decisionMode değerini değiştirmez: BAŞARILI
+- Feature usage/weight score-name bütünlüğü: BAŞARILI
+
+Legacy doğrulamalar:
+- Normal analiz senaryosu: EŞDEĞER
+- TIME_MISMATCH senaryosu legacy alanları: EŞDEĞER
+- Leverage-only senaryosu legacy alanları: EŞDEĞER
+- Excess volatility senaryosu legacy alanları: EŞDEĞER
+- Buyer absorption senaryosu legacy alanları: EŞDEĞER
+- calculate_breakout differential: 20.000 / 20.000 EŞLEŞTİ
+
+Korunan altyapı:
+- Stage 9 request benchmark
+- Stage 10 metadata/config hash
+- Stage 11 breakout tracking
+- PARTIAL lifecycle koruması
+- Resume/rebuild idempotence
+
+Canlı Binance API taraması çalıştırılmadı.

@@ -1,0 +1,41 @@
+ParmTrade Aşama 11 Observation-Window Düzeltmesi Test Raporu
+============================================================
+
+Derleme:
+  python3 -m py_compile main.py test_main.py
+  SONUÇ: BAŞARILI
+
+Unit / regression testleri:
+  python3 -m unittest -v
+  Toplam: 169
+  Başarılı: 169
+  Başarısız: 0
+
+Legacy breakout diferansiyel testi:
+  Aşama 10 onaylı sürüm ile düzeltilmiş Aşama 11 calculate_breakout() sonuçları
+  5.000 deterministik rastgele mum dizisinde karşılaştırıldı.
+  Eşleşen: 5.000
+  Fark: 0
+
+Doğrulanan yeni kritik senaryolar:
+  - Compact 30-candle breakout observation window
+  - Attempt detector'ın 8-mum origin penceresinden çıktıktan sonra retest
+  - Geniş step içinde failure ve sonraki recovery
+  - Observation retest deduplication
+  - Kesintisiz run ile interrupt + resume eşdeğerliği
+  - PARTIAL snapshot cursor/history koruması
+  - İlk gözlem PARTIAL ise COMPLETE kalite ilan edilmemesi
+  - Observation gap quality
+  - GAP içinde açık failure uygulanması
+  - Legacy cursorsuz kayıt için UNKNOWN_LEGACY migration
+  - Quality alanı olup cursor'ı olmayan legacy kayıt migration'ı
+  - Batch ve direct historical breakout snapshot alan eşdeğerliği
+
+Korunan davranışlar:
+  - Legacy calculate_breakout tuple
+  - Legacy score / WATCH / CONFIRMED
+  - Setup type ve result sıralaması
+  - Lifecycle event kuralları
+  - Outcome hesapları
+  - Stage 9 request davranışı
+  - Stage 10 metadata/config hash mekanizması

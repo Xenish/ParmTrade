@@ -1,0 +1,206 @@
+{
+  "analysisTimeMs": 1786320000000,
+  "cases": [
+    {
+      "caseId": "KOMA:BUY_SIDE_SWEEP_RECLAIM:15m:LP:BSL:1785123000000:RECLAIM:1785125700000:1785126600000",
+      "category": "BUY_SIDE_SWEEP_RECLAIM",
+      "closeRelation": "BELOW_POOL",
+      "event": "BUY_SIDE_SWEEP_RECLAIM",
+      "eventId": "15m:LP:BSL:1785123000000:RECLAIM:1785125700000:1785126600000",
+      "poolId": "15m:LP:BSL:1785123000000",
+      "poolRange": {
+        "high": 0.007816,
+        "low": 0.007816
+      },
+      "sourceCandle": {
+        "closeTimeMs": 1785126600000,
+        "openTimeMs": 1785125700000
+      },
+      "time": 1785126600000,
+      "timeframe": "15m"
+    },
+    {
+      "caseId": "KOMA:SELL_SIDE_SWEEP_RECLAIM:15m:LP:SSL:1785135600000:RECLAIM:1785139200000:1785140100000",
+      "category": "SELL_SIDE_SWEEP_RECLAIM",
+      "closeRelation": "ABOVE_POOL",
+      "event": "SELL_SIDE_SWEEP_RECLAIM",
+      "eventId": "15m:LP:SSL:1785135600000:RECLAIM:1785139200000:1785140100000",
+      "poolId": "15m:LP:SSL:1785135600000",
+      "poolRange": {
+        "high": 0.007837,
+        "low": 0.007837
+      },
+      "sourceCandle": {
+        "closeTimeMs": 1785140100000,
+        "openTimeMs": 1785139200000
+      },
+      "time": 1785140100000,
+      "timeframe": "15m"
+    },
+    {
+      "caseId": "KOMA:LIQUIDITY_TAKEN:15m:LP:SSL:1785122100000:TAKEN:1785124800000:1785125700000",
+      "category": "LIQUIDITY_TAKEN",
+      "closeRelation": "BELOW_POOL",
+      "event": "SELL_SIDE_LIQUIDITY_TAKEN",
+      "eventId": "15m:LP:SSL:1785122100000:TAKEN:1785124800000:1785125700000",
+      "poolId": "15m:LP:SSL:1785122100000",
+      "poolRange": {
+        "high": 0.007759,
+        "low": 0.007759
+      },
+      "sourceCandle": {
+        "closeTimeMs": 1785125700000,
+        "openTimeMs": 1785124800000
+      },
+      "time": 1785125700000,
+      "timeframe": "15m"
+    },
+    {
+      "caseId": "KOMA:FALSE_INTRAHOUR_SWEEP:1h:LP:BSL:1785916800000:RECLAIM:1785927600000:1785931200000",
+      "category": "FALSE_INTRAHOUR_SWEEP",
+      "closeRelation": "BELOW_POOL",
+      "event": "BUY_SIDE_SWEEP_RECLAIM",
+      "eventId": "1h:LP:BSL:1785916800000:RECLAIM:1785927600000:1785931200000",
+      "intrahourEvidence": {
+        "close": 0.012783,
+        "closeTimeMs": 1785929400000,
+        "high": 0.012824,
+        "openTimeMs": 1785928500000,
+        "relation": "TEMPORARY_CLOSE_ABOVE_POOL"
+      },
+      "poolId": "1h:LP:BSL:1785916800000",
+      "poolRange": {
+        "high": 0.012699,
+        "low": 0.012699
+      },
+      "rejectionEvidence": {
+        "close": 0.01247,
+        "closeTimeMs": 1785931200000,
+        "low": 0.012227,
+        "openTimeMs": 1785930300000,
+        "relation": "SUBSEQUENT_CLOSE_BELOW_POOL"
+      },
+      "resistanceEvidence": {
+        "activeRole": "RESISTANCE",
+        "directionalState": "RESISTANCE",
+        "evidenceTimeMs": 1785931200000,
+        "high": 0.012749585714285715,
+        "low": 0.012648414285714286,
+        "zoneId": "1h:R:1785916800000"
+      },
+      "sourceCandle": {
+        "closeTimeMs": 1785931200000,
+        "openTimeMs": 1785927600000
+      },
+      "time": 1785931200000,
+      "timeframe": "1h"
+    },
+    {
+      "caseId": "KOMA:CONFIRMED_1H_ACCEPTANCE:1h:LP:SSL:1785160800000:TAKEN:1785189600000:1785193200000",
+      "category": "CONFIRMED_1H_ACCEPTANCE",
+      "closeRelation": "BELOW_POOL",
+      "event": "SELL_SIDE_LIQUIDITY_TAKEN",
+      "eventId": "1h:LP:SSL:1785160800000:TAKEN:1785189600000:1785193200000",
+      "poolId": "1h:LP:SSL:1785160800000",
+      "poolRange": {
+        "high": 0.007569,
+        "low": 0.007569
+      },
+      "sourceCandle": {
+        "closeTimeMs": 1785193200000,
+        "openTimeMs": 1785189600000
+      },
+      "time": 1785193200000,
+      "timeframe": "1h"
+    },
+    {
+      "caseId": "KOMA:REPEATED_SWEEP:15m:LP:SSL:1785135600000:RECLAIM:1785139200000:1785140100000",
+      "category": "REPEATED_SWEEP",
+      "closeRelation": "ABOVE_POOL",
+      "event": "SELL_SIDE_SWEEP_RECLAIM",
+      "eventId": "15m:LP:SSL:1785135600000:RECLAIM:1785139200000:1785140100000",
+      "poolId": "15m:LP:SSL:1785135600000",
+      "poolRange": {
+        "high": 0.007837,
+        "low": 0.007837
+      },
+      "sourceCandle": {
+        "closeTimeMs": 1785140100000,
+        "openTimeMs": 1785139200000
+      },
+      "sweepCount": 4,
+      "time": 1785140100000,
+      "timeframe": "15m"
+    },
+    {
+      "caseId": "KOMA:POOL_SR_OVERLAP:15m:LP:SSL:1785122100000:TAKEN:1785124800000:1785125700000",
+      "category": "POOL_SR_OVERLAP",
+      "closeRelation": "BELOW_POOL",
+      "event": "SELL_SIDE_LIQUIDITY_TAKEN",
+      "eventId": "15m:LP:SSL:1785122100000:TAKEN:1785124800000:1785125700000",
+      "overlappingZoneIds": [
+        "15m:S:1785122100000"
+      ],
+      "overlappingZones": [
+        {
+          "activeRole": null,
+          "directionalState": "UNRESOLVED",
+          "evidenceTimeMs": 1785125700000,
+          "high": 0.007763085714285714,
+          "low": 0.007754914285714286,
+          "zoneId": "15m:S:1785122100000"
+        }
+      ],
+      "overlapsSupportResistance": true,
+      "poolId": "15m:LP:SSL:1785122100000",
+      "poolRange": {
+        "high": 0.007759,
+        "low": 0.007759
+      },
+      "sourceCandle": {
+        "closeTimeMs": 1785125700000,
+        "openTimeMs": 1785124800000
+      },
+      "supportResistanceEvidenceTimeMs": 1785125700000,
+      "time": 1785125700000,
+      "timeframe": "15m"
+    },
+    {
+      "caseId": "KOMA:POOL_WITHOUT_SR_OVERLAP:15m:LP:BSL:1785141000000:TAKEN:1785147300000:1785148200000",
+      "category": "POOL_WITHOUT_SR_OVERLAP",
+      "closeRelation": "ABOVE_POOL",
+      "event": "BUY_SIDE_LIQUIDITY_TAKEN",
+      "eventId": "15m:LP:BSL:1785141000000:TAKEN:1785147300000:1785148200000",
+      "overlappingZoneIds": [],
+      "overlappingZones": [],
+      "overlapsSupportResistance": false,
+      "poolId": "15m:LP:BSL:1785141000000",
+      "poolRange": {
+        "high": 0.007928,
+        "low": 0.007928
+      },
+      "sourceCandle": {
+        "closeTimeMs": 1785148200000,
+        "openTimeMs": 1785147300000
+      },
+      "supportResistanceEvidenceTimeMs": 1785148200000,
+      "time": 1785148200000,
+      "timeframe": "15m"
+    }
+  ],
+  "catalogHash": "c7e9c1c0dab7034542ecd41d5d9155fea2063a349af9a1d191b5bacced2bf5d5",
+  "dataset": "KOMAUSDT_2026-07-27_2026-08-10",
+  "missingCategories": [],
+  "requiredCategories": [
+    "BUY_SIDE_SWEEP_RECLAIM",
+    "SELL_SIDE_SWEEP_RECLAIM",
+    "LIQUIDITY_TAKEN",
+    "FALSE_INTRAHOUR_SWEEP",
+    "CONFIRMED_1H_ACCEPTANCE",
+    "REPEATED_SWEEP",
+    "POOL_SR_OVERLAP",
+    "POOL_WITHOUT_SR_OVERLAP"
+  ],
+  "status": "PASS",
+  "validationVersion": "1.1"
+}

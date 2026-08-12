@@ -1,0 +1,32 @@
+ParmTrade Post-Entry Stage 7 — Fixed TP/SL Parity Report
+===============================================================
+
+Source of truth: existing tp_sl.py
+Stage7 adapter: FIXED_TPSL_PARITY_V1
+Scenario: PERCENT TP +1.0%, SL -0.5%, time/max hold 240m
+
+Case                         Legacy                         Stage7
+--------------------------------------------------------------------------------
+TP_ONLY CONSERVATIVE         TP @101.0, +1.0%              TP @101.0, +1.0%
+SL_ONLY CONSERVATIVE         SL @99.5, -0.5%               SL @99.5, -0.5%
+NO_HIT CONSERVATIVE          TIME_STOP @100.0, 0.0%        TIME_STOP @100.0, 0.0%
+AMBIGUOUS CONSERVATIVE       raw AMBIG, SL @99.5           raw AMBIG, SL @99.5
+AMBIGUOUS OPTIMISTIC         raw AMBIG, TP @101.0          raw AMBIG, TP @101.0
+GAP_THROUGH_STOP             legacy SL level 99.5          legacy SL level 99.5
+GAP_THROUGH_TP               legacy TP level 101.0         legacy TP level 101.0
+
+Exit type/raw exit/time/price parity: PASS
+Gross return parity: PASS within floating-point tolerance
+T0 signal candle exclusion: PASS
+ATR-based level source = T0 current-safe ATR: PASS
+Randomized executable parity: 100 comparisons, 0 mismatch
+Caller-owned scenario mutation isolation: PASS
+
+Important execution-mode distinction
+------------------------------------
+Fixed adapter preserves legacy TP/SL gap/ambiguity semantics under FIXED_TPSL_LEGACY.
+Generic dynamic Stage7 resting orders use NEXT_BAR_OPEN_V1, where a marketable protective
+order at next open fills at that open price to avoid optimistic gap fills.
+
+Known limitation: legacy EXCLUDE ambiguity is fail-fast in Stage7 v1 rather than emitted as
+a completed numeric-PnL simulation. Conservative and optimistic modes are parity-frozen.

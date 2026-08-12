@@ -1,0 +1,32 @@
+ParmTrade — Aşama 14 Test Raporu
+================================
+
+Python derleme: BAŞARILI
+Toplam test: 225
+Başarılı: 225
+Başarısız: 0
+
+Yeni regression kapsamı:
+- NEW lifecycle IGNITION başlangıcı
+- IGNITION -> EXPANSION
+- EXPANSION -> ACCEPTANCE iki doğrulama
+- EXPANSION -> DECAY iki doğrulama
+- DECAY -> EXHAUSTION iki doğrulama
+- DECAY -> EXPANSION recovery iki doğrulama
+- Structural failure -> FAILED anlık geçiş
+- Geçersiz transition koruması
+- PARTIAL snapshot phase/pending/baseline koruması
+- Rebuild ve resume eşdeğerliği
+- Timeline matchedResults immutability
+- Opportunity type ile market phase bağımsızlığı
+- Score bağımsız phase inference
+- Model config/hash versiyonlama
+- LIVE lifecycle persistence
+- ACTIVE_AT_RANGE_END phase history koruması
+
+Diferansiyel testler:
+- calculate_breakout: 20.000 / 20.000 eşleşti
+- Aşama 13 legacy snapshot: eşleşti
+- Aşama 13 legacy lifecycle: eşleşti
+
+Canlı Binance API taraması çalıştırılmadı.

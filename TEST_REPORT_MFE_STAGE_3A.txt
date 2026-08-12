@@ -1,0 +1,32 @@
+ParmTrade MFE Stage 3A Test Report
+==================================
+
+Targeted path test module:
+- total: 55
+- existing Stage-3 tests: 37
+- new Stage-3A tests: 18
+- result: PASS
+
+Full project test suite:
+- total: 563
+- passed: 563
+- failed: 0
+- result: PASS
+
+Python compilation:
+- result: PASS
+
+Protected behavior:
+- scanner eligibility unchanged
+- candidate thresholds unchanged
+- candidate lifecycle unchanged
+- WATCH/CONFIRMED unchanged
+- score/opportunity/market phase unchanged
+- Stage 2 movement viability logic unchanged
+- TP/SL unchanged
+- legacy numeric MFE/MAE regression preserved
+
+Packaged ZIP verification:
+- clean extraction test suite: 563/563 PASS
+- internal SHA256SUMS entries: 264/264 OK
+- Python compilation from packaged copy: PASS

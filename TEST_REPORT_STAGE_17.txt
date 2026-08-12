@@ -1,0 +1,37 @@
+ParmTrade Aşama 17 — Backtest Analiz Laboratuvarı Final Raporu
+
+Python derleme: BAŞARILI
+Toplam unittest: 329
+Başarılı: 329
+Başarısız: 0
+
+Aşama 16 tabanı: 289 test
+Aşama 17 laboratuvar testleri: 40 test
+
+Doğrulanan kritik sözleşmeler:
+- Lifecycle-weighted average/median/trimmed mean/profit factor/MFE/MAE gerçekten ağırlıklı.
+- Weighted sample-size raw snapshot n yerine weightedN ve evaluated unique lifecycle üzerinden sınıflanıyor.
+- Record ve evaluated nüfus sayaçları ayrıldı.
+- MFE/MAE evaluated sayaçları ayrı.
+- Exact TP/SL strategy key ve sekiz kombinasyon matrix testi başarılı.
+- Karışık TP/SL aggregate descriptive-only olarak işaretli.
+- Run metadata / lifecycle / snapshot / TP-SL version guard başarılı.
+- Run metadata configHash ile kayıt configHash uyuşmazlığı reddediliyor.
+- V1.0 snapshot fallback açık kaynak politikasıyla çalışıyor.
+- Prediction opportunity type, effective opportunity type, phase candidate ve effective phase ayrı boyutlar.
+- Net sembol/lifecycle katkısı konsantrasyonu doğru.
+- 0/0/100, 100/0/0 ve 60/20/20 split dağılımları doğru.
+- Incomplete run varsayılan reddi ve --allow-incomplete akışı doğru.
+- Source run completion bilgileri manifestte mevcut.
+- INCOMPLETE_SOURCE_RUN uyarısı manifest ve sample-quality raporunda mevcut.
+- latestBreakoutStatus look-ahead-sensitive olarak işaretli.
+- Seven required JSON artifact korunuyor.
+- Source scanner artifact SHA-256 değerleri değişmiyor.
+- Raporlar deterministik.
+
+Legacy güvenlik:
+- main.py Aşama 17 giriş paketiyle byte-identical.
+- tp_sl.py Aşama 17 giriş paketiyle byte-identical.
+- calculate_breakout differential: 20.000 / 20.000 eşleşti.
+
+Canlı Binance API taraması yapılmadı.

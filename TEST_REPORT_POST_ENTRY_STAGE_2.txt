@@ -1,0 +1,42 @@
+Post-Entry Stage 2 — Shared Feature Snapshot Core (review-hardened)
+
+Targeted suites
+- Stage 0: 9/9 PASS
+- Stage 1: 44/44 PASS
+- feature_snapshot: 21/21 PASS
+- Stage 2 integration: 29/29 PASS
+- Combined targeted: 103/103 PASS
+
+Full project
+- 674/674 PASS
+
+Review blocker regression
+- single OI sample => openInterestChange1hPct=None: PASS
+- oiDataAvailable/raw vs oiChangeAvailable distinction: PASS
+- nested futureLongMfe4h: rejected
+- nested futureLongMae1h: rejected
+- nested futureShortMfe4h: rejected
+- nested futureReturnPct: rejected
+- nested remainingLongMfePct: rejected
+- nested tpSlOutcome: rejected
+- nested takeProfitHit: rejected
+- nested stopLossHit: rejected
+- nested mfePct/maePct: rejected
+- sparse dataQuality=COMPLETE core: rejected
+- all declared core fields always present: PASS
+- future signal candle relative to analysisTimeMs: rejected
+- OI latest timestamp > cutoff: rejected
+- OI cutoff > analysisTimeMs: rejected
+
+Regression
+- Stage 0 semantic hash: dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d (verified)
+- Stage 2 frozen 8-case scanner output parity: PASS
+- Stage 2 frozen 8-case logical request parity: PASS
+- Stage 1 domain/core SHA contract: unchanged
+- Post-entry runtime: NOT STARTED
+
+Clean extracted package
+- SHA256SUMS: 441/441 PASS
+- Targeted: 103/103 PASS
+- Full project: 674/674 PASS
+- Python compile: 56/56 PASS

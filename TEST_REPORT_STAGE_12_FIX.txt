@@ -1,0 +1,20 @@
+ParmTrade — Aşama 12 Düzeltme Test Raporu
+
+Python derleme: BAŞARILI
+Unit/regression test: 192 / 192 BAŞARILI
+Başarısız test: 0
+
+Ek manuel doğrulamalar:
+- calculate_breakout differential: 20.000 / 20.000 eşleşti
+- TIME_MISMATCH confidence: 47
+- timeAlignment component: 0
+- componentInputs.timeAlignment: false
+- Derived risk isolation: 3 / 3
+- Risk component ağırlık toplamı: 100
+- Transform değişikliği configHash'i değiştiriyor
+- Worker değişikliği configHash'i değiştirmiyor
+- Decision mode: LEGACY
+- Feature usage exact-score-set kontrolleri: başarılı
+- Opportunity type / market phase / V2 active scope guard: başarılı
+
+Canlı Binance API taraması çalıştırılmadı.

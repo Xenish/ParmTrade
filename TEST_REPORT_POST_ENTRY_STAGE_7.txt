@@ -1,0 +1,129 @@
+ParmTrade — Post-Entry Stage 7 Test Report
+==============================================
+
+Status: PASS (source-tree verification; final clean-package verification appended below)
+
+STAGE 7 TARGETED
+----------------
+Stage7 unittest: 108 / 108 PASS
+Stage7 pytest:   108 passed + 3 subtests
+
+Coverage includes:
+- PolicyObservation no Stage6 + defensive immutability
+- simulation works without Stage6 files
+- Stage6 only evaluation module
+- zero API with market helpers patched to explode
+- 15m/240m schedule binding
+- NoOp track-end parity
+- next-bar-open EXIT/stop/TP timing
+- T240 no policy decision
+- incomplete/duplicate source reject
+- action validity and contradictory actions
+- LONG partial accounting
+- LONG→FLAT→SHORT neutral-state scripted execution
+- no automatic flip / no instant flip
+- short PnL / stop / TP / ambiguity / track-end
+- generic gap-open conservative fills
+- explicit FixedBps + default ZeroCost
+- existing tp_sl.py parity
+- Fixed TP/SL scenario defensive immutable copy
+- simulation/evaluation artifact idempotency
+- source SHA immutability
+- durable fill/event/decision/leg mutation rejection
+- frozen deterministic fixture rebuild
+
+STAGE 0–6 REGRESSION TARGETED
+-----------------------------
+403 / 403 PASS
+
+COMBINED TARGETED MATRIX
+------------------------
+511 / 511 PASS
+
+FULL UNITTEST MATRIX
+--------------------
+Upstream Stage6A baseline modules: 974 / 974 PASS
+Stage7 modules:                    108 / 108 PASS
+Root module matrix:               1082 / 1082 PASS
+Standalone MarketStructure:          46 / 46 PASS
+Total including MarketStructure:   1128 / 1128 PASS
+
+Note: upstream and Stage7 groups are executed in clean process groups because several existing
+historical-run allocation tests intentionally create `historical_runs/*__run-*` directories;
+reusing the same working tree for every group can make later allocation tests progressively
+slower. No tests are omitted. Final package contains none of those generated run directories.
+
+PYTEST MATRIX
+-------------
+Upstream modules: 1020 passed + 542 subtests
+Stage7 modules:    108 passed +   3 subtests
+Total:            1128 passed + 545 subtests
+
+PYTHON COMPILE
+--------------
+119 / 119 Python files PASS
+
+FIXED TP/SL PARITY
+------------------
+TP-only                        PASS
+SL-only                        PASS
+no-hit/time-stop               PASS
+same-bar conservative          PASS
+same-bar optimistic            PASS
+gap-through-stop legacy fill   PASS
+gap-through-TP legacy fill     PASS
+T0 signal candle exclusion     PASS
+ATR level source T0            PASS
+100 randomized executable legacy comparisons PASS
+EXCLUDE ambiguity: explicit fail-fast, no fabricated numeric PnL
+
+FROZEN STAGE7 SHA
+-----------------
+events      dc70c3a0d90ef770f3f80b0f6bdbbfe261ab930bf5ad9822d6f50fa6f09625a8
+simulations 903becf625686a2f7867b2ef467fa3cadf0ed1caa5706455dea0ece83a238407
+evaluations a258ef73f7127442a365d3f2c867198126a4ac43f2b63b7d47cbc9be04058dad
+summary     0e9b4eed6b5c30b5953d56398f94e373d24f5cd61c6fcce0385ba27123ac18c3
+metadata    704ad51de5df11f9d6412412aa32f1cb6ff4a49935f9f59c5d4a5b9be44bf155
+
+UPSTREAM FREEZE
+---------------
+Stage0 semantic: dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d
+Stage4 feature:  7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c
+Stage5 derived:  c8c152a29f83faee4e5333a99c0998ab2dfd4a9addc7aaf616dca5e6e0cddcc4
+Stage6 labels:   060e0ca7a0c26f171a85c71deb7931f993c914e25a9310372b12c8f7184d971d
+
+FINAL CLEAN PACKAGE VERIFICATION
+--------------------------------
+Pre-final manifest-driven ZIP extracted into an independent directory:
+SHA256SUMS:                       276 / 276 PASS
+Stage0-4 targeted:                223 / 223 PASS
+Stage5 targeted:                   68 / 68 PASS
+Stage6 targeted:                  112 / 112 PASS
+Stage7 targeted:                  124 / 124 PASS
+Combined Stage0-7 targeted:       527 / 527 PASS
+Root unittest matrix:            1098 / 1098 PASS
+Standalone MarketStructure:        46 / 46 PASS
+Total unittest coverage:         1144 / 1144 PASS
+Full pytest matrix:              1144 passed + 545 subtests
+Python compile:                   120 / 120 PASS
+Generated historical_runs/*__run-*: 0 in packaged source
+__pycache__/.pytest_cache/*.pyc:     0 in packaged source
+
+The final delivery ZIP is rebuilt after this report update; its manifest is regenerated and
+checked again. No production/source-code change occurs between this verification and the final rebuild.
+
+
+STAGE7A DURABLE HARDENING
+-------------------------
+16 / 16 mutation tests PASS
+- orphan event reject
+- deterministic simulationId reject on arbitrary rewrite
+- Stage4 T0 symbol/entryTime/entryPrice binding
+- per-simulation current execution-config binding
+- deterministic POLICY_DECISION decisionId
+- decision/source event-time binding
+- initial POSITION_OPENED exact state/fraction
+- all-event metadata future leakage reject
+- TP/SL metadata future leakage reject
+- POSITION_CLOSED exact preceding-fill binding
+- frozen Stage7 artifacts pass unchanged

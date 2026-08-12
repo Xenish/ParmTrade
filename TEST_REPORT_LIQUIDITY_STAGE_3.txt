@@ -1,0 +1,50 @@
+ParmTrade Liquidity Engine Stage 3 — Test Report
+================================================
+
+Stage 3 acceptance command:
+  python3 -m unittest -v test_market_structure_liquidity_stage3.py
+
+Result:
+  Ran 12 tests in 1.108s
+  OK
+
+Acceptance matrix:
+- INT-LIQ-01 engine output namespace: PASS
+- INT-LIQ-02 compact persistence: PASS
+- INT-LIQ-03 no full pool history persisted: PASS
+- INT-LIQ-04 projection size bounded: PASS
+- INT-LIQ-05 Analysis Lab feature registry: PASS
+- INT-LIQ-06 numeric delta extraction: PASS
+- INT-LIQ-07 transition extraction: PASS
+- INT-LIQ-08 lifecycle initial snapshot: PASS
+- INT-LIQ-09 post-entry T+240 coverage bound: PASS
+- INT-LIQ-10 stale history guard: PASS
+- INT-LIQ-11 marketStructureRef schema provenance: PASS
+- INT-LIQ-12 schema compatibility: PASS
+
+Affected regression suite:
+  Ran 200 tests in 32.189s
+  OK
+
+Release clean-room suite after whitelist/hash update:
+  python3 -m unittest -v test_post_entry_stage9_release.py
+  Ran 6 tests in 142.363s
+  OK
+
+KOMAUSDT fixed-warmup full-history artifact:
+- Full native snapshot: 4,633,958 bytes
+- Durable compact raw record: 24,958 bytes
+- Compression ratio: 185.67x
+- Full pools/recentEvents/sourcePivotIds persisted: NO
+- Analysis Lab liquidity registry entries: 26
+
+Compatibility:
+- POST_ENTRY_RESEARCH_COMPACT_V1 read compatibility: PASS
+- semantic 2.0/2.1 read compatibility: PASS
+- semantic 3.0 schema-bound ref: PASS
+- fixed-warmup stale coverage rejection: PASS
+
+Final full suite after the final SHA256 manifest update:
+  python3 -m unittest discover -p 'test_*.py'
+  Ran 1329 tests
+  OK

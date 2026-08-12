@@ -1,0 +1,52 @@
+ParmTrade MFE Stage 1 — Candidate Variant Engine Test Report
+===========================================================
+
+Source baseline:
+  ParmTrade_stage20_quota_admission_cross_run_fixed(4).zip
+
+Plan:
+  docs/MFE_01_Asama_Candidate_Variant_Engine.md
+
+Baseline before changes:
+  python3 -m unittest discover -v
+  Ran 444 tests
+  OK
+
+Final suite after Stage 1:
+  python3 -m unittest discover
+  Ran 465 tests
+  OK
+
+New Stage 1 tests: 21
+
+Validated contracts:
+- 0.99 / 1.00 / 1.50 / 2.00 eligibility boundaries.
+- Missing priceChange1hPct rejection.
+- PARTIAL eligibility is explicitly UNCERTAIN.
+- Deterministic variant config hash.
+- %1.0 / %1.5 / %2.0 independent lifecycle entry time and signalPrice.
+- Baseline %1.0 variant matches legacy lifecycle entry/event contract.
+- Parent baseline lineage and entry delay.
+- PARTIAL cannot start a new variant lifecycle.
+- PARTIAL preserves an already active variant lifecycle.
+- Rebuild is deterministic.
+- Variant initial snapshot preserves Stage 2 analysis features.
+- Timeline changes are additive only.
+- ACTIVE_AT_RANGE_END is variant-local.
+- Variant excursion uses variant-specific signalPrice.
+- Evaluation candle cache is reused across legacy/snapshot/variant outcome evaluation.
+- Required candidate_variants artifact layout is written.
+- backtest_summary candidateVariantSummary is additive.
+- Full batch integration writes delayed %1.5/%2.0 entries at their actual prices.
+- Existing Stage 20 artifact-list tests updated for the new additive directory.
+
+Network policy:
+- candidate_variants.py performs no HTTP calls.
+- Variant eligibility/lifecycle rebuild is in-memory over existing matched results.
+- Outcome evaluation uses the existing run-local evaluation candle cache.
+
+Known Stage 1 limits:
+- No threshold winner is selected.
+- No MFE viability ranking is performed here.
+- No dynamic TP/trailing logic is added.
+- No OI/EMA/RVOL/spot hard filter is added.

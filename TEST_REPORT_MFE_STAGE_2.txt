@@ -1,0 +1,352 @@
+[1/3] 2026-08-05T16:30:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[2/3] 2026-08-05T16:45:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[3/3] 2026-08-05T17:00:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 3
+Snapshot hit: 3
+Unique lifecycle signal: 1
+Run klasörü: /tmp/tmptghniw52/runs/2026-08-05T16-30-00Z__2026-08-05T17-00-00Z__15m
+EVALUATION_ONLY run klasörü: /tmp/tmp77bgmhqk/runs_0/evaluation_benchmarks/scan_only_source__P0__2026-08-07T10-34-25Z
+EVALUATION_ONLY run klasörü: /tmp/tmp77bgmhqk/runs_1/evaluation_benchmarks/scan_only_source__P0__2026-08-07T10-34-25Z
+EVALUATION_ONLY run klasörü: /tmp/tmpx73771js/runs/evaluation_benchmarks/scan_only_source__P0__2026-08-07T10-34-25Z
+EVALUATION_ONLY run klasörü: /tmp/tmph6md16_s/runs/evaluation_benchmarks/scan_only_source__P0__2026-08-07T10-34-25Z
+EVALUATION_ONLY run klasörü: /tmp/tmph6md16_s/runs/evaluation_benchmarks/scan_only_source__P0__2026-08-07T10-34-25Z__run-001
+EVALUATION_ONLY run klasörü: /tmp/tmp8vm8ah9f/runs/evaluation_benchmarks/scan_only_source__P0__2026-08-07T10-34-25Z
+Binance Futures momentum taraması başlatıldı...
+Aktif USDT perpetual: 0
+Hacim filtresini geçen: 0
+Ön filtreden geçen: 0
+1 saatlik analiz yapılan: 0
+Başarısız sembol isteği: 0
+Filtreleri geçen aday: 0
+WATCH aday: 0
+CONFIRMED aday: 0
+Spot verisi alınabilen aday: 0
+Yeni sinyal: 0
+Güncellenen: 0
+CONFIRMED'a yükselen: 0
+CONFIRMED'dan düşen: 0
+Aynı kalan: 0
+Süresi dolan: 0
+Outcome değerlendirilen horizon: 0
+Outcome tamamlanan sinyal: 0
+Outcome hâlâ bekleyen sinyal: 0
+Outcome veri isteği başarısız sembol: 0
+Bu taramada filtreleri geçen aday bulunamadı.
+[1/2] 2026-08-05T16:30:00+00:00 başladı [P0]
+  Point failed: point failed
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: n/a
+  ETA: hesaplanıyor
+[2/2] 2026-08-05T16:45:00+00:00 başladı [P0]
+  Point failed: point failed
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: n/a
+  ETA: hesaplanıyor
+Mod: BATCH_HISTORICAL
+Point count: 2
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmpz0jj0ang/runs/2026-08-05T16-30-00Z__2026-08-05T16-45-00Z__15m
+[1/2] 2026-08-05T16:30:00+00:00 başladı [P0]
+  Point failed: first
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: n/a
+  ETA: hesaplanıyor
+[2/2] 2026-08-05T16:45:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+  Point failed: failed
+Mod: BATCH_HISTORICAL
+Point count: 2
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmp31vrq4kw/runs/2026-08-05T16-30-00Z__2026-08-05T16-45-00Z__15m
+Binance Futures momentum taraması başlatıldı...
+Binance Futures momentum taraması başlatıldı...
+[1/1] 2026-08-05T16:30:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 1
+Snapshot hit: 1
+Unique lifecycle signal: 1
+Run klasörü: /tmp/tmpt9an8gnj/runs/2026-08-05T16-30-00Z__2026-08-05T16-30-00Z__15m
+Profile comparison: /tmp/tmp24rvb07n/comparison.json
+Recommended profile: P1
+EVALUATION_ONLY run klasörü: /tmp/tmpck_s43mt/runs/evaluation_benchmarks/source__P1__2026-08-07T10-34-27Z
+[1/4] 2026-08-05T16:30:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[2/4] 2026-08-05T16:45:00+00:00 başladı [P0]
+  Profil: P0 → P1 (PROMOTE; 2_HEALTHY_POINTS, SAFE_QUOTA_HEADROOM)
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[3/4] 2026-08-05T17:00:00+00:00 başladı [P1]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[4/4] 2026-08-05T17:15:00+00:00 başladı [P1]
+  Profil: P1 → P2 (PROMOTE; 2_HEALTHY_POINTS, SAFE_QUOTA_HEADROOM)
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 4
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmpvb8lrj9t/runs/2026-08-05T16-30-00Z__2026-08-05T17-15-00Z__15m
+[1/3] 2026-08-05T16:30:00+00:00 başladı [P1]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[2/3] 2026-08-05T16:45:00+00:00 başladı [P1]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[3/3] 2026-08-05T17:00:00+00:00 başladı [P1]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 3
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmpgvpshqx2/runs/2026-08-05T16-30-00Z__2026-08-05T17-00-00Z__15m
+[catalog] Profil: P2 → P1 (FALLBACK; HTTP_429)
+[1/1] 2026-08-05T16:30:00+00:00 başladı [P1]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 1
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmpi7n0rnyy/runs/2026-08-05T16-30-00Z__2026-08-05T16-30-00Z__15m
+[1/2] 2026-08-05T16:30:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[2/2] 2026-08-05T16:45:00+00:00 başladı [P0]
+Mod: BATCH_HISTORICAL
+Point count: 1
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmp2d97nw3g/runs/2026-08-05T16-30-00Z__2026-08-05T16-45-00Z__15m
+[2/2] 2026-08-05T16:45:00+00:00 başladı [P0]
+  Profil: P0 → P1 (PROMOTE; 2_HEALTHY_POINTS, SAFE_QUOTA_HEADROOM)
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 2
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmp2d97nw3g/runs/2026-08-05T16-30-00Z__2026-08-05T16-45-00Z__15m
+[1/5] 2026-08-05T16:30:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[2/5] 2026-08-05T16:45:00+00:00 başladı [P0]
+  Profil: P0 → P1 (PROMOTE; 2_HEALTHY_POINTS, SAFE_QUOTA_HEADROOM)
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[3/5] 2026-08-05T17:00:00+00:00 başladı [P1]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[4/5] 2026-08-05T17:15:00+00:00 başladı [P1]
+  Profil: P1 → P2 (PROMOTE; 2_HEALTHY_POINTS, SAFE_QUOTA_HEADROOM)
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[5/5] 2026-08-05T17:30:00+00:00 başladı [P2]
+  Profil: P2 → P1 (FALLBACK; HTTP_429)
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 5
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmp19dy5lsp/runs/2026-08-05T16-30-00Z__2026-08-05T17-30-00Z__15m
+[1/2] 2026-08-05T16:30:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[2/2] 2026-08-05T16:45:00+00:00 başladı [P0]
+Mod: BATCH_HISTORICAL
+Point count: 1
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmp1vr3ctyg/runs/2026-08-05T16-30-00Z__2026-08-05T16-45-00Z__15m
+[2/2] 2026-08-05T16:45:00+00:00 başladı [P0]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 2
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmp1vr3ctyg/runs/2026-08-05T16-30-00Z__2026-08-05T16-45-00Z__15m
+[1/2] 2026-08-05T16:30:00+00:00 başladı [CUSTOM]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[2/2] 2026-08-05T16:45:00+00:00 başladı [CUSTOM]
+Mod: BATCH_HISTORICAL
+Point count: 1
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmpyi30fo0w/runs/2026-08-05T16-30-00Z__2026-08-05T16-45-00Z__15m
+[2/2] 2026-08-05T16:45:00+00:00 başladı [CUSTOM]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+Mod: BATCH_HISTORICAL
+Point count: 2
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmpyi30fo0w/runs/2026-08-05T16-30-00Z__2026-08-05T16-45-00Z__15m
+[1/1] 2026-08-05T16:30:00+00:00 başladı [P1]
+  Point duration: 0.0s
+  Scan duration: 0.0s
+  Post-point processing: 0.0s
+  Point wall duration: 0.0s
+  Elapsed: 0.0s
+  Average point duration: 0.0s
+  ETA: 0s
+[retry] /fapi/v1/time HTTP 429, attempt 2/3, wait 2.0s
+[retry] /fapi/v1/time network down, attempt 2/3, wait 1.0s
+[retry] /fapi/v1/time network down, attempt 3/3, wait 2.0s
+----------------------------------------------------------------------
+Ran 500 tests in 6.935s
+
+OK
+Mod: BATCH_HISTORICAL
+Point count: 1
+Snapshot hit: 0
+Unique lifecycle signal: 0
+Run klasörü: /tmp/tmpndndqxvs/runs/2026-08-05T16-30-00Z__2026-08-05T16-30-00Z__15m

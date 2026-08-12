@@ -1,0 +1,12 @@
+ParmTrade Aşama 15 Snapshot Contract Düzeltmesi
+================================================
+
+Python derleme: BAŞARILI
+Unit/regression testleri: 254 / 254 BAŞARILI
+calculate_breakout differential: 20.000 / 20.000 EŞLEŞTİ
+Snapshot source contract manuel kontrolü: BAŞARILI
+Version 1.0 in-memory normalization: BAŞARILI
+Eski snapshot dosyasını değiştirmeden okuma: BAŞARILI
+Config hash / metadata version kontrolü: BAŞARILI
+
+Canlı Binance API taraması yapılmadı.

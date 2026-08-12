@@ -1,0 +1,84 @@
+ParmTrade Liquidity Engine Stage 4 — Test Report
+================================================
+
+Stage 4 focused command:
+  python3 -m unittest -v test_market_structure_liquidity_stage4.py
+
+Focused acceptance:
+  Ran 17 tests in 22.206s
+  OK
+
+Acceptance matrix:
+- RV01 physical truncation, 20 snapshots, UP/DOWN/FLAT: PASS
+- RV02 deterministic replay, 3 cutoffs x 3 repetitions: PASS
+- RV03 native liquidity temporal replay events: PASS
+- RV04 KOMA eight-case manual catalog contract: PASS
+- RV05 event-by-event golden equality: PASS
+- RV06 SR01-like false intrahour acceptance/reclaim: PASS
+- RV07 S/R overlap plus liquidity independence: PASS
+- RV08 full-history compact and T+240 contract: PASS
+- RV09 strict nested Model A/B/C/D features: PASS
+- RV10 six separate targets and same-bar ambiguity exclusion: PASS
+- RV11 GroupKFold group=symbol isolation: PASS
+- RV12 nested selection/evaluation fold isolation: PASS
+- RV13 legacy-data Model D readiness hard gate: PASS
+- RV13a liquidity-only false-positive readiness rejection: PASS
+- RV13b full target support and same-bar target materialization: PASS
+- RV13c executable nested OOF A-D runner and symbol isolation: PASS
+- RV14 deterministic pre-registration, non-production contract: PASS
+
+Affected regression command:
+  python3 -m unittest market_structure_tests test_market_structure_integration.py
+    test_market_structure_v134_backtest_semantics.py
+    test_market_structure_v134_integration.py test_market_structure_v135_research.py
+    test_post_entry_stage8_analysis_lab.py test_post_entry_stage8_hardening.py
+    test_market_structure_liquidity_stage1.py
+    test_market_structure_liquidity_stage2.py
+    test_market_structure_liquidity_stage3.py
+    test_market_structure_liquidity_stage4.py
+
+Affected regression result:
+  Ran 108 tests in 29.933s
+  OK
+
+Full regression command:
+  python3 -m unittest discover -p 'test_*.py'
+
+Full regression result:
+  Ran 1346 tests in 339.448s
+  OK
+
+Final release-integrity checks:
+  shasum -a 256 -c SHA256SUMS.txt
+  391/391 files OK
+
+  python3 -m unittest -v test_post_entry_stage9_release.py
+  Ran 6 tests in 150.484s
+  OK
+
+Replay evidence:
+- No-lookahead: 20/20 match, mismatchCount=0
+- Regimes: DOWN, FLAT, UP
+- Determinism: 3/3 hashes equal at each of 3 cutoffs
+- KOMA golden categories: 8/8
+- Golden catalog hash: c7e9c1c0dab7034542ecd41d5d9155fea2063a349af9a1d191b5bacced2bf5d5
+- Historical S/R overlap evidence snapshot: event-time causal
+- SR01 resistance evidence: 1h:R:1785916800000, event-time causal
+
+Statistical readiness:
+- Audited rows: 17,629
+- Entry lifecycle rows: 952
+- Four-filter predicate materialized cohort: 4 lifecycle / 4 symbol
+- Stage-3 liquidity feature non-null count: 0 for all Model-D additions
+- Six target usable counts: 0 (labels absent in audited sources)
+- Executable nested OOF runner synthetic contract: PASS
+- Status: PENDING_DATA
+- Model D vs C out-of-fold claim allowed: NO
+- Production promotion allowed: NO
+
+Final acceptance:
+- Technical gate: PASS
+- OHLC/event semantic golden gate: PASS
+- External TradingView trader sign-off: PENDING_HUMAN_CONFIRMATION
+- Statistical gate: PENDING_DATA
+- Production-ready: NO

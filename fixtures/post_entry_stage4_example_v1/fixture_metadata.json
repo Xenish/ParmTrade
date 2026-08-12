@@ -1,0 +1,33 @@
+{
+  "completeSnapshotCount": 16,
+  "entryTimeMs": 1785947400000,
+  "entryTimeUtc": "2026-08-05T16:30:00+00:00",
+  "fileSha256": {
+    "post_entry_collection_progress.json": "72bde579f0e8640a233194703e60eef05e5440cf0835d6c83266e9611b106372",
+    "post_entry_collection_summary.json": "88adba1602748c4468857de0e7b5fcc5829b18ee1ac252c4458be5994e0f017a",
+    "post_entry_feature_path.jsonl": "7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c",
+    "post_entry_market_structure_raw.jsonl": "4043fb1cfed2be259191f86dba5dbef8eabd1bf987e9cabe21e4d87be69fdb31",
+    "post_entry_tracker_state.json": "9cdd6d4624a73f18342ad48de689dedf1c26fcc80ed9b5efc928c3beb02b041b"
+  },
+  "fixtureVersion": "post-entry-stage4-example-v1.2",
+  "lifecycleId": "TESTUSDT-STAGE4",
+  "marketStructureRawRecordCount": 16,
+  "partialSnapshotCount": 1,
+  "pointInTimeFetchCount": 16,
+  "scanEndTimeUtc": "2026-08-05T17:00:00+00:00",
+  "semanticHardening": [
+    "PERSISTED_FEATURE_CORE_REVALIDATED",
+    "STAGE1_IDENTITY_REVALIDATED",
+    "OHLCV_MARKET_INVARIANTS",
+    "MARKET_STRUCTURE_TEMPORAL_REVALIDATION",
+    "POINT_FETCH_MARKET_PHASE_DEFERRED_TO_STAGE5",
+    "TIMELINE_MATCHED_ELIGIBILITY_PROVENANCE",
+    "TOP_LEVEL_MISSING_FEATURES_UNION",
+    "FROZEN_FIXTURE_CURRENT_VALIDATOR_PARITY",
+    "CROSS_ARTIFACT_REFERENCE_RECONCILIATION"
+  ],
+  "snapshotCount": 17,
+  "symbol": "TESTUSDT",
+  "t0Limitation": "Timeline reuse does not persist full 15m OHLCV; T0 is explicitly PARTIAL without an extra API request.",
+  "timelineReuseCount": 1
+}

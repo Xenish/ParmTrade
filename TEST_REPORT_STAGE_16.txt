@@ -1,0 +1,56 @@
+ParmTrade — Aşama 16 Test Raporu
+================================
+
+Temel sürüm:
+- Aşama 15 run-local snapshot contract version fixed
+- Baseline test sayısı: 261
+
+Aşama 16 doğrulaması:
+- Python syntax/compile: BAŞARILI
+- Toplam unittest: 289
+- Başarılı: 289
+- Başarısız: 0
+- Yeni/ilave test sayısı: 28
+
+Çalıştırılan ana komutlar:
+- python3 -m py_compile main.py test_main.py tp_sl.py
+- python3 -m unittest -q
+
+Pure engine doğrulamaları:
+- LONG TP: başarılı
+- LONG SL: başarılı
+- SHORT TP: başarılı
+- SHORT SL: başarılı
+- TIME_STOP: başarılı
+- MAX_HOLD_REACHED: başarılı
+- AMBIGUOUS conservative/optimistic/exclude: başarılı
+- SIGNAL_CLOSE / NEXT_CANDLE_OPEN: başarılı
+- Exact next candle ve candle-gap güvenliği: başarılı
+- Snapshot ATR ile ATR scenario: başarılı
+- Gross result/cost flag sözleşmesi: başarılı
+
+Entegrasyon doğrulamaları:
+- Lifecycle ve snapshot artifact'leri ayrı: başarılı
+- Her kaynak için 36 deterministik simulation: başarılı
+- Resume/rebuild duplicate önleme: başarılı
+- Evaluated record koruması: başarılı
+- Transient API hata retry davranışı: başarılı
+- Checkpoint version/config/scenario hash guard'ları: başarılı
+- Batch ve single historical artifact üretimi: başarılı
+- Run-local candle reuse: başarılı (mock batch'te lifecycle + snapshot + outcome için tek mum isteği)
+- Timeline immutability: başarılı
+
+Legacy diferansiyel:
+- calculate_breakout 20.000 deterministik mum dizisi: 20.000/20.000 eşleşti
+
+Mock batch smoke testi:
+- Exit code: 0
+- Unique lifecycle: 1
+- Snapshot: 1
+- Lifecycle TP/SL records: 36
+- Snapshot TP/SL records: 36
+- Mum isteği: 1
+- Bütün simulation records evaluated: 72/72
+
+Canlı Binance API testi:
+- Çalıştırılmadı

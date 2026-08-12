@@ -1,0 +1,195 @@
+{
+  "cohortPredicateMaterializedCount": 4,
+  "entryLifecycleCount": 952,
+  "foldContract": {
+    "group": "symbol",
+    "innerSplits": 4,
+    "outerSplits": 5
+  },
+  "fourFilterCohortLifecycleCount": 4,
+  "liquidityFeatureNonNullCounts": {
+    "liquidity.barsSinceBuySideSweep15m": 0,
+    "liquidity.barsSinceBuySideSweep1h": 0,
+    "liquidity.barsSinceSellSideSweep15m": 0,
+    "liquidity.barsSinceSellSideSweep1h": 0,
+    "liquidity.buySideDistanceAtr15m": 0,
+    "liquidity.buySideDistanceAtr1h": 0,
+    "liquidity.buySideReclaim15m": 0,
+    "liquidity.buySideReclaim1h": 0,
+    "liquidity.buySideSweep15m": 0,
+    "liquidity.buySideSweep1h": 0,
+    "liquidity.buySideTaken15m": 0,
+    "liquidity.buySideTaken1h": 0,
+    "liquidity.sellSideDistanceAtr15m": 0,
+    "liquidity.sellSideDistanceAtr1h": 0,
+    "liquidity.sellSideReclaim15m": 0,
+    "liquidity.sellSideReclaim1h": 0,
+    "liquidity.sellSideSweep15m": 0,
+    "liquidity.sellSideSweep1h": 0,
+    "liquidity.sellSideTaken15m": 0,
+    "liquidity.sellSideTaken1h": 0
+  },
+  "minimumLifecycleCount": 30,
+  "minimumNegativeCountPerTarget": 10,
+  "minimumPositiveCountPerTarget": 10,
+  "minimumUniqueSymbols": 5,
+  "missingLiquidityFeatures": [
+    "liquidity.barsSinceBuySideSweep15m",
+    "liquidity.barsSinceBuySideSweep1h",
+    "liquidity.barsSinceSellSideSweep15m",
+    "liquidity.barsSinceSellSideSweep1h",
+    "liquidity.buySideDistanceAtr15m",
+    "liquidity.buySideDistanceAtr1h",
+    "liquidity.buySideReclaim15m",
+    "liquidity.buySideReclaim1h",
+    "liquidity.buySideSweep15m",
+    "liquidity.buySideSweep1h",
+    "liquidity.buySideTaken15m",
+    "liquidity.buySideTaken1h",
+    "liquidity.sellSideDistanceAtr15m",
+    "liquidity.sellSideDistanceAtr1h",
+    "liquidity.sellSideReclaim15m",
+    "liquidity.sellSideReclaim1h",
+    "liquidity.sellSideSweep15m",
+    "liquidity.sellSideSweep1h",
+    "liquidity.sellSideTaken15m",
+    "liquidity.sellSideTaken1h"
+  ],
+  "missingModelFeatures": [
+    "liquidity.buySideDistanceAtr15m",
+    "liquidity.sellSideDistanceAtr15m",
+    "liquidity.buySideSweep15m",
+    "liquidity.sellSideSweep15m",
+    "liquidity.buySideReclaim15m",
+    "liquidity.sellSideReclaim15m",
+    "liquidity.barsSinceBuySideSweep15m",
+    "liquidity.barsSinceSellSideSweep15m",
+    "liquidity.buySideDistanceAtr1h",
+    "liquidity.sellSideDistanceAtr1h",
+    "liquidity.buySideSweep1h",
+    "liquidity.sellSideSweep1h",
+    "liquidity.buySideReclaim1h",
+    "liquidity.sellSideReclaim1h",
+    "liquidity.barsSinceBuySideSweep1h",
+    "liquidity.barsSinceSellSideSweep1h",
+    "liquidity.buySideTaken15m",
+    "liquidity.sellSideTaken15m",
+    "liquidity.buySideTaken1h",
+    "liquidity.sellSideTaken1h"
+  ],
+  "modelDVsModelCAllowed": false,
+  "modelFeatureNonNullCounts": {
+    "actionableBearishFvgCount15m": 4,
+    "actionableBullishFvgCount15m": 4,
+    "atrPct1h": 4,
+    "insideBearishFvg15m": 4,
+    "insideBullishFvg15m": 3,
+    "insideResistance15m": 4,
+    "insideSupport15m": 4,
+    "liquidity.barsSinceBuySideSweep15m": 0,
+    "liquidity.barsSinceBuySideSweep1h": 0,
+    "liquidity.barsSinceSellSideSweep15m": 0,
+    "liquidity.barsSinceSellSideSweep1h": 0,
+    "liquidity.buySideDistanceAtr15m": 0,
+    "liquidity.buySideDistanceAtr1h": 0,
+    "liquidity.buySideReclaim15m": 0,
+    "liquidity.buySideReclaim1h": 0,
+    "liquidity.buySideSweep15m": 0,
+    "liquidity.buySideSweep1h": 0,
+    "liquidity.buySideTaken15m": 0,
+    "liquidity.buySideTaken1h": 0,
+    "liquidity.sellSideDistanceAtr15m": 0,
+    "liquidity.sellSideDistanceAtr1h": 0,
+    "liquidity.sellSideReclaim15m": 0,
+    "liquidity.sellSideReclaim1h": 0,
+    "liquidity.sellSideSweep15m": 0,
+    "liquidity.sellSideSweep1h": 0,
+    "liquidity.sellSideTaken15m": 0,
+    "liquidity.sellSideTaken1h": 0,
+    "normalizedMove1h": 4,
+    "priceChange1hPct": 4,
+    "relativeVolume15m": 4,
+    "resistanceDistanceAtr15m": 4,
+    "resistanceDistanceAtr1h": 4,
+    "supportDistanceAtr15m": 4,
+    "supportDistanceAtr1h": 4
+  },
+  "productionPromotionAllowed": false,
+  "protocolHash": "dc31d631a1860d9aeeaa7ed08c432ede05a787feb974c785a0e05f2ff9934647",
+  "protocolVersion": "1.1",
+  "reasonCodes": [
+    "COHORT_PREDICATES_NOT_MATERIALIZED",
+    "INSUFFICIENT_UNIQUE_SYMBOLS",
+    "LIQUIDITY_FEATURES_NOT_MATERIALIZED",
+    "MODEL_FEATURES_NOT_MATERIALIZED",
+    "INSUFFICIENT_LIFECYCLE_SUPPORT",
+    "INSUFFICIENT_TARGET_CLASS_SUPPORT",
+    "TARGET_GROUP_FOLDS_NOT_FEASIBLE",
+    "NESTED_GROUP_FOLDS_NOT_FEASIBLE"
+  ],
+  "rowCount": 17629,
+  "sourceFiles": [
+    {
+      "path": "backtest_runs/2026-07-24T21-00-00Z__2026-07-27T21-00-00Z__15m/post_entry_feature_path.jsonl",
+      "rowCount": 5831,
+      "sha256": "658eb0b27f5eec25908ae5e8ae609fdaec343c6d5452847e997572f0443e412c"
+    },
+    {
+      "path": "backtest_runs/2026-08-02T21-00-00Z__2026-08-04T21-00-00Z__15m/post_entry_feature_path.jsonl",
+      "rowCount": 4267,
+      "sha256": "e6ad938b705e7c37474da3434ce2b08a7d6f6f52681c4d6f7925bf36128bf905"
+    },
+    {
+      "path": "backtest_runs/2026-08-05T21-00-00Z__2026-08-08T21-00-00Z__15m/post_entry_feature_path.jsonl",
+      "rowCount": 6018,
+      "sha256": "147d7fa720709da4f4b2edd5ace3a2f4b6b40b829fe263e8c45f3c0e1a0cbc56"
+    },
+    {
+      "path": "backtest_runs/5-6agustosverisi/post_entry_feature_path.jsonl",
+      "rowCount": 1513,
+      "sha256": "d2fe0d7b4af9f73083e9244c461e5a0d1c1b1a6ec3e4ec51f9c15041aa0508a8"
+    }
+  ],
+  "status": "PENDING_DATA",
+  "targetSupport": {
+    "MAE_LE_NEG_10": {
+      "negative": 0,
+      "positive": 0,
+      "usable": 0
+    },
+    "MAE_LE_NEG_5": {
+      "negative": 0,
+      "positive": 0,
+      "usable": 0
+    },
+    "MFE_GE_1": {
+      "negative": 0,
+      "positive": 0,
+      "usable": 0
+    },
+    "MFE_GE_3": {
+      "negative": 0,
+      "positive": 0,
+      "usable": 0
+    },
+    "SL3_BEFORE_TP3": {
+      "negative": 0,
+      "positive": 0,
+      "usable": 0
+    },
+    "TP3_BEFORE_SL3": {
+      "negative": 0,
+      "positive": 0,
+      "usable": 0
+    }
+  },
+  "targetUsableSymbolCounts": {
+    "MAE_LE_NEG_10": 0,
+    "MAE_LE_NEG_5": 0,
+    "MFE_GE_1": 0,
+    "MFE_GE_3": 0,
+    "SL3_BEFORE_TP3": 0,
+    "TP3_BEFORE_SL3": 0
+  },
+  "uniqueSymbolCount": 4
+}
