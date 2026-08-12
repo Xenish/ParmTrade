@@ -383,6 +383,14 @@ def _semantic_timeframe_summary(raw_timeframe, *, include_telemetry: bool = Fals
             "insideDirectionalResistance": None,
             "directionalSupportCount": None,
             "directionalResistanceCount": None,
+            "insideDecisionSupport": None,
+            "insideDecisionResistance": None,
+            "decisionSupportCount": None,
+            "decisionResistanceCount": None,
+            "decisionSupportIds": [],
+            "decisionResistanceIds": [],
+            "depletedLevelIds": [],
+            "decisionExclusions": [],
             "historicalKeyLevelCount": None,
             "relevantKeyLevelCount": None,
             "crossedUnconfirmedSupportCount": None,
@@ -434,6 +442,47 @@ def _semantic_timeframe_summary(raw_timeframe, *, include_telemetry: bool = Fals
     ))
     directional_supports = _selector(sr, sr_semantic, "directionalSupports") or []
     directional_resistances = _selector(sr, sr_semantic, "directionalResistances") or []
+    decision_support_ids = list(
+        _selector(sr, sr_semantic, "decisionSupportIds") or []
+    )
+    decision_resistance_ids = list(
+        _selector(sr, sr_semantic, "decisionResistanceIds") or []
+    )
+    depleted_level_ids = list(
+        _selector(sr, sr_semantic, "depletedLevelIds") or []
+    )
+    zone_entities = {
+        item.get("zoneId"): item
+        for item in sr.get("zones", [])
+        if isinstance(item, Mapping) and isinstance(item.get("zoneId"), str)
+    }
+    def inside_zone(identifier):
+        zone = zone_entities.get(identifier, {})
+        return (
+            zone.get("currentPriceContext") == "INSIDE_ZONE"
+            or zone.get("distancePct") == 0
+        )
+
+    decision_support_ids = [
+        identifier for identifier in decision_support_ids if inside_zone(identifier)
+    ]
+    decision_resistance_ids = [
+        identifier for identifier in decision_resistance_ids if inside_zone(identifier)
+    ]
+    depleted_level_ids = [
+        identifier for identifier in depleted_level_ids if inside_zone(identifier)
+    ]
+    # Durable rows need the exclusion evidence affecting the current price,
+    # not a repeated lifetime explanation for every historical zone.
+    decision_exclusions = copy.deepcopy([
+        item for item in (_selector(sr, sr_semantic, "decisionExclusions") or [])
+        if isinstance(item, Mapping)
+        and (
+            zone_entities.get(item.get("zoneId"), {}).get("currentPriceContext")
+            == "INSIDE_ZONE"
+            or zone_entities.get(item.get("zoneId"), {}).get("distancePct") == 0
+        )
+    ])
     historical = _selector(sr, sr_semantic, "historicalKeyLevels") or []
     relevant = _selector(sr, sr_semantic, "relevantKeyLevels") or []
     crossed_supports = _selector(sr, sr_semantic, "crossedUnconfirmedSupports") or []
@@ -469,6 +518,24 @@ def _semantic_timeframe_summary(raw_timeframe, *, include_telemetry: bool = Fals
             return None
         return math.isclose(float(entity[field]), 0.0, abs_tol=1e-12, rel_tol=0.0)
 
+    inside_decision_support = _selector(
+        sr, sr_semantic, "insideDecisionSupportZone"
+    )
+    inside_decision_resistance = _selector(
+        sr, sr_semantic, "insideDecisionResistanceZone"
+    )
+    # Old/native synthetic fixtures do not carry the V1.5.8 decision surface.
+    # Preserve readability by falling back to their directional truth rather
+    # than emitting invalid nulls under the new summary version.
+    if type(inside_decision_support) is not bool:
+        inside_decision_support = bool(zero_distance(nearest_support))
+        if inside_decision_support and nearest_support is not None:
+            decision_support_ids = [nearest_support["zoneId"]]
+    if type(inside_decision_resistance) is not bool:
+        inside_decision_resistance = bool(zero_distance(nearest_resistance))
+        if inside_decision_resistance and nearest_resistance is not None:
+            decision_resistance_ids = [nearest_resistance["zoneId"]]
+
     return {
         "referenceAtr": raw_timeframe.get("referenceAtr"),
         "nearestActiveSupport": nearest_active_support,
@@ -491,6 +558,14 @@ def _semantic_timeframe_summary(raw_timeframe, *, include_telemetry: bool = Fals
         "insideDirectionalResistance": zero_distance(nearest_resistance),
         "directionalSupportCount": len(directional_supports),
         "directionalResistanceCount": len(directional_resistances),
+        "insideDecisionSupport": inside_decision_support,
+        "insideDecisionResistance": inside_decision_resistance,
+        "decisionSupportCount": len(decision_support_ids),
+        "decisionResistanceCount": len(decision_resistance_ids),
+        "decisionSupportIds": sorted(decision_support_ids),
+        "decisionResistanceIds": sorted(decision_resistance_ids),
+        "depletedLevelIds": sorted(depleted_level_ids),
+        "decisionExclusions": decision_exclusions,
         "historicalKeyLevelCount": len(historical),
         "relevantKeyLevelCount": len(relevant),
         "crossedUnconfirmedSupportCount": len(crossed_supports),
@@ -578,14 +653,16 @@ def _timeframe_summary(raw_timeframe):
     }
 
 
-MARKET_STRUCTURE_SUMMARY_VERSION = "3.3-semantic-telemetry"
+MARKET_STRUCTURE_SUMMARY_VERSION = "3.4-semantic-sr-decision"
+PREVIOUS_TELEMETRY_SUMMARY_VERSION = "3.3-semantic-telemetry"
 PREVIOUS_ACTIVE_TRANSITIONS_SUMMARY_VERSION = "3.2-semantic-active-transitions"
 PREVIOUS_ACTIVE_NEAREST_SUMMARY_VERSION = "3.1-semantic-active-nearest"
 PREVIOUS_LIQUIDITY_SUMMARY_VERSION = "3.0-semantic-liquidity"
 PREVIOUS_SEMANTIC_SUMMARY_VERSION = "2.1-semantic"
 LEGACY_SEMANTIC_SUMMARY_VERSION = "2.0-semantic"
 _SEMANTIC_SUMMARY_VERSIONS = frozenset({
-    MARKET_STRUCTURE_SUMMARY_VERSION, PREVIOUS_ACTIVE_TRANSITIONS_SUMMARY_VERSION,
+    MARKET_STRUCTURE_SUMMARY_VERSION, PREVIOUS_TELEMETRY_SUMMARY_VERSION,
+    PREVIOUS_ACTIVE_TRANSITIONS_SUMMARY_VERSION,
     PREVIOUS_ACTIVE_NEAREST_SUMMARY_VERSION,
     PREVIOUS_LIQUIDITY_SUMMARY_VERSION,
     PREVIOUS_SEMANTIC_SUMMARY_VERSION,
@@ -962,6 +1039,12 @@ _SEMANTIC_TIMEFRAME_KEYS = frozenset({
     "crossedUnconfirmedSupports", "crossedUnconfirmedResistances",
     "imbalance",
 })
+_DECISION_SR_SEMANTIC_KEYS = frozenset({
+    "insideDecisionSupport", "insideDecisionResistance",
+    "decisionSupportCount", "decisionResistanceCount",
+    "decisionSupportIds", "decisionResistanceIds", "depletedLevelIds",
+    "decisionExclusions",
+})
 _ACTIVE_NEAREST_SEMANTIC_KEYS = frozenset({
     "nearestActiveSupport", "nearestActiveResistance",
     "activeSupportDistanceAtr", "activeResistanceDistanceAtr",
@@ -982,9 +1065,12 @@ _SEMANTIC_LIQUIDITY_KEYS = frozenset({
     "buySideReclaimCount", "sellSideReclaimCount",
 })
 _PREVIOUS_LIQUIDITY_SEMANTIC_TIMEFRAME_KEYS = _SEMANTIC_TIMEFRAME_KEYS | {"liquidity"}
-_CURRENT_SEMANTIC_TIMEFRAME_KEYS = (
+_PREVIOUS_TELEMETRY_SEMANTIC_TIMEFRAME_KEYS = (
     _PREVIOUS_LIQUIDITY_SEMANTIC_TIMEFRAME_KEYS
     | _ACTIVE_NEAREST_SEMANTIC_KEYS | {"telemetry"}
+)
+_CURRENT_SEMANTIC_TIMEFRAME_KEYS = (
+    _PREVIOUS_TELEMETRY_SEMANTIC_TIMEFRAME_KEYS | _DECISION_SR_SEMANTIC_KEYS
 )
 _PREVIOUS_ACTIVE_SEMANTIC_TIMEFRAME_KEYS = (
     _PREVIOUS_LIQUIDITY_SEMANTIC_TIMEFRAME_KEYS | _ACTIVE_NEAREST_SEMANTIC_KEYS
@@ -1604,10 +1690,12 @@ def _validate_telemetry(value, path: str) -> None:
 def _validate_semantic_timeframe(
     value, path: str, *, legacy: bool = False, liquidity: bool = False,
     active_nearest: bool = False, telemetry: bool = False,
+    decision_sr: bool = False,
 ) -> None:
     expected_keys = (
         _LEGACY_SEMANTIC_TIMEFRAME_KEYS if legacy
-        else _CURRENT_SEMANTIC_TIMEFRAME_KEYS if telemetry
+        else _CURRENT_SEMANTIC_TIMEFRAME_KEYS if decision_sr
+        else _PREVIOUS_TELEMETRY_SEMANTIC_TIMEFRAME_KEYS if telemetry
         else _PREVIOUS_ACTIVE_SEMANTIC_TIMEFRAME_KEYS if active_nearest
         else _PREVIOUS_LIQUIDITY_SEMANTIC_TIMEFRAME_KEYS if liquidity
         else _SEMANTIC_TIMEFRAME_KEYS
@@ -1618,6 +1706,12 @@ def _validate_semantic_timeframe(
     telemetry_present = isinstance(value, Mapping) and "telemetry" in value
     if telemetry_present and "telemetry" not in expected_keys:
         expected_keys = expected_keys | {"telemetry"}
+    decision_sr_present = (
+        isinstance(value, Mapping)
+        and _DECISION_SR_SEMANTIC_KEYS.issubset(value)
+    )
+    if decision_sr_present and not _DECISION_SR_SEMANTIC_KEYS.issubset(expected_keys):
+        expected_keys = expected_keys | _DECISION_SR_SEMANTIC_KEYS
     if not isinstance(value, Mapping) or set(value) != expected_keys:
         raise ValueError(f"{path} semantic timeframe contract bozuk.")
     for field in (
@@ -1637,6 +1731,46 @@ def _validate_semantic_timeframe(
         item = value.get(field)
         if item is not None and type(item) is not bool:
             raise TypeError(f"{path}.{field} bool/None olmalıdır.")
+    if decision_sr or decision_sr_present:
+        for field in ("insideDecisionSupport", "insideDecisionResistance"):
+            if type(value.get(field)) is not bool:
+                raise TypeError(f"{path}.{field} bool olmalıdır.")
+        for field in ("decisionSupportCount", "decisionResistanceCount"):
+            item = value.get(field)
+            if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+                raise TypeError(f"{path}.{field} non-negative int olmalıdır.")
+        for field, count_field in (
+            ("decisionSupportIds", "decisionSupportCount"),
+            ("decisionResistanceIds", "decisionResistanceCount"),
+            ("depletedLevelIds", None),
+        ):
+            identifiers = value.get(field)
+            if (
+                not isinstance(identifiers, list)
+                or any(not isinstance(item, str) or not item for item in identifiers)
+                or identifiers != sorted(set(identifiers))
+            ):
+                raise ValueError(f"{path}.{field} unique sorted string list olmalıdır.")
+            if count_field is not None and len(identifiers) != value.get(count_field):
+                raise ValueError(f"{path}.{field} count ile uyuşmuyor.")
+        exclusions = value.get("decisionExclusions")
+        if not isinstance(exclusions, list):
+            raise TypeError(f"{path}.decisionExclusions list olmalıdır.")
+        for index, item in enumerate(exclusions):
+            if (
+                not isinstance(item, Mapping)
+                or set(item) != {"zoneId", "exclusionReasons", "interactionStatus"}
+                or not isinstance(item.get("zoneId"), str)
+                or not item["zoneId"]
+                or not isinstance(item.get("interactionStatus"), str)
+                or not item["interactionStatus"]
+                or not isinstance(item.get("exclusionReasons"), list)
+                or any(
+                    not isinstance(reason, str) or not reason
+                    for reason in item["exclusionReasons"]
+                )
+            ):
+                raise ValueError(f"{path}.decisionExclusions[{index}] contract bozuk.")
     _validate_semantic_zone(value.get("nearestDirectionalSupport"), f"{path}.nearestDirectionalSupport", legacy=legacy)
     _validate_semantic_zone(value.get("nearestDirectionalResistance"), f"{path}.nearestDirectionalResistance", legacy=legacy)
     _validate_nearest_zone_consistency(
@@ -1772,15 +1906,20 @@ def validate_post_entry_market_structure_summary(summary: Mapping) -> None:
         raise ValueError("marketStructureSummary.summaryVersion geçersiz.")
     legacy_semantic = summary_version == LEGACY_SEMANTIC_SUMMARY_VERSION
     active_nearest_semantic = summary_version in {
-        MARKET_STRUCTURE_SUMMARY_VERSION, PREVIOUS_ACTIVE_TRANSITIONS_SUMMARY_VERSION,
+        MARKET_STRUCTURE_SUMMARY_VERSION, PREVIOUS_TELEMETRY_SUMMARY_VERSION,
+        PREVIOUS_ACTIVE_TRANSITIONS_SUMMARY_VERSION,
         PREVIOUS_ACTIVE_NEAREST_SUMMARY_VERSION,
     }
     liquidity_semantic = summary_version in {
-        MARKET_STRUCTURE_SUMMARY_VERSION, PREVIOUS_ACTIVE_TRANSITIONS_SUMMARY_VERSION,
+        MARKET_STRUCTURE_SUMMARY_VERSION, PREVIOUS_TELEMETRY_SUMMARY_VERSION,
+        PREVIOUS_ACTIVE_TRANSITIONS_SUMMARY_VERSION,
         PREVIOUS_ACTIVE_NEAREST_SUMMARY_VERSION,
         PREVIOUS_LIQUIDITY_SUMMARY_VERSION,
     }
-    telemetry_semantic = summary_version == MARKET_STRUCTURE_SUMMARY_VERSION
+    telemetry_semantic = summary_version in {
+        MARKET_STRUCTURE_SUMMARY_VERSION, PREVIOUS_TELEMETRY_SUMMARY_VERSION,
+    }
+    decision_sr_semantic = summary_version == MARKET_STRUCTURE_SUMMARY_VERSION
     legacy = summary.get("legacy")
     semantic = summary.get("semantic")
     if not isinstance(legacy, Mapping) or set(legacy) != {"15m", "1h"}:
@@ -1793,5 +1932,6 @@ def validate_post_entry_market_structure_summary(summary: Mapping) -> None:
             semantic.get(timeframe), f"marketStructureSummary.semantic.{timeframe}",
             legacy=legacy_semantic, liquidity=liquidity_semantic,
             active_nearest=active_nearest_semantic, telemetry=telemetry_semantic,
+            decision_sr=decision_sr_semantic,
         )
         _validate_timeframe_summary(summary.get(timeframe), f"marketStructureSummary.{timeframe}")

@@ -50,6 +50,9 @@ from .support_resistance import (
     contested_levels,
     crossed_unconfirmed_resistances,
     crossed_unconfirmed_supports,
+    decision_exclusion_reasons,
+    decision_resistances,
+    decision_supports,
     directional_resistances,
     directional_supports,
     historical_key_levels,
@@ -458,12 +461,20 @@ class MarketStructureEngine:
             resistances = active_resistances(zones)
             directional_sup = directional_supports(zones)
             directional_res = directional_resistances(zones)
+            decision_sup = decision_supports(zones)
+            decision_res = decision_resistances(zones)
             if reference_price is not None and reference_price > 0:
                 directional_sup = [
                     zone for zone in directional_sup if zone.low <= reference_price
                 ]
                 directional_res = [
                     zone for zone in directional_res if zone.high >= reference_price
+                ]
+                decision_sup = [
+                    zone for zone in decision_sup if zone.low <= reference_price
+                ]
+                decision_res = [
+                    zone for zone in decision_res if zone.high >= reference_price
                 ]
             contested = contested_levels(zones)
             keys = key_levels(zones)
@@ -598,14 +609,59 @@ class MarketStructureEngine:
                 for candidate in raw_imbalances
             ]
 
-            inside_support = bool(
+            # Decision-facing inside flags must follow the explicit directional
+            # state machine.  ``active_role`` is retained as a V1.2 lifecycle
+            # compatibility view and can still be SUPPORT/RESISTANCE while the
+            # semantic state is CONTESTED; using it here mislabeled churned
+            # levels as actionable S/R.
+            legacy_inside_support = bool(
                 reference_price is not None
                 and any(z.low <= reference_price <= z.high for z in supports)
             )
-            inside_resistance = bool(
+            legacy_inside_resistance = bool(
                 reference_price is not None
                 and any(z.low <= reference_price <= z.high for z in resistances)
             )
+            inside_support = bool(
+                reference_price is not None
+                and any(z.low <= reference_price <= z.high for z in directional_sup)
+            )
+            inside_resistance = bool(
+                reference_price is not None
+                and any(z.low <= reference_price <= z.high for z in directional_res)
+            )
+            inside_contested = bool(
+                reference_price is not None
+                and any(z.low <= reference_price <= z.high for z in contested)
+            )
+            inside_decision_support = bool(
+                reference_price is not None
+                and any(z.low <= reference_price <= z.high for z in decision_sup)
+            )
+            inside_decision_resistance = bool(
+                reference_price is not None
+                and any(z.low <= reference_price <= z.high for z in decision_res)
+            )
+            decision_exclusions = []
+            for zone in zones:
+                exclusion_reasons = decision_exclusion_reasons(zone)
+                if not exclusion_reasons:
+                    continue
+                decision_exclusions.append({
+                    "zoneId": zone.zone_id,
+                    "exclusionReasons": exclusion_reasons,
+                    "interactionStatus": (
+                        "DEPLETED"
+                        if "REPEATED_BREAK_ROLE_FLIP_CHURN"
+                        in exclusion_reasons
+                        else zone.directional_state.value
+                    ),
+                })
+            depleted_zone_ids = {
+                item["zoneId"]
+                for item in decision_exclusions
+                if item["interactionStatus"] == "DEPLETED"
+            }
             inside_bullish_fvg = bool(
                 reference_price is not None
                 and any(g.lower <= reference_price <= g.upper for g in bullish)
@@ -633,6 +689,10 @@ class MarketStructureEngine:
                 },
                 "directionalSupports": [zone_dict(z) for z in directional_sup],
                 "directionalResistances": [zone_dict(z) for z in directional_res],
+                "decisionSupportIds": [z.zone_id for z in decision_sup],
+                "decisionResistanceIds": [z.zone_id for z in decision_res],
+                "depletedLevelIds": sorted(depleted_zone_ids),
+                "decisionExclusions": decision_exclusions,
                 "activeSupports": [zone_dict(z) for z in supports],
                 "activeResistances": [zone_dict(z) for z in resistances],
                 "contestedLevels": [zone_dict(z) for z in contested],
@@ -658,13 +718,27 @@ class MarketStructureEngine:
                 "resistances": [zone_dict(z) for z in resistances],
                 "nearestSupport": None if near_support is None else zone_dict(near_support),
                 "nearestResistance": None if near_resistance is None else zone_dict(near_resistance),
-                "insideSupportZone": inside_support,
-                "insideResistanceZone": inside_resistance,
+                # Preserve the long-lived compatibility flags for downstream
+                # artifacts. New decision-facing consumers must use the
+                # explicit directional fields below.
+                "insideSupportZone": legacy_inside_support,
+                "insideResistanceZone": legacy_inside_resistance,
+                "insideDirectionalSupportZone": inside_support,
+                "insideDirectionalResistanceZone": inside_resistance,
+                "insideDecisionSupportZone": inside_decision_support,
+                "insideDecisionResistanceZone": inside_decision_resistance,
+                "insideContestedZone": inside_contested,
+                "legacyInsideSupportZone": legacy_inside_support,
+                "legacyInsideResistanceZone": legacy_inside_resistance,
                 "semantic": {
                     "historicalKeyLevels": [zone_dict(z) for z in historical_keys],
                     "relevantKeyLevels": [zone_dict(z) for z in relevant_keys],
                     "directionalSupports": [zone_dict(z) for z in directional_sup],
                     "directionalResistances": [zone_dict(z) for z in directional_res],
+                    "decisionSupportIds": [z.zone_id for z in decision_sup],
+                    "decisionResistanceIds": [z.zone_id for z in decision_res],
+                    "depletedLevelIds": sorted(depleted_zone_ids),
+                    "decisionExclusions": decision_exclusions,
                     "activeSupports": [zone_dict(z) for z in supports],
                     "activeResistances": [zone_dict(z) for z in resistances],
                     "nearestActiveSupport": None if near_support is None else zone_dict(near_support),
@@ -675,6 +749,11 @@ class MarketStructureEngine:
                     "nearestDirectionalResistance": (
                         None if near_directional_resistance is None else zone_dict(near_directional_resistance)
                     ),
+                    "insideDirectionalSupportZone": inside_support,
+                    "insideDirectionalResistanceZone": inside_resistance,
+                    "insideDecisionSupportZone": inside_decision_support,
+                    "insideDecisionResistanceZone": inside_decision_resistance,
+                    "insideContestedZone": inside_contested,
                     "crossedUnconfirmedSupports": [zone_dict(z) for z in crossed_supports],
                     "crossedUnconfirmedResistances": [zone_dict(z) for z in crossed_resistances],
                     "crossedUnconfirmedEvents": crossed_unconfirmed_events,

@@ -72,7 +72,7 @@ class MarketStructureV134BacktestSemanticsTest(unittest.TestCase):
         raw_15m = shadow["marketStructure"]["timeframes"]["15m"]
         raw_support = raw_15m["supportResistance"]["nearestDirectionalSupport"]
         raw_active_support = raw_15m["supportResistance"]["nearestActiveSupport"]
-        self.assertEqual(summary["summaryVersion"], "3.3-semantic-telemetry")
+        self.assertEqual(summary["summaryVersion"], "3.4-semantic-sr-decision")
         self.assertEqual(summary["15m"], summary["legacy"]["15m"])
         self.assertEqual(
             semantic_15m["nearestDirectionalSupport"]["zoneId"], raw_support,
@@ -216,9 +216,9 @@ class MarketStructureV134BacktestSemanticsTest(unittest.TestCase):
         compact_bytes = len(json.dumps(
             raw_record, sort_keys=True, separators=(",", ":")
         ).encode())
-        self.assertGreater(full_bytes, 4_000_000)
+        self.assertGreater(full_bytes, 3_000_000)
         self.assertLess(compact_bytes, 50_000)
-        self.assertLess(compact_bytes * 100, full_bytes)
+        self.assertLess(compact_bytes * 50, full_bytes)
         self.assertNotIn("timeframes", raw_record["data"])
         self.assertEqual(
             market_structure_summary_from_raw_record(raw_record),
@@ -261,7 +261,7 @@ class MarketStructureV134BacktestSemanticsTest(unittest.TestCase):
         persisted = snapshot["marketStructure"]
         self.assertNotIn("timeframes", persisted)
         self.assertEqual(persisted["artifactProjection"], "POST_ENTRY_RESEARCH_COMPACT_V2")
-        self.assertEqual(persisted["summary"]["summaryVersion"], "3.3-semantic-telemetry")
+        self.assertEqual(persisted["summary"]["summaryVersion"], "3.4-semantic-sr-decision")
         # Additive pre-entry H1/H2 fields are persisted with the bounded summary.
         self.assertLess(len(json.dumps(snapshot, separators=(",", ":")).encode()), 52_000)
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import patch
 
 from market_structure.config import MarketStructureConfig, TimeframeConfig
 from market_structure.engine import MarketStructureEngine, _cross_context_event
@@ -47,6 +48,9 @@ from market_structure.support_resistance import (
     build_support_resistance_zones,
     contested_levels,
     crossed_unconfirmed_resistances,
+    decision_exclusion_reasons,
+    decision_resistances,
+    decision_supports,
     directional_resistances,
     historical_key_levels,
     key_levels,
@@ -972,8 +976,8 @@ class Stage3SystemRegressionTests(unittest.TestCase):
     def test_snapshot_serialization_and_unified_schema(self) -> None:
         snap = self.snapshot()
         json.dumps(snap, sort_keys=True)
-        self.assertEqual(snap["schemaVersion"], "1.14")
-        self.assertEqual(snap["engineVersion"], "1.5.7")
+        self.assertEqual(snap["schemaVersion"], "1.15")
+        self.assertEqual(snap["engineVersion"], "1.5.8")
         self.assertIn("marketStructure", snap)
         for timeframe in ("15m", "1h"):
             tf = snap["marketStructure"]["timeframes"][timeframe]
@@ -998,6 +1002,80 @@ class Stage3SystemRegressionTests(unittest.TestCase):
             )
             for zone in sr["zones"]:
                 self.assertIn("structuralRelevance", zone)
+
+    def test_contested_active_role_is_not_reported_as_inside_directional_sr(self) -> None:
+        zone = zone_resistance()
+        zone.state = ZoneState.FLIPPED_TO_SUPPORT
+        zone.transition_directional_state(
+            DirectionalState.CONTESTED,
+            at_ms=zone.first_confirmed_at_ms + 1,
+            reason="TEST_ROLE_FLIP_PENDING_VALIDATION",
+        )
+
+        with patch(
+            "market_structure.engine.build_support_resistance_zones",
+            return_value=[zone],
+        ):
+            snap = self.engine.analyze(
+                candles_15m=self.candles_15m,
+                candles_1h=self.candles_1h,
+                analysis_time_ms=self.analysis_time_ms,
+                reference_price=100.5,
+            ).to_dict()
+
+        sr = snap["timeframes"]["15m"]["supportResistance"]
+        self.assertEqual([item["zoneId"] for item in sr["activeSupports"]], [zone.zone_id])
+        self.assertEqual([item["zoneId"] for item in sr["contestedLevels"]], [zone.zone_id])
+        self.assertEqual(sr["directionalSupports"], [])
+        self.assertTrue(sr["insideSupportZone"])
+        self.assertFalse(sr["insideResistanceZone"])
+        self.assertFalse(sr["insideDirectionalSupportZone"])
+        self.assertFalse(sr["insideDirectionalResistanceZone"])
+        self.assertTrue(sr["insideContestedZone"])
+        self.assertTrue(sr["legacyInsideSupportZone"])
+        self.assertFalse(sr["legacyInsideResistanceZone"])
+        self.assertFalse(sr["semantic"]["insideDirectionalSupportZone"])
+        self.assertTrue(sr["semantic"]["insideContestedZone"])
+
+    def test_repeated_break_flip_churn_is_additively_depleted(self) -> None:
+        zone = zone_resistance()
+        zone.state = ZoneState.FLIPPED_TO_SUPPORT
+        zone.directional_state = DirectionalState.SUPPORT
+        zone.break_count = 3
+        zone.role_flip_count = 2
+
+        self.assertEqual(
+            decision_exclusion_reasons(zone),
+            ["REPEATED_BREAK_ROLE_FLIP_CHURN"],
+        )
+        self.assertEqual(directional_resistances([zone]), [])
+        self.assertEqual(decision_supports([zone]), [])
+        self.assertEqual(decision_resistances([zone]), [])
+
+        with patch(
+            "market_structure.engine.build_support_resistance_zones",
+            return_value=[zone],
+        ):
+            snap = self.engine.analyze(
+                candles_15m=self.candles_15m,
+                candles_1h=self.candles_1h,
+                analysis_time_ms=self.analysis_time_ms,
+                reference_price=100.5,
+            ).to_dict()
+
+        sr = snap["timeframes"]["15m"]["supportResistance"]
+        self.assertTrue(sr["insideSupportZone"])
+        self.assertTrue(sr["insideDirectionalSupportZone"])
+        self.assertFalse(sr["insideDecisionSupportZone"])
+        self.assertEqual(sr["depletedLevelIds"], [zone.zone_id])
+        telemetry = next(
+            item for item in sr["decisionExclusions"] if item["zoneId"] == zone.zone_id
+        )
+        self.assertEqual(telemetry["interactionStatus"], "DEPLETED")
+        self.assertEqual(
+            telemetry["exclusionReasons"],
+            ["REPEATED_BREAK_ROLE_FLIP_CHURN"],
+        )
 
     def test_backward_compatibility_fields_remain(self) -> None:
         snap = self.snapshot()

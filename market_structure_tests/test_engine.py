@@ -42,8 +42,8 @@ class EngineTest(unittest.TestCase):
             candles_1h=hourly,
             analysis_time_ms=fifteen[-1].close_time_ms + 1,
         ).to_dict()
-        self.assertEqual(snapshot["schemaVersion"], "1.14")
-        self.assertEqual(snapshot["engineVersion"], "1.5.7")
+        self.assertEqual(snapshot["schemaVersion"], "1.15")
+        self.assertEqual(snapshot["engineVersion"], "1.5.8")
         self.assertIn("15m", snapshot["timeframes"])
         self.assertEqual(snapshot["marketStructure"]["timeframes"], snapshot["timeframes"])
         self.assertIn("supportResistance", snapshot["timeframes"]["15m"])

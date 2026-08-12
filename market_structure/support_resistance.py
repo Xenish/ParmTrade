@@ -717,6 +717,46 @@ def directional_resistances(zones: Sequence[SupportResistanceZone]) -> list[Supp
     return [zone for zone in zones if zone.directional_state is DirectionalState.RESISTANCE]
 
 
+def decision_exclusion_reasons(zone: SupportResistanceZone) -> list[str]:
+    """Conservative, additive decision-surface exclusions for one zone.
+
+    The underlying lifecycle and directional state remain untouched.  A level
+    that has completed several break/role-flip cycles is still retained as
+    historical structure, but it is no longer presented as a clean decision
+    support/resistance.  This prevents lifetime activity from being mistaken
+    for freshness without deleting the evidence or changing replay events.
+    """
+
+    reasons: list[str] = []
+    if zone.directional_state not in {
+        DirectionalState.SUPPORT,
+        DirectionalState.RESISTANCE,
+    }:
+        reasons.append(f"DIRECTIONAL_STATE_{zone.directional_state.value}")
+
+    # Three breaks plus at least two polarity flips means the market has
+    # completed repeated failure/re-role cycles through the same band.  Keep
+    # the level in active/directional research views, but treat it as depleted
+    # on the conservative decision surface.
+    if zone.break_count >= 3 and zone.role_flip_count >= 2:
+        reasons.append("REPEATED_BREAK_ROLE_FLIP_CHURN")
+    return reasons
+
+
+def decision_supports(zones: Sequence[SupportResistanceZone]) -> list[SupportResistanceZone]:
+    return [
+        zone for zone in directional_supports(zones)
+        if not decision_exclusion_reasons(zone)
+    ]
+
+
+def decision_resistances(zones: Sequence[SupportResistanceZone]) -> list[SupportResistanceZone]:
+    return [
+        zone for zone in directional_resistances(zones)
+        if not decision_exclusion_reasons(zone)
+    ]
+
+
 def contested_levels(zones: Sequence[SupportResistanceZone]) -> list[SupportResistanceZone]:
     return [zone for zone in zones if zone.directional_state is DirectionalState.CONTESTED]
 

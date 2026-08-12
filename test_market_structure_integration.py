@@ -63,8 +63,8 @@ class MarketStructureIntegrationTest(unittest.TestCase):
         self.assertEqual(shadow["marketStructureQualityReasons"], [])
         self.assertIsNone(shadow["marketStructureError"])
         structure = shadow["marketStructure"]
-        self.assertEqual(structure["engineVersion"], "1.5.7")
-        self.assertEqual(structure["schemaVersion"], "1.14")
+        self.assertEqual(structure["engineVersion"], "1.5.8")
+        self.assertEqual(structure["schemaVersion"], "1.15")
         self.assertNotIn("marketStructure", structure)
         self.assertEqual(
             structure["integrationProjection"]["version"],

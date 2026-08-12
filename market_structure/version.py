@@ -1,4 +1,7 @@
-ENGINE_VERSION = "1.5.7"
+ENGINE_VERSION = "1.5.8"
+# V1.5.8 adds an additive conservative S/R decision surface. Compatibility
+# active-role selectors remain unchanged; contested and repeatedly churned
+# zones now carry explicit exclusion evidence for opt-in consumers.
 # V1.5.7 separates directional/actionable selector membership after the
 # eligibility and liquidity-void semantic corrections.
 # V1.5.6 hardens overlap, horizon coverage and first-20 reaction semantics and
@@ -17,4 +20,4 @@ ENGINE_VERSION = "1.5.7"
 # the separate liquidity-void research namespace.
 # V1.5.0 added the causal liquidity sweep/reclaim/taken state machine, immutable
 # event evidence, MTF unconfirmed context, nearest-pool selectors and metrics.
-SCHEMA_VERSION = "1.14"
+SCHEMA_VERSION = "1.15"

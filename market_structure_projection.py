@@ -26,6 +26,9 @@ _ZONE_LIST_SELECTORS = (
     "relevantKeyLevels",
     "directionalSupports",
     "directionalResistances",
+    "decisionSupportIds",
+    "decisionResistanceIds",
+    "depletedLevelIds",
     "activeSupports",
     "activeResistances",
     "contestedLevels",
@@ -76,6 +79,13 @@ _LIQUIDITY_EVENT_SINGLE_SELECTORS = (
     "latestBuySideSweepReclaim",
     "latestSellSideSweepReclaim",
 )
+_EPHEMERAL_ZONE_HISTORY_FIELDS = (
+    "structuralEvents",
+    "reactionHistory",
+    "directionalStateHistory",
+    "reactionAnchors",
+    "currentReaction",
+)
 
 
 def market_structure_timeframes(snapshot: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -116,6 +126,16 @@ def _list_refs(value: Any, key: str) -> list[str]:
 
 
 def _project_zone_namespace(namespace: dict[str, Any]) -> None:
+    zones = namespace.get("zones")
+    if isinstance(zones, list):
+        for zone in zones:
+            if isinstance(zone, dict):
+                # Native replay retains full causal histories. The integration
+                # projection persists current state/counters once and omits
+                # event arrays that dominate payload size but are not consumed
+                # by compact post-entry summaries.
+                for field in _EPHEMERAL_ZONE_HISTORY_FIELDS:
+                    zone.pop(field, None)
     for field in _ZONE_LIST_SELECTORS:
         if field in namespace:
             namespace[field] = _list_refs(namespace[field], "zoneId")
@@ -126,7 +146,9 @@ def _project_zone_namespace(namespace: dict[str, Any]) -> None:
     if isinstance(semantic, dict):
         for field in (
             "historicalKeyLevels", "relevantKeyLevels", "directionalSupports",
-            "directionalResistances", "activeSupports", "activeResistances",
+            "directionalResistances", "decisionSupportIds",
+            "decisionResistanceIds", "depletedLevelIds",
+            "activeSupports", "activeResistances",
             "crossedUnconfirmedSupports",
             "crossedUnconfirmedResistances",
         ):
@@ -257,6 +279,8 @@ def build_market_structure_projection(
         "version": MARKET_STRUCTURE_PROJECTION_VERSION,
         "entityStorage": "CANONICAL_ENTITIES_WITH_ID_SELECTORS",
         "nativeUnifiedAliasPersisted": False,
+        "zoneHistoryPersisted": False,
+        "omittedZoneHistoryFields": list(_EPHEMERAL_ZONE_HISTORY_FIELDS),
         "historyScope": history_scope,
         "historyBars": {"15m": history_bars_15m, "1h": history_bars_1h},
         "decisionImpact": "SHADOW_ONLY",
@@ -287,7 +311,9 @@ def build_market_structure_projection(
             single_selectors=_ZONE_SINGLE_SELECTORS,
             nested_list_selectors=(
                 "historicalKeyLevels", "relevantKeyLevels", "directionalSupports",
-                "directionalResistances", "activeSupports", "activeResistances",
+                "directionalResistances", "decisionSupportIds",
+                "decisionResistanceIds", "depletedLevelIds",
+                "activeSupports", "activeResistances",
                 "crossedUnconfirmedSupports",
                 "crossedUnconfirmedResistances",
             ),

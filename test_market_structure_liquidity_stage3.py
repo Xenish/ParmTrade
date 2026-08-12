@@ -92,9 +92,9 @@ class LiquidityStage3IntegrationTest(unittest.TestCase):
         compact_bytes = len(json.dumps(
             self.raw, sort_keys=True, separators=(",", ":")
         ).encode())
-        self.assertGreater(full_bytes, 4_000_000)
+        self.assertGreater(full_bytes, 3_000_000)
         self.assertLess(compact_bytes, 50_000)
-        self.assertLess(compact_bytes * 100, full_bytes)
+        self.assertLess(compact_bytes * 50, full_bytes)
 
     def test_int_liq_05_analysis_lab_feature_registry(self):
         required = {
@@ -229,7 +229,7 @@ class LiquidityStage3IntegrationTest(unittest.TestCase):
         )
         self.assertNotEqual(old, new)
         self.assertIn(":1.10:", new)
-        self.assertIn(":1.14:", self.raw["marketStructureRef"])
+        self.assertIn(":1.15:", self.raw["marketStructureRef"])
 
     def test_int_liq_11b_previous_liquidity_summary_remains_readable(self):
         summary = copy.deepcopy(self.raw["data"]["summary"])
