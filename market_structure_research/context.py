@@ -916,6 +916,7 @@ def build_market_structure_research_context(
     acquisition_by_timeframe: Mapping[str, Mapping[str, Any]] | None = None,
     acquisition_errors_by_timeframe: Mapping[str, str] | None = None,
     zone_timestamps_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+    shared_role_lifecycle_kernel_result: Mapping[str, Any] | None = None,
     config: MarketStructureResearchConfig = DEFAULT_RESEARCH_CONFIG,
 ) -> dict[str, Any] | None:
     """Build additive research telemetry without mutating any input snapshot."""
@@ -1488,6 +1489,7 @@ def build_market_structure_research_context(
             entry_price=entry_price,
             suppressed_max_distance_pct=config.suppressed_level_max_distance_pct,
             zone_timestamps_by_id=zone_timestamps_by_id,
+            shared_kernel_result=shared_role_lifecycle_kernel_result,
         )
         if (
             config.role_lifecycle_research_enabled

@@ -4,6 +4,8 @@ import copy
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from market_structure.role_lifecycle_kernel import RoleLifecycleKernel
+
 from .models import (
     DirectionalConfidence,
     RoleLifecycleClass,
@@ -494,8 +496,17 @@ def build_level_role_lifecycle(
     zone: Mapping[str, Any], *, analysis_time_ms: int, entry_price: float,
     legacy_telemetry: Mapping[str, Any] | None = None,
     explicit_timestamps: Mapping[str, Any] | None = None,
+    kernel_evaluation: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     explicit_timestamps = explicit_timestamps or {}
+    shared_kernel = dict(kernel_evaluation) if isinstance(
+        kernel_evaluation, Mapping
+    ) else RoleLifecycleKernel.evaluate(
+        zone,
+        analysis_time_ms=analysis_time_ms,
+        entry_price=entry_price,
+        explicit_timestamps=explicit_timestamps,
+    )
     current_role, previous_role, role_since, transition = _role_transition(
         zone, explicit_timestamps
     )
@@ -670,6 +681,28 @@ def build_level_role_lifecycle(
         "directionalRejectReasonLegacy": reject_reasons[0] if reject_reasons else None,
         "directionalRejectReasonsLegacy": reject_reasons,
         "roleLifecycleClass": classification.value,
+        "roleLifecycleStage": shared_kernel["roleLifecycleStage"],
+        "contestationState": shared_kernel["contestationState"],
+        "roleResolutionState": shared_kernel["roleResolutionState"],
+        "roleLifecycleKernelVersion": shared_kernel["kernelVersion"],
+        "roleLifecycleKernelSemanticManifestHash": shared_kernel[
+            "semanticManifestHash"
+        ],
+        "roleLifecycleKernel": copy.deepcopy(shared_kernel),
+        # The shared kernel is authoritative for Role Policy, but Release A's
+        # already-frozen V0 fields above remain byte/semantic compatible.  Do
+        # not copy kernel counters or role timestamps back over those fields:
+        # event-derived kernel values can intentionally differ from V0's
+        # serialized legacy counters.  Consumers that need the new semantics
+        # read this namespaced payload (or the three additive state fields).
+        "kernelRoleTransitionType": shared_kernel.get("roleTransitionType"),
+        "signedDistancePct": shared_kernel.get("geometry", {}).get(
+            "signedDistancePct"
+        ),
+        "insideZone": shared_kernel.get("geometry", {}).get("insideZone"),
+        "geometryRelation": shared_kernel.get("geometry", {}).get(
+            "geometryRelation"
+        ),
         "directionalEligibleShadowV2": shadow_eligible,
         "directionalConfidenceShadow": confidence.value,
         "actionable": False,
@@ -690,8 +723,17 @@ def build_role_lifecycle_context(
     entry_price: float,
     suppressed_max_distance_pct: float,
     zone_timestamps_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+    shared_kernel_result: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     levels: list[dict[str, Any]] = []
+    shared_levels = {
+        (str(item.get("timeframe")), str(item.get("zoneId"))): item
+        for item in (
+            shared_kernel_result.get("levels", [])
+            if isinstance(shared_kernel_result, Mapping) else []
+        )
+        if isinstance(item, Mapping)
+    }
     timeframes = native_snapshot.get("timeframes")
     if not isinstance(timeframes, Mapping):
         timeframes = {}
@@ -718,6 +760,9 @@ def build_role_lifecycle_context(
                     legacy_telemetry=telemetry_by_zone.get(zone.get("zoneId")),
                     explicit_timestamps=(zone_timestamps_by_id or {}).get(
                         str(zone.get("zoneId")), {}
+                    ),
+                    kernel_evaluation=shared_levels.get(
+                        (timeframe, str(zone.get("zoneId")))
                     ),
                 ))
         for side in ("Support", "Resistance"):
@@ -799,6 +844,7 @@ def build_role_lifecycle_context(
     return {
         "pipeline": "GEOMETRIC_LEVEL_THEN_SEMANTIC_LEVEL_THEN_DIRECTIONAL_ELIGIBILITY",
         "decisionImpact": "SHADOW_ONLY",
+        "sharedRoleLifecycleKernel": copy.deepcopy(shared_kernel_result),
         "explicitTimestampCoverage": {
             "architectureVersion": (
                 "RESEARCH_SERIALIZED_EXPLICIT_TIMESTAMPS_V2"

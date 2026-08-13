@@ -1,0 +1,237 @@
+{
+  "manifestId": "ROLE_POLICY_OBSERVE_RELEASE_B",
+  "manifestVersion": "1.0.0",
+  "status": "OBSERVE_READY_ENFORCE_BLOCKED",
+  "releaseChain": {
+    "releaseA": {
+      "name": "MARKET_STRUCTURE_RESEARCH_V0_FREEZE",
+      "commit": "c9aff03045b52c12a9c5969899288fab4cc47980",
+      "shortCommit": "c9aff03",
+      "manifestFile": "MARKET_STRUCTURE_RESEARCH_V0_FREEZE_MANIFEST.json",
+      "manifestFileSha256": "b7594fa98e41133ccebebf87cfb60220d1f969219d062d76a524a4ef90a68c0f",
+      "status": "FROZEN"
+    },
+    "releaseB": {
+      "name": "LONG_ENTRY_ISOLATION_AND_ROLE_POLICY_OBSERVE",
+      "rolePolicyMode": "OBSERVE",
+      "rolePolicyEnforcementAllowed": false
+    },
+    "nextRequiredStage": "UNTOUCHED_CLUSTERED_VALIDATION",
+    "releaseC": "OUT_OF_SCOPE_SEPARATE_REVIEW"
+  },
+  "decisionImpact": {
+    "prod4": {
+      "consumerScope": "LONG_ENTRY_ONLY",
+      "unionExpression": "Conservative OR M2 OR PathExtreme OR FastRelMismatch",
+      "defaultEnforcementEnabled": true,
+      "killSwitchEnvironmentVariable": "PROD4_LONG_ENTRY_ENABLED",
+      "killSwitchDisabledBehavior": "PASS_THROUGH_LONG_ELIGIBILITY",
+      "invalidKillSwitchValueBehavior": "DISABLED_FAIL_OPEN",
+      "canonicalCandidateDeletion": false,
+      "postEntrySuppression": false,
+      "reverseShortSuppression": false
+    },
+    "rolePolicy": {
+      "consumerScope": "LONG_ENTRY",
+      "mode": "OBSERVE",
+      "effectiveDecision": "PASS_THROUGH",
+      "policyStatusCap": null,
+      "productionAdmissionImpact": false,
+      "productionLifecycleImpact": false,
+      "canonicalCandidateDeletion": false,
+      "postEntrySuppression": false,
+      "reverseShortSuppression": false
+    }
+  },
+  "observationClockContract": {
+    "policyEventTime": "candidateObservationTimeMs",
+    "candidateObservationTimeMeaning": "VALIDATED_SCANNER_ANALYSIS_TIME",
+    "originalOutcomeAnchor": "signalTimeMs",
+    "signalTimeMeaning": "CANONICAL_MARKET_EPISODE_ANCHOR",
+    "orderingInvariant": "signalTimeMs <= firstCandidateObservationTimeMs",
+    "policyObservationLagPersisted": true,
+    "policyObservationBatchPricePrimary": "analysisPrice",
+    "batchCurrentPriceNeverOverridesAlignedAnalysisPrice": true,
+    "policyObservationLivePricePrimary": "currentPrice",
+    "policyObservationLivePriceFallback": "analysisPrice",
+    "livePriceEvidenceInvariant": "currentPriceObservedAtMs == candidateObservationTimeMs",
+    "batchAnalysisPriceEvidenceInvariant": "candidateObservationTimeMs == batchEffectiveTimeMs",
+    "policyObservationPriceSourcePersisted": true,
+    "misalignedPriceTelemetryRetained": true,
+    "misalignedPriceEvidenceEligible": false,
+    "misalignedPricePromotionAllowed": false,
+    "hypotheticalEntryPrice": "PATH_EVENT_PRICE_AT_RAW_CONFIRMED_PASS",
+    "batchEffectiveTimeMismatch": "PERSIST_INVALID_TIMING_AND_EXCLUDE_FROM_EVIDENCE",
+    "activeAdmissionRejectOutcomeMaturesAt": "signalTimeMs + 4h",
+    "activeAdmissionRejectOutcomeRequiresLifecycleClosure": false
+  },
+  "frozenIdentities": {
+    "legacyConfigHash": "28738efdf14bebc5fca287fc02e2481bf672f10b4312c73941e0015fc3db1c2d",
+    "researchV0": {
+      "researchVersion": "0.9-shadow",
+      "semanticManifestHash": "f118bad2592aeb4e954615cbddc5926f1079ed4e3209ca8eb9a03f7070f7f3ad"
+    },
+    "canonicalCandidate": {
+      "candidateObservationVersion": "canonical-candidate-observation-v1.1.0",
+      "marketEpisodeIdentityVersion": "CANONICAL_BASE_LIFECYCLE_SIGNAL_ID_TIME_PRICE_V2"
+    },
+    "prod4": {
+      "manifestVersion": "prod-4-long-entry-v1.1.0",
+      "manifestHash": "daf8b031274ee810eafb63778024a93f22e2d73697ba629887472c8354023695",
+      "enforcementSwitchVersion": "prod-4-enforcement-switch-v1.0.0",
+      "filterIds": [
+        "Conservative",
+        "M2",
+        "PathExtreme",
+        "FastRelMismatch"
+      ]
+    },
+    "longBranch": {
+      "eligibilityVersion": "long-entry-eligibility-v1.0.0",
+      "lifecycleVersion": "long-entry-lifecycle-v1.1.0",
+      "liveStoreSchemaVersion": "long-entry-live-store-v1.0.0",
+      "viewsVersion": "long-entry-views-v1.0.0",
+      "viewsManifestHash": "7e88f7040b79881f82ddc25dae59ea07c61fbaed5b3024566b0994d153524177"
+    },
+    "roleLifecycleKernel": {
+      "kernelVersion": "1.0.0-observe",
+      "semanticManifestHash": "5424a6c9b741b3aa89523637aa0f15cc8ec6f1d1e2ab230f6fcca0f1a179deb6",
+      "sharedBy": [
+        "MARKET_STRUCTURE_RESEARCH",
+        "ROLE_POLICY_OBSERVE"
+      ]
+    },
+    "rolePolicy": {
+      "policyVersion": "role-lifecycle-policy-observe-v1.1",
+      "policyMode": "OBSERVE",
+      "semanticManifestHash": "bfefe9cdee280fd04ae3521df13163fd50a45ceab9e0a1a31a072af2e4ca0c3e",
+      "evidenceManifestVersion": "role-policy-evidence-prereg-v1.5.0",
+      "evidenceManifestHash": "a92c288aaad1baa34bd1e27f416e848e6b05847d7ba12521da5e6e7146b12cf8",
+      "episodeSchemaVersion": "role-policy-episode-v1.4.0",
+      "outcomeSchemaVersion": "role-policy-counterfactual-outcome-v1.3.0",
+      "validationSchemaVersion": "role-policy-validation-v1.5.0"
+    }
+  },
+  "hardLocks": {
+    "rolePolicyEnforceModeAvailable": false,
+    "rolePolicyEffectiveDecisionCanDifferFromPassThrough": false,
+    "untouchedValidationMayOpen": false,
+    "requiredEvidenceCounts": {
+      "requiredDecisiveN": null,
+      "requiredUniqueSymbolN": null,
+      "requiredUniqueSymbolDayN": null
+    },
+    "requiredEvidenceCountsMayBeRecalculatedAfterUntouchedOpen": false,
+    "promotedClasses": [],
+    "crossClassEvidenceReuseAllowed": false,
+    "heavilyContestedRejectAllowed": false,
+    "rejectInterventionScope": "ADMISSION_ONLY",
+    "rejectAdmissionRequiresPolicyObservationLagMs": 0,
+    "laggedFirstFailedObservationAdmissionEvidenceEligible": false,
+    "forceWatchPairedCohortRequiresZeroAdmissionLag": false,
+    "dynamicRejectEvidenceReusableForAdmission": false,
+    "legacyPassThroughComparatorDefinitionFrozen": false,
+    "legacyPassThroughComparatorPromotionBlocked": true,
+    "canaryExecutorIncluded": false,
+    "releaseCPromotionIncluded": false
+  },
+  "validationContract": {
+    "primaryHypotheses": [
+      "FRESH_UNPROVEN_FORCE_WATCH",
+      "NEW_ROLE_UNCONFIRMED_FORCE_WATCH",
+      "FAILED_CURRENT_ROLE_REJECT"
+    ],
+    "forceWatchDesign": "PAIRED_CANONICAL_EPISODE",
+    "forceWatchPrimary": "DELAYED_MINUS_FIRST_FORCE_WATCH_BLOCK_TP3_FIRST_RATE",
+    "rejectDesign": "CLASS_VS_FROZEN_COMPARATOR",
+    "rejectPrimary": "COMPARATOR_MINUS_CLASS_TP3_FIRST_RATE",
+    "rejectAdmissionPredicate": "BOUND_CANONICAL_ANCHOR_AND_POLICY_OBSERVATION_LAG_MS_EQ_0_AND_VALID_TIMING_PRICE_SELECTOR",
+    "laggedFirstFailedObservationUse": "DYNAMIC_OR_LATE_TELEMETRY_ONLY_NOT_ADMISSION_EVIDENCE",
+    "rejectSacrificeCaptureUniverse": "ALL_APPLICABLE_CANDIDATES_VERIFIED_SUPERSET_ONLY",
+    "establishedComparatorRole": "DISJOINT_CONTEXTUAL_ARM_RATES_ONLY",
+    "legacyComparatorRole": "UNAVAILABLE_UNTIL_EXACT_TAGGED_SUPERSET_DEFINITION_FROZEN",
+    "rejectComparatorArmFrozenSupportRequired": [
+      "requiredDecisiveN",
+      "requiredUniqueSymbolN",
+      "requiredUniqueSymbolDayN"
+    ],
+    "reportedAxes": [
+      "TP3_BEFORE_SL3",
+      "SL3_BEFORE_TP3",
+      "MFE_GE_1",
+      "MFE_GE_3",
+      "MAE_LE_NEG_5",
+      "MAE_LE_NEG_10",
+      "GOOD_SACRIFICE",
+      "BAD_CAPTURE"
+    ],
+    "bootstrapIterations": 10000,
+    "primaryCluster": "symbol",
+    "sensitivityCluster": "symbol-day",
+    "multipleTesting": "HOLM_FAMILY_ALPHA_0.05",
+    "power": 0.8,
+    "minimumDetectableEffectPercentagePoints": 5.0,
+    "offlineMinimumOutcomeCoverage": 0.95,
+    "liveMinimumOutcomeCoverage": 0.8,
+    "temporalBlockDays": 4,
+    "minimumDecisiveNPerEligibleBlock": 20,
+    "oppositeSupportedBlocksToFail": 2
+  },
+  "marketDataCausality": {
+    "outcomeCandleGridMinutes": 15,
+    "nonGridAnchorRoundingAllowed": false,
+    "nonGridAnchorWithoutIntrabarData": "INTRABAR_MARKET_DATA_REQUIRED",
+    "telemetryAndPathRetention": true,
+    "evidenceEligibleWithoutIntrabarData": false,
+    "livePromotionBlocked": true,
+    "alignedBatchOfflineSupported": true
+  },
+  "untouchedExecutionLock": {
+    "status": "BLOCKED_PREREG_NOT_READY",
+    "metadataOnly": true,
+    "episodeInspectionAllowed": false,
+    "outcomeRequestsAllowed": false,
+    "bootstrapAllowed": false,
+    "hypothesisResultsAllowed": false
+  },
+  "consumerIsolation": {
+    "canonicalResultsCollection": "results",
+    "rawView": "views.rawCandidates",
+    "longEntryView": "views.longEntryResults",
+    "longSuppressedView": "views.longSuppressedResults",
+    "reverseShortSourceView": "views.reverseShortSourceResults",
+    "reverseShortFork": "BEFORE_LONG_ENTRY_POLICIES",
+    "postEntrySource": "CANONICAL_BASE_LIFECYCLE",
+    "longSuppressionRetainsMarketEpisode": true,
+    "longSuppressionRetainsPostEntryTracking": true,
+    "longSuppressionRetainsReverseShortInput": true
+  },
+  "persistentArtifacts": {
+    "live": [
+      "long_scanner_state.json",
+      "long_signal_history.json",
+      "role_policy_live_episodes.json",
+      "role_policy_live_observations.jsonl",
+      "role_policy_live_counterfactual_outcomes.json",
+      "role_policy_live_validation.json"
+    ],
+    "batch": [
+      "scan_results.json.views",
+      "timeline.jsonl[*].views",
+      "long_lifecycle_history.json",
+      "role_policy_observations.jsonl",
+      "role_policy_episodes.jsonl",
+      "role_policy_counterfactual_outcomes.jsonl",
+      "role_policy_validation.json"
+    ]
+  },
+  "parityBoundary": {
+    "preExistingProductionFieldsByteEquivalent": true,
+    "preExistingEventOrderingByteEquivalent": true,
+    "researchV0FrozenProjectionFieldsByteEquivalent": true,
+    "researchV0ContainingSchemaClosedToAdditiveExpansion": false,
+    "releaseBResearchExtension": "EXPLICITLY_NAMESPACED_ALLOWLISTED_SHARED_KERNEL_EXTENSION",
+    "approvedAdditiveFieldsExcluded": true,
+    "wholeArtifactByteEquivalent": false
+  }
+}

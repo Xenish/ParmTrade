@@ -25,6 +25,29 @@ from market_structure import (
     SCHEMA_VERSION as MARKET_STRUCTURE_SCHEMA_VERSION,
     MarketStructureConfig, MarketStructureEngine,
 )
+from market_structure.role_lifecycle_kernel import (
+    ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
+    ROLE_LIFECYCLE_KERNEL_VERSION,
+    RoleLifecycleKernel,
+)
+from role_policy import (
+    POLICY_MODE as ROLE_POLICY_MODE,
+    POLICY_VERSION as ROLE_POLICY_VERSION,
+    ROLE_POLICY_EVIDENCE_MANIFEST_HASH,
+    ROLE_POLICY_EVIDENCE_MANIFEST,
+    ROLE_POLICY_EVIDENCE_MANIFEST_VERSION,
+    ROLE_POLICY_EPISODE_SCHEMA_VERSION,
+    ROLE_POLICY_OBSERVE_MANIFEST_HASH,
+    ROLE_POLICY_OUTCOME_SCHEMA_VERSION,
+    ROLE_POLICY_MARKET_EPISODE_IDENTITY_VERSION,
+    ROLE_POLICY_VALIDATION_SCHEMA_VERSION,
+    build_policy_validation_report,
+    evaluate_live_policy_episodes,
+    evaluate_policy_episodes,
+    evaluate_role_policy,
+    rebuild_policy_episodes,
+    update_live_policy_episodes,
+)
 from market_structure_projection import (
     MARKET_STRUCTURE_FULL_HISTORY_SCOPE,
     MARKET_STRUCTURE_PROJECTION_VERSION,
@@ -50,6 +73,24 @@ from market_structure_research import (
     validation_csv,
 )
 from market_structure_research.cache import HistoricalCandleCache
+from long_entry_policy import (
+    CANDIDATE_OBSERVATION_VERSION,
+    LONG_ELIGIBILITY_VERSION,
+    LONG_ENTRY_VIEWS_MANIFEST_HASH,
+    LONG_ENTRY_VIEWS_VERSION,
+    LONG_LIFECYCLE_VERSION,
+    PROD_4_ENFORCEMENT_SWITCH_VERSION,
+    PROD_4_FILTER_MANIFEST_HASH,
+    PROD_4_FILTER_MANIFEST_VERSION,
+    build_candidate_observation,
+    build_long_entry_views,
+    build_prod4_candidate_contract,
+    derive_prod4_feature_context,
+    apply_long_lifecycle_step,
+    new_long_live_store,
+    rebuild_long_lifecycles,
+    validate_long_live_store,
+)
 
 from tp_sl import (
     AMBIGUOUS_POLICIES, DEFAULT_AMBIGUOUS_POLICY, ENTRY_MODELS,
@@ -159,6 +200,18 @@ def _research_feature_flag(name):
     return str(os.getenv(name, "")).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _prod4_enforcement_flag():
+    """Default enabled; every explicit invalid value disables fail-open."""
+
+    value = os.getenv("PROD4_LONG_ENTRY_ENABLED")
+    if value is None:
+        return True
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED = _prod4_enforcement_flag()
+
+
 MARKET_STRUCTURE_RESEARCH_CONFIG = MarketStructureResearchConfig(
     historical_structure_context_enabled=_research_feature_flag(
         "HISTORICAL_STRUCTURE_CONTEXT_ENABLED"
@@ -203,8 +256,35 @@ HISTORICAL_RUNS_PATH = BASE_DIR / "historical_runs"
 BACKTEST_RUNS_PATH = BASE_DIR / "backtest_runs"
 POST_ENTRY_TRACKER_STATE_FILENAME = "post_entry_tracker_state.json"
 POST_ENTRY_API_QUOTA_SUMMARY_FILENAME = "post_entry_api_quota_summary.json"
+LONG_LIFECYCLE_HISTORY_FILENAME = "long_lifecycle_history.json"
 POST_ENTRY_CONFIG = DEFAULT_POST_ENTRY_CONFIG
 POST_ENTRY_TIMELINE_REUSE_ENRICHMENT_ENABLED = True
+
+
+def role_policy_untouched_validation_locked(dataset_role):
+    """Keep the preregistered policy hypotheses sealed until power is frozen."""
+
+    return (
+        str(dataset_role or "").upper() == "UNTOUCHED_VALIDATION"
+        and ROLE_POLICY_EVIDENCE_MANIFEST.get("untouchedValidationMayOpen")
+        is not True
+    )
+
+
+def role_policy_prereg_locked_report(dataset_role):
+    """Metadata-only audit row; it deliberately inspects no policy episodes."""
+
+    return {
+        **role_policy_validation_identity(),
+        "validationStatus": "BLOCKED_PREREG_NOT_READY",
+        "enforcementAllowed": False,
+        "datasetRole": str(dataset_role),
+        "episodeInspectionPerformed": False,
+        "counterfactualOutcomeEvaluationPerformed": False,
+        "clusteredBootstrapStatus": "BLOCKED_NOT_RUN",
+        "hypotheses": {},
+        "reason": "FROZEN_CLUSTER_POWER_REQUIREMENTS_NOT_READY",
+    }
 
 SPOT_SYMBOL_ALIASES = {
     "1000PEPEUSDT": "PEPEUSDT",
@@ -1036,10 +1116,107 @@ class ThreadSafeEvaluationCandleCache:
             self._data[symbol] = copy.deepcopy(value)
 
 
+# These sections are independently versioned additive sidecars.  They remain
+# visible in ``build_model_config`` and their own manifest hashes remain in
+# model metadata, but they must not rewrite the frozen legacy scanner config
+# identity.  New sections are deliberately not excluded unless explicitly
+# reviewed and added here.
+LEGACY_CONFIG_HASH_ADDITIVE_SECTION_ALLOWLIST = frozenset({
+    "canonicalCandidateObservation",
+    "prod4LongEntryPolicy",
+    "roleLifecycleKernel",
+    "rolePolicy",
+})
+
+
+# The scanner keeps one immutable canonical candidate and attaches the new
+# LONG-only policy/research contracts additively.  These exact top-level fields
+# are the only result fields excluded by the legacy Stage-2 parity projection.
+# They are not deleted from production output.
+LEGACY_PARITY_ADDITIVE_RESULT_FIELD_ALLOWLIST = frozenset({
+    "analysisTimeMs",
+    "candidateObservationId",
+    "candidateObservationEvidenceEligible",
+    "candidateObservationTimeMs",
+    "candidateObservationTimeSource",
+    "candidateObservationVersion",
+    "candidateVisibility",
+    "currentPriceObservedAtMs",
+    "effectiveSignalStatus",
+    "isolationInvariants",
+    "last30mPct",
+    "longEligibility",
+    "longSuppressionContext",
+    "marketEpisodeId",
+    "marketEpisodeIdentitySource",
+    "marketEpisodeSignalPrice",
+    "marketEpisodeSignalTimeMs",
+    "marketStructureRolePolicy",
+    "momentumDelta30m",
+    "priceChange45mPct",
+    "prior30mPct",
+    "prod4Evaluation",
+    "prod4FeatureContext",
+    "rawSignalStatus",
+    "recoveryFromRecentLowAtr",
+    "reverseShortEligibility",
+    "spotToFuturesRvolRatio",
+})
+LEGACY_PARITY_ADDITIVE_SUMMARY_FIELD_ALLOWLIST = frozenset({
+    "longEligibleSymbols",
+    "longSuppressedSymbols",
+})
+LEGACY_PARITY_ADDITIVE_OUTPUT_FIELD_ALLOWLIST = frozenset({"views"})
+
+
 def build_model_config():
     """Return settings that change decisions, outcomes, or versioned shadow artifacts."""
     return {
         "candidateEligibilityVersion": CANDIDATE_ELIGIBILITY_VERSION,
+        "canonicalCandidateObservation": {
+            "version": CANDIDATE_OBSERVATION_VERSION,
+            "marketEpisodeIdentity": "CANONICAL_BASE_LIFECYCLE_SIGNAL_ID",
+            "postEntrySource": "CANONICAL_BASE_LIFECYCLE",
+            "reverseShortFork": "BEFORE_LONG_ENTRY_POLICIES",
+        },
+        "prod4LongEntryPolicy": {
+            "manifestVersion": PROD_4_FILTER_MANIFEST_VERSION,
+            "manifestHash": PROD_4_FILTER_MANIFEST_HASH,
+            "consumerScope": "LONG_ENTRY_ONLY",
+            "enforcementSwitchVersion": PROD_4_ENFORCEMENT_SWITCH_VERSION,
+            "enforcementEnabled": PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+            "longEligibilityVersion": LONG_ELIGIBILITY_VERSION,
+            "longLifecycleVersion": LONG_LIFECYCLE_VERSION,
+            "viewsContractVersion": LONG_ENTRY_VIEWS_VERSION,
+            "viewsManifestHash": LONG_ENTRY_VIEWS_MANIFEST_HASH,
+            "canonicalCandidateDeletionAllowed": False,
+            "postEntrySuppressionAllowed": False,
+            "reverseShortSuppressionAllowed": False,
+        },
+        "roleLifecycleKernel": {
+            "version": ROLE_LIFECYCLE_KERNEL_VERSION,
+            "semanticManifestHash": (
+                ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH
+            ),
+            "sharedBy": ["MARKET_STRUCTURE_RESEARCH", "ROLE_POLICY_OBSERVE"],
+        },
+        "rolePolicy": {
+            "version": ROLE_POLICY_VERSION,
+            "mode": ROLE_POLICY_MODE,
+            "semanticManifestHash": ROLE_POLICY_OBSERVE_MANIFEST_HASH,
+            "consumerScope": "LONG_ENTRY",
+            "enforcementAllowed": False,
+            "evidenceManifestVersion": ROLE_POLICY_EVIDENCE_MANIFEST_VERSION,
+            "evidenceManifestHash": ROLE_POLICY_EVIDENCE_MANIFEST_HASH,
+            "liveObserveArtifacts": {
+                "episodes": "role_policy_live_episodes.json",
+                "observations": "role_policy_live_observations.jsonl",
+                "counterfactualOutcomes": (
+                    "role_policy_live_counterfactual_outcomes.json"
+                ),
+                "validation": "role_policy_live_validation.json",
+            },
+        },
         "filters": {
             "minQuoteVolume24h": MIN_QUOTE_VOLUME_24H,
             "minPriceChange1hPct": MIN_PRICE_CHANGE_1H_PCT,
@@ -1254,9 +1431,26 @@ def build_model_config():
     }
 
 
+def build_legacy_config_hash_projection(config=None):
+    """Return the frozen legacy decision-config projection.
+
+    Approved additive policy/research sections carry independent manifest
+    hashes and therefore do not change the pre-existing scanner config hash.
+    The projection preserves the order and values of every legacy section and
+    never mutates a caller-provided config.
+    """
+
+    source = build_model_config() if config is None else config
+    return {
+        key: copy.deepcopy(value)
+        for key, value in source.items()
+        if key not in LEGACY_CONFIG_HASH_ADDITIVE_SECTION_ALLOWLIST
+    }
+
+
 def build_config_hash(config=None):
     canonical = json.dumps(
-        config if config is not None else build_model_config(),
+        build_legacy_config_hash_projection(config),
         sort_keys=True, separators=(",", ":"), ensure_ascii=False,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -1313,6 +1507,26 @@ def build_model_metadata():
         "schemaVersion": SCHEMA_VERSION,
         "modelVersion": MODEL_VERSION,
         "candidateEligibilityVersion": CANDIDATE_ELIGIBILITY_VERSION,
+        "candidateObservationVersion": CANDIDATE_OBSERVATION_VERSION,
+        "prod4ManifestVersion": PROD_4_FILTER_MANIFEST_VERSION,
+        "prod4ManifestHash": PROD_4_FILTER_MANIFEST_HASH,
+        "prod4EnforcementSwitchVersion": PROD_4_ENFORCEMENT_SWITCH_VERSION,
+        "prod4EnforcementEnabled": PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        "longEligibilityVersion": LONG_ELIGIBILITY_VERSION,
+        "longLifecycleVersion": LONG_LIFECYCLE_VERSION,
+        "longEntryViewsVersion": LONG_ENTRY_VIEWS_VERSION,
+        "longEntryViewsManifestHash": LONG_ENTRY_VIEWS_MANIFEST_HASH,
+        "roleLifecycleKernelVersion": ROLE_LIFECYCLE_KERNEL_VERSION,
+        "roleLifecycleKernelSemanticManifestHash": (
+            ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH
+        ),
+        "rolePolicyVersion": ROLE_POLICY_VERSION,
+        "rolePolicyMode": ROLE_POLICY_MODE,
+        "rolePolicySemanticManifestHash": ROLE_POLICY_OBSERVE_MANIFEST_HASH,
+        "rolePolicyEvidenceManifestVersion": (
+            ROLE_POLICY_EVIDENCE_MANIFEST_VERSION
+        ),
+        "rolePolicyEvidenceManifestHash": ROLE_POLICY_EVIDENCE_MANIFEST_HASH,
         "decisionMode": DECISION_MODE,
         "legacyScoreVersion": LEGACY_SCORE_VERSION,
         "shadowScoreVersion": SHADOW_SCORE_VERSION,
@@ -1379,6 +1593,17 @@ def build_model_metadata_ref(metadata=None, snapshot_outcome_version=None):
         key: metadata.get(key)
         for key in (
             "schemaVersion", "modelVersion", "candidateEligibilityVersion",
+            "candidateObservationVersion", "prod4ManifestVersion",
+            "prod4ManifestHash", "prod4EnforcementSwitchVersion",
+            "prod4EnforcementEnabled", "longEligibilityVersion",
+            "longLifecycleVersion", "longEntryViewsVersion",
+            "longEntryViewsManifestHash",
+            "roleLifecycleKernelVersion",
+            "roleLifecycleKernelSemanticManifestHash",
+            "rolePolicyVersion", "rolePolicyMode",
+            "rolePolicySemanticManifestHash",
+            "rolePolicyEvidenceManifestVersion",
+            "rolePolicyEvidenceManifestHash",
             "decisionMode", "legacyScoreVersion",
             "shadowScoreVersion", "opportunityClassificationVersion",
             "marketPhaseVersion", "snapshotOutcomeVersion",
@@ -1395,6 +1620,120 @@ def build_model_metadata_ref(metadata=None, snapshot_outcome_version=None):
             snapshot_outcome_version
         )
     return reference
+
+
+_INITIAL_SNAPSHOT_ADDITIVE_METADATA_FAMILIES = {
+    "candidateObservation": {
+        "candidateObservationVersion",
+    },
+    "prod4": {
+        "prod4ManifestVersion", "prod4ManifestHash",
+        "prod4EnforcementSwitchVersion", "prod4EnforcementEnabled",
+    },
+    "longBranch": {
+        "longEligibilityVersion", "longLifecycleVersion",
+        "longEntryViewsVersion", "longEntryViewsManifestHash",
+    },
+    "roleLifecycleKernel": {
+        "roleLifecycleKernelVersion",
+        "roleLifecycleKernelSemanticManifestHash",
+    },
+    "rolePolicy": {
+        "rolePolicyVersion", "rolePolicyMode",
+        "rolePolicySemanticManifestHash",
+        "rolePolicyEvidenceManifestVersion", "rolePolicyEvidenceManifestHash",
+    },
+}
+
+
+def build_initial_snapshot_model_metadata_ref(item, metadata_ref=None):
+    """Return a bounded ref containing identities relevant to this snapshot.
+
+    Full Release-B identities remain in run metadata and in their dedicated
+    artifacts/store headers.  Copying every identity into a sparse legacy
+    market-structure snapshot adds unrelated state and can violate the frozen
+    compact-snapshot boundary.  A family is therefore retained here only when
+    the snapshot carries that family's sidecar or canonical observation.
+    """
+
+    reference = copy.deepcopy(metadata_ref or build_model_metadata_ref())
+    family_present = {
+        "candidateObservation": any(
+            field in item for field in (
+                "candidateObservationId", "candidateObservationTimeMs",
+                "candidateObservationVersion", "marketEpisodeId",
+            )
+        ),
+        "prod4": any(
+            field in item for field in (
+                "prod4FeatureContext", "prod4Evaluation", "longEligibility",
+            )
+        ),
+        "longBranch": any(
+            field in item for field in (
+                "longEligibility", "longSuppressionContext",
+                "candidateVisibility", "reverseShortEligibility",
+                "isolationInvariants",
+            )
+        ),
+        "roleLifecycleKernel": any(
+            field in item for field in (
+                "marketStructureRolePolicy", "marketStructureResearch",
+            )
+        ),
+        "rolePolicy": "marketStructureRolePolicy" in item,
+    }
+    for family, fields in _INITIAL_SNAPSHOT_ADDITIVE_METADATA_FAMILIES.items():
+        if family_present[family]:
+            continue
+        for field in fields:
+            reference.pop(field, None)
+    return reference
+
+
+def additive_resume_identity_contract():
+    """Return independently versioned identities excluded from legacy configHash."""
+
+    return {
+        "candidateObservationVersion": CANDIDATE_OBSERVATION_VERSION,
+        "prod4ManifestVersion": PROD_4_FILTER_MANIFEST_VERSION,
+        "prod4ManifestHash": PROD_4_FILTER_MANIFEST_HASH,
+        "prod4EnforcementSwitchVersion": PROD_4_ENFORCEMENT_SWITCH_VERSION,
+        "prod4EnforcementEnabled": PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        "longEligibilityVersion": LONG_ELIGIBILITY_VERSION,
+        "longLifecycleVersion": LONG_LIFECYCLE_VERSION,
+        "longEntryViewsVersion": LONG_ENTRY_VIEWS_VERSION,
+        "longEntryViewsManifestHash": LONG_ENTRY_VIEWS_MANIFEST_HASH,
+        "roleLifecycleKernelVersion": ROLE_LIFECYCLE_KERNEL_VERSION,
+        "roleLifecycleKernelSemanticManifestHash": (
+            ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH
+        ),
+        "rolePolicyVersion": ROLE_POLICY_VERSION,
+        "rolePolicyMode": ROLE_POLICY_MODE,
+        "rolePolicySemanticManifestHash": ROLE_POLICY_OBSERVE_MANIFEST_HASH,
+        "rolePolicyEvidenceManifestVersion": (
+            ROLE_POLICY_EVIDENCE_MANIFEST_VERSION
+        ),
+        "rolePolicyEvidenceManifestHash": ROLE_POLICY_EVIDENCE_MANIFEST_HASH,
+    }
+
+
+def validate_additive_resume_identities(previous_model_metadata):
+    """Reject mixed additive sidecar semantics before an in-place resume."""
+
+    metadata = (
+        previous_model_metadata
+        if isinstance(previous_model_metadata, dict) else {}
+    )
+    for field, current_value in additive_resume_identity_contract().items():
+        if field not in metadata or metadata.get(field) is None:
+            raise ValueError(
+                f"Resume additive identity metadata eksik: {field}."
+            )
+        if metadata.get(field) != current_value:
+            raise ValueError(
+                f"Resume additive identity uyuşmuyor: {field}."
+            )
 
 
 def normalize_artifact_model_metadata(artifact):
@@ -2999,6 +3338,18 @@ def build_initial_snapshot(item, model_metadata_ref=None):
         snapshot["marketStructureResearch"] = copy.deepcopy(
             item.get("marketStructureResearch")
         )
+    # These additive consumer sidecars are persisted only when present.  This
+    # keeps pre-PROD-4 snapshots byte-stable while ensuring a LONG suppression
+    # never disappears from the durable canonical market episode.  None of the
+    # fields changes canonical lifecycle or post-entry admission.
+    for field in (
+        "prod4FeatureContext", "prod4Evaluation", "longEligibility",
+        "longSuppressionContext", "candidateVisibility",
+        "reverseShortEligibility", "isolationInvariants",
+        "marketStructureRolePolicy",
+    ):
+        if field in item:
+            snapshot[field] = copy.deepcopy(item.get(field))
     target_aware = _target_aware_structure_from_result(item)
     if target_aware is not None:
         snapshot["targetAwareStructure"] = target_aware
@@ -3015,8 +3366,8 @@ def build_initial_snapshot(item, model_metadata_ref=None):
     })
     if persistent_market_structure is not None:
         snapshot["marketStructure"] = persistent_market_structure
-    snapshot["modelMetadataRef"] = copy.deepcopy(
-        model_metadata_ref or build_model_metadata_ref()
+    snapshot["modelMetadataRef"] = build_initial_snapshot_model_metadata_ref(
+        item, model_metadata_ref
     )
     return snapshot
 
@@ -3993,6 +4344,7 @@ def market_structure_history_covers(history, analysis_time_ms):
 
 def _market_structure_shadow_contract(
     status, *, snapshot=None, error=None, quality_reasons=None, research=None,
+    role_policy=None,
 ):
     result = {
         "marketStructure": copy.deepcopy(snapshot),
@@ -4003,7 +4355,78 @@ def _market_structure_shadow_contract(
     }
     if research is not None:
         result["marketStructureResearch"] = copy.deepcopy(research)
+    if role_policy is not None:
+        result["marketStructureRolePolicy"] = copy.deepcopy(role_policy)
     return result
+
+
+def build_role_policy_observation(shared_kernel_result=None, *, error=None):
+    """Build a fail-open, LONG-scoped OBSERVE contract from the shared kernel."""
+    kernel = shared_kernel_result if isinstance(shared_kernel_result, dict) else {}
+    selector = kernel.get("selector") if isinstance(kernel.get("selector"), dict) else {}
+    selected = (
+        selector.get("selectedSupport")
+        if isinstance(selector.get("selectedSupport"), dict) else None
+    )
+    stage = selected.get("roleLifecycleStage") if selected else None
+    contestation = selected.get("contestationState") if selected else "NORMAL"
+    # A timestamp-collector or kernel failure may leave enough fallback data to
+    # describe the selected level, but it must not create an intervention
+    # hypothesis.  Keep the observed selector telemetry and fail open to an
+    # explicit OBSERVE_ONLY policy decision.
+    policy = evaluate_role_policy(
+        role_lifecycle_stage=None if error else stage,
+        contestation_state="NORMAL" if error else contestation,
+    )
+    selector_outcome = (
+        "RESEARCH_DATA_ERROR" if error else
+        "NO_APPLICABLE_SUPPORT" if selected is None else "SELECTED"
+    )
+    policy.update({
+        "decisionImpact": "OBSERVE_ONLY",
+        "productionActionAllowed": False,
+        "rawSignalStatus": None,
+        "effectiveSignalStatus": None,
+        "hypotheticalPolicyStatusCap": (
+            "WATCH" if policy["desiredDecision"] == "FORCE_WATCH"
+            else "REJECT" if policy["desiredDecision"] == "REJECT"
+            else None
+        ),
+        "selectedSupportId": None if selected is None else selected.get("zoneId"),
+        "selectedSupport": copy.deepcopy(selected),
+        "observedRoleLifecycleStage": stage,
+        "observedContestationState": contestation,
+        "selectorOutcome": selector_outcome,
+        "selectorTelemetry": copy.deepcopy(selector),
+        "roleLifecycleKernelVersion": kernel.get("kernelVersion"),
+        "roleLifecycleKernelSemanticManifestHash": kernel.get(
+            "semanticManifestHash"
+        ),
+        "rolePolicySemanticManifestHash": ROLE_POLICY_OBSERVE_MANIFEST_HASH,
+        "researchDataError": error is not None,
+        "error": error,
+    })
+    return policy
+
+
+def finalize_role_policy_status(candidate):
+    """Bind raw/effective status without mutating the raw classifier output."""
+    policy = candidate.get("marketStructureRolePolicy")
+    if not isinstance(policy, dict):
+        return candidate
+    # This is the immutable per-evaluation classifier output.  The canonical
+    # base lifecycle may later retain an earlier status for a PARTIAL update;
+    # that lifecycle status is a different concept and must not overwrite the
+    # role-policy path or LONG policy input.
+    raw_status = candidate.get("rawSignalStatus", candidate.get("signalStatus"))
+    policy["rawSignalStatus"] = raw_status
+    # Release B/C is OBSERVE-only.  Effective status is therefore the raw
+    # classifier status even when the desired counterfactual cap is WATCH.
+    policy["policyStatusCap"] = None
+    policy["effectiveSignalStatus"] = raw_status
+    candidate["rawSignalStatus"] = raw_status
+    candidate["effectiveSignalStatus"] = raw_status
+    return candidate
 
 
 def build_market_structure_shadow_from_history(
@@ -4031,10 +4454,10 @@ def build_market_structure_shadow_from_history(
             raise ValueError("MarketStructure history scope geçersiz.")
         if any(int(candle[6]) >= int(cutoff_time_ms) for candle in candles_15m + candles_1h):
             raise ValueError("MarketStructure history analysis time sonrasındaki candle içeremez.")
-        timestamp_collection_requested = bool(
-            research_config.role_lifecycle_research_enabled
-            or research_config.shadow_directional_v2_enabled
-        )
+        # The OBSERVE policy and Research exporter share this same causal
+        # timestamp/kernel input.  Collection is decision-neutral and therefore
+        # always enabled; failures remain fail-open telemetry.
+        timestamp_collection_requested = True
         native_snapshot = MARKET_STRUCTURE_ENGINE.analyze(
             candles_15m=candles_15m,
             candles_1h=candles_1h,
@@ -4042,21 +4465,40 @@ def build_market_structure_shadow_from_history(
             reference_price=float(reference_price),
         ).to_dict()
         zone_timestamps_by_id = None
+        timestamp_collection_error = None
         if timestamp_collection_requested:
             try:
                 zone_timestamps_by_id = build_explicit_zone_timestamp_sidecar(
                     native_snapshot
                 )
             except Exception as timestamp_error:
+                timestamp_collection_error = (
+                    f"{type(timestamp_error).__name__}: {timestamp_error}"
+                )
                 zone_timestamps_by_id = {
                     "__collector__": {
                         "status": "ERROR_SHADOW_ONLY",
-                        "error": (
-                            f"{type(timestamp_error).__name__}: "
-                            f"{timestamp_error}"
-                        ),
+                        "error": timestamp_collection_error,
                     },
                 }
+        shared_role_kernel = None
+        role_kernel_error = None
+        try:
+            shared_role_kernel = RoleLifecycleKernel.evaluate_snapshot(
+                native_snapshot,
+                analysis_time_ms=int(cutoff_time_ms),
+                entry_price=float(reference_price),
+                max_distance_pct=3.0,
+                zone_timestamps_by_id=zone_timestamps_by_id,
+            )
+        except Exception as kernel_error:
+            role_kernel_error = (
+                f"{type(kernel_error).__name__}: {kernel_error}"
+            )
+        role_policy_observation = build_role_policy_observation(
+            shared_role_kernel,
+            error=role_kernel_error or timestamp_collection_error,
+        )
         snapshot = build_market_structure_projection(
             native_snapshot,
             history_bars_15m=len(candles_15m),
@@ -4089,7 +4531,8 @@ def build_market_structure_shadow_from_history(
             if quality_reasons else MARKET_STRUCTURE_STATUS_AVAILABLE
         )
         contract = _market_structure_shadow_contract(
-            status, snapshot=snapshot, quality_reasons=quality_reasons
+            status, snapshot=snapshot, quality_reasons=quality_reasons,
+            role_policy=role_policy_observation,
         )
         # Research is failure-isolated: no exception here may change the
         # already-computed production-compatible MarketStructure envelope.
@@ -4123,6 +4566,7 @@ def build_market_structure_shadow_from_history(
                     research_history_errors_by_timeframe
                 ),
                 zone_timestamps_by_id=zone_timestamps_by_id,
+                shared_role_lifecycle_kernel_result=shared_role_kernel,
                 config=research_config,
             )
             if research is not None:
@@ -4144,6 +4588,9 @@ def build_market_structure_shadow_from_history(
             MARKET_STRUCTURE_STATUS_UNAVAILABLE,
             error=f"{type(error).__name__}: {error}",
             quality_reasons=["MARKET_STRUCTURE_ANALYSIS_FAILED"],
+            role_policy=build_role_policy_observation(
+                error=f"{type(error).__name__}: {error}"
+            ),
         )
 
 
@@ -4276,10 +4723,15 @@ def build_market_structure_shadow(
     except QuotaEmergencyError:
         raise
     except (KeyError, TypeError, ValueError, RuntimeError) as error:
+        error_text = f"{type(error).__name__}: {error}"
         return _market_structure_shadow_contract(
             MARKET_STRUCTURE_STATUS_UNAVAILABLE,
-            error=f"{type(error).__name__}: {error}",
+            error=error_text,
             quality_reasons=["MARKET_STRUCTURE_ANALYSIS_FAILED"],
+            # An acquisition failure is still a causal scanner evaluation.
+            # Persist an explicit fail-open policy event so an existing
+            # FORCE_WATCH path cannot be misclassified as a natural non-release.
+            role_policy=build_role_policy_observation(error=error_text),
         )
 
 
@@ -5165,6 +5617,7 @@ def _build_legacy_candidate_result(
     outcome_contract = create_outcome_contract(feature_core["signalCandleCloseTime"])
     result = {
         "symbol": symbol, "signalStatus": signal_status, "score": score,
+        "analysisTimeMs": feature_core["analysisTimeMs"],
         "candidateEligibilityVersion": CANDIDATE_ELIGIBILITY_VERSION,
         "legacyScore": score,
         "lastPrice": feature_core["analysisPrice"] if historical else feature_core["currentPrice"],
@@ -5378,6 +5831,26 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
             positioning_warning=positioning_warning,
         )
 
+        # PROD-4 is evaluated only after the full Phase-1 candidate has been
+        # materialized.  Its output is a LONG-consumer sidecar; it may never
+        # remove this canonical observation or stop post-entry/reversal data.
+        prod4_feature_context = derive_prod4_feature_context(
+            result,
+            phase_context["closed15m"],
+            analysis_time_ms=analysis_cutoff_time,
+        )
+        result["prod4FeatureContext"] = copy.deepcopy(prod4_feature_context)
+        for field in (
+            "priceChange45mPct", "last30mPct", "prior30mPct",
+            "momentumDelta30m", "recoveryFromRecentLowAtr",
+            "spotToFuturesRvolRatio",
+        ):
+            result[field] = prod4_feature_context.get(field)
+        result.update(build_prod4_candidate_contract(
+            result,
+            enforcement_enabled=PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        ))
+
         shadow = calculate_shadow_scores(extract_shadow_score_features(result))
         result.update({
             "scores": shadow["scores"],
@@ -5446,7 +5919,8 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
                 symbol, cutoff_time_ms, latest_close, historical,
                 listing_start_ms=listing_start_ms,
             ))
-        return result
+        finalize_role_policy_status(result)
+        return build_candidate_observation(result)
     except QuotaEmergencyError:
         raise
     except (KeyError, TypeError, ValueError, RuntimeError) as error:
@@ -6339,11 +6813,32 @@ def sync_outcomes_to_results(results):
 def build_historical_signals(results):
     signals = []
     for item in results:
+        signal_id = f"{item['symbol']}-{item['signalTimeMs']}"
+        observation = build_candidate_observation(
+            _ensure_long_entry_contract(item),
+            canonical_lifecycle={
+                "signalId": signal_id,
+                "signalTimeMs": item.get("signalTimeMs"),
+                "signalPrice": item.get("signalPrice"),
+            },
+        )
+        item.update({
+            field: copy.deepcopy(observation.get(field))
+            for field in (
+                "candidateObservationVersion", "candidateObservationId",
+                "candidateObservationTimeMs", "candidateObservationTimeSource",
+                "candidateObservationEvidenceEligible",
+                "marketEpisodeId", "marketEpisodeIdentitySource",
+                "marketEpisodeSignalTimeMs", "marketEpisodeSignalPrice",
+                "reverseShortEligibility", "candidateVisibility",
+                "isolationInvariants",
+            )
+        })
         signals.append({
-            "signalId": f"{item['symbol']}-{item['signalTimeMs']}",
+            "signalId": signal_id,
             "symbol": item["symbol"], "signalPrice": item["signalPrice"],
             "signalDirection": item["signalDirection"], "signalTimeMs": item["signalTimeMs"],
-            "signalTimeUtc": item["signalTimeUtc"], "initialSnapshot": build_initial_snapshot(item),
+            "signalTimeUtc": item["signalTimeUtc"], "initialSnapshot": build_initial_snapshot(observation),
             "outcomes": copy.deepcopy(item["outcomes"]), "excursions": copy.deepcopy(item["excursions"]),
             "outcomeSummary": copy.deepcopy(item["outcomeSummary"]),
             "outcomeTrackingStatus": OUTCOME_PENDING,
@@ -7935,6 +8430,16 @@ def run_historical_snapshot(analysis_context, *, persist_artifacts=False, lifecy
             "volumeCandidateSymbols": len(candidates),
             "watchSymbols": sum(x["signalStatus"] == "WATCH" for x in results),
             "confirmedSymbols": sum(x["signalStatus"] == "CONFIRMED" for x in results),
+            "longEligibleSymbols": sum(
+                isinstance(x.get("longEligibility"), dict)
+                and x["longEligibility"].get("eligible") is True
+                for x in results
+            ),
+            "longSuppressedSymbols": sum(
+                isinstance(x.get("longEligibility"), dict)
+                and x["longEligibility"].get("eligible") is False
+                for x in results
+            ),
             "phase1PassedSymbols": len(survivors),
             "preOiEligibleSymbols": pre_oi_eligible_symbols,
             "marketStructureAvailableSymbols": sum(
@@ -7957,6 +8462,7 @@ def run_historical_snapshot(analysis_context, *, persist_artifacts=False, lifecy
             if key != "postEntryWorkers"
         },
         "rejectionSummary": rejected, "results": results,
+        "views": build_long_entry_views(results),
         "uncertainSymbols": uncertain, "failedSymbols": failed,
     }
 
@@ -8393,6 +8899,19 @@ def update_signal_lifecycle(results, scanned_at, uncertain_symbols=None, current
                 "setupType": setup_for_state,
                 "positioningScenario": positioning_for_state,
             })
+        # ``signalStatus`` above is the canonical lifecycle-retained status.
+        # Role-policy OBSERVE remains tied to this evaluation's frozen raw
+        # classifier result and cannot apply a cap in Release B.
+        policy = item.get("marketStructureRolePolicy")
+        if isinstance(policy, dict):
+            raw_policy_status = item.get(
+                "rawSignalStatus", policy.get("rawSignalStatus")
+            )
+            policy["rawSignalStatus"] = raw_policy_status
+            policy["effectiveSignalStatus"] = raw_policy_status
+            policy["policyStatusCap"] = None
+            item["rawSignalStatus"] = raw_policy_status
+            item["effectiveSignalStatus"] = raw_policy_status
         state[symbol] = {
             "signalId": signal_id,
             "eligibilityVersion": CANDIDATE_ELIGIBILITY_VERSION,
@@ -8404,6 +8923,26 @@ def update_signal_lifecycle(results, scanned_at, uncertain_symbols=None, current
             "setupType": setup_for_state,
             "positioningScenario": positioning_for_state,
         }
+        canonical_observation = build_candidate_observation(
+            _ensure_long_entry_contract(item),
+            canonical_lifecycle={
+                "signalId": signal_id,
+                "signalTimeMs": record.get("signalTimeMs"),
+                "signalPrice": record.get("signalPrice"),
+            },
+        )
+        item.update({
+            field: copy.deepcopy(canonical_observation.get(field))
+            for field in (
+                "candidateObservationVersion", "candidateObservationId",
+                "candidateObservationTimeMs", "candidateObservationTimeSource",
+                "candidateObservationEvidenceEligible",
+                "marketEpisodeId", "marketEpisodeIdentitySource",
+                "marketEpisodeSignalTimeMs", "marketEpisodeSignalPrice",
+                "reverseShortEligibility", "candidateVisibility",
+                "isolationInvariants",
+            )
+        })
 
     for symbol in set(state) - active_symbols:
         if symbol in uncertain_symbols:
@@ -8441,7 +8980,256 @@ def update_signal_lifecycle(results, scanned_at, uncertain_symbols=None, current
     return event_counts
 
 
+def update_long_signal_lifecycle(results, scanned_at, uncertain_symbols=None):
+    """Persist the isolated live LONG branch beside the canonical lifecycle."""
+    long_state_path = STATE_PATH.with_name("long_scanner_state.json")
+    long_history_path = HISTORY_PATH.with_name("long_signal_history.json")
+    state_store = load_json_file(long_state_path, None)
+    history = load_json_file(long_history_path, None)
+    if state_store is None:
+        state_store = new_long_live_store(
+            "STATE",
+            enforcement_enabled=PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        )
+    else:
+        validate_long_live_store(
+            state_store,
+            "STATE",
+            enforcement_enabled=PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        )
+    if history is None:
+        history = new_long_live_store(
+            "HISTORY",
+            enforcement_enabled=PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        )
+    else:
+        validate_long_live_store(
+            history,
+            "HISTORY",
+            enforcement_enabled=PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        )
+    state = state_store["state"]
+    candidates = [
+        build_candidate_observation(
+            _ensure_long_entry_contract(item),
+            canonical_lifecycle={
+                "signalId": item.get("signalId"),
+                "signalTimeMs": item.get("signalTimeMs"),
+            },
+        )
+        for item in results
+    ]
+    long_results, events = apply_long_lifecycle_step(
+        state,
+        history,
+        candidates,
+        scanned_at,
+        set(uncertain_symbols or ()),
+        continuity_grace_steps=0,
+    )
+    by_symbol = {item.get("symbol"): item for item in long_results}
+    for item in results:
+        long_item = by_symbol.get(item.get("symbol"))
+        if long_item is None:
+            item.update({"longSignalId": None, "longSignalEvent": "REJECTED"})
+        else:
+            item.update({
+                "longSignalId": long_item.get("longSignalId"),
+                "longSignalEvent": long_item.get("longSignalEvent"),
+                "rawSignalStatus": long_item.get("rawSignalStatus"),
+                "effectiveSignalStatus": long_item.get("effectiveSignalStatus"),
+            })
+    state_store["state"] = state
+    write_json_file(long_state_path, state_store)
+    write_json_file(long_history_path, history)
+    return events
+
+
+def live_role_policy_store_identity(store_kind):
+    kind = str(store_kind).upper()
+    if kind not in {"EPISODE", "OUTCOME"}:
+        raise ValueError("store_kind EPISODE veya OUTCOME olmalıdır.")
+    return {
+        "policyVersion": ROLE_POLICY_VERSION,
+        "policyMode": ROLE_POLICY_MODE,
+        "rolePolicySemanticManifestHash": ROLE_POLICY_OBSERVE_MANIFEST_HASH,
+        "rolePolicyEvidenceManifestVersion": (
+            ROLE_POLICY_EVIDENCE_MANIFEST_VERSION
+        ),
+        "rolePolicyEvidenceManifestHash": ROLE_POLICY_EVIDENCE_MANIFEST_HASH,
+        "roleLifecycleKernelVersion": ROLE_LIFECYCLE_KERNEL_VERSION,
+        "roleLifecycleKernelSemanticManifestHash": (
+            ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH
+        ),
+        "episodeSchemaVersion": ROLE_POLICY_EPISODE_SCHEMA_VERSION,
+        "candidateObservationVersion": CANDIDATE_OBSERVATION_VERSION,
+        "marketEpisodeIdentityVersion": (
+            ROLE_POLICY_MARKET_EPISODE_IDENTITY_VERSION
+        ),
+        "outcomeSchemaVersion": (
+            ROLE_POLICY_OUTCOME_SCHEMA_VERSION if kind == "OUTCOME" else None
+        ),
+        "schemaVersion": (
+            "role-policy-live-store-v1.4.0"
+            if kind == "EPISODE"
+            else "role-policy-live-outcome-store-v1.4.0"
+        ),
+    }
+
+
+def role_policy_validation_identity():
+    """Return the exact semantic header for every standalone validation file."""
+
+    return {
+        "rolePolicyVersion": ROLE_POLICY_VERSION,
+        "rolePolicyMode": ROLE_POLICY_MODE,
+        "rolePolicySemanticManifestHash": ROLE_POLICY_OBSERVE_MANIFEST_HASH,
+        "rolePolicyEvidenceManifestVersion": (
+            ROLE_POLICY_EVIDENCE_MANIFEST_VERSION
+        ),
+        "rolePolicyEvidenceManifestHash": ROLE_POLICY_EVIDENCE_MANIFEST_HASH,
+        "roleLifecycleKernelVersion": ROLE_LIFECYCLE_KERNEL_VERSION,
+        "roleLifecycleKernelSemanticManifestHash": (
+            ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH
+        ),
+        "episodeSchemaVersion": ROLE_POLICY_EPISODE_SCHEMA_VERSION,
+        "outcomeSchemaVersion": ROLE_POLICY_OUTCOME_SCHEMA_VERSION,
+        "validationSchemaVersion": ROLE_POLICY_VALIDATION_SCHEMA_VERSION,
+    }
+
+
+def validate_live_role_policy_store(store, *, store_kind, path=None):
+    """Reject non-empty live sidecars with missing or mixed semantic identity."""
+
+    if not isinstance(store, dict):
+        raise ValueError(f"Live role-policy store object değil: {path}")
+    episodes = store.get("episodes")
+    non_empty = bool(episodes) or any(
+        key in store for key in ("policyVersion", "schemaVersion", "updatedAt")
+    )
+    if not non_empty:
+        return
+    expected = live_role_policy_store_identity(store_kind)
+    for field, value in expected.items():
+        if field not in store:
+            raise ValueError(
+                f"Live role-policy store identity eksik: {field} ({path})."
+            )
+        if store.get(field) != value:
+            raise ValueError(
+                f"Live role-policy store identity uyuşmuyor: {field} ({path})."
+            )
+
+
+def update_live_role_policy_tracking(results, scanned_at, server_time_ms):
+    """Persist the live OBSERVE path without feeding any production consumer."""
+
+    episode_path = STATE_PATH.with_name("role_policy_live_episodes.json")
+    outcome_path = STATE_PATH.with_name(
+        "role_policy_live_counterfactual_outcomes.json"
+    )
+    observation_path = STATE_PATH.with_name("role_policy_live_observations.jsonl")
+    validation_path = STATE_PATH.with_name("role_policy_live_validation.json")
+    canonical_history = load_json_file(HISTORY_PATH, {"signals": []})
+    persisted = load_json_file(episode_path, {"episodes": []})
+    prior_outcomes = load_json_file(outcome_path, {"episodes": []})
+    validate_live_role_policy_store(
+        persisted, store_kind="EPISODE", path=episode_path
+    )
+    validate_live_role_policy_store(
+        prior_outcomes, store_kind="OUTCOME", path=outcome_path
+    )
+    evaluation_time_ms = int(
+        datetime.fromisoformat(str(scanned_at)).timestamp() * 1000
+    )
+    detached_candidates = [copy.deepcopy(item) for item in results]
+    episodes = update_live_policy_episodes(
+        detached_candidates,
+        canonical_history=canonical_history,
+        persisted_episodes=persisted.get("episodes", []),
+        evaluation_time_ms=evaluation_time_ms,
+    )
+    # Persist the causal path before any outcome request. A quota/network error
+    # may delay research outcomes but cannot lose the scanner observation.
+    write_json_file(episode_path, {
+        **live_role_policy_store_identity("EPISODE"),
+        "updatedAt": scanned_at,
+        "episodes": episodes,
+    })
+    observations = []
+    for episode in episodes:
+        for event in episode.get("counterfactualPolicyPathEvents", []):
+            observations.append({
+                "policyEpisodeId": episode.get("policyEpisodeId"),
+                "marketEpisodeId": episode.get("marketEpisodeId"),
+                "symbol": episode.get("symbol"),
+                **copy.deepcopy(event),
+            })
+    write_text_atomic(
+        observation_path,
+        "".join(
+            json.dumps(item, ensure_ascii=False) + "\n"
+            for item in observations
+        ),
+    )
+    with evaluation_candle_cache_scope():
+        evaluated = evaluate_live_policy_episodes(
+            episodes,
+            prior_evaluated_episodes=prior_outcomes.get("episodes", []),
+            server_time_ms=int(server_time_ms),
+            candle_provider=get_evaluation_candles,
+        )
+    write_json_file(outcome_path, {
+        **live_role_policy_store_identity("OUTCOME"),
+        "updatedAt": scanned_at,
+        "episodes": evaluated,
+    })
+    validation = build_policy_validation_report(
+        # Live persistence reports point metrics, coverage and reachability.
+        # The frozen 10k cluster bootstrap belongs to batch/untouched
+        # finalization and must not add latency to every scanner pass.
+        evaluated, bootstrap_iterations=0
+    )
+    validation.update({
+        **role_policy_validation_identity(),
+        "validationContext": "LIVE_CANARY_OBSERVE",
+        "minimumOutcomeCoverage": 0.80,
+        "updatedAt": scanned_at,
+    })
+    write_json_file(validation_path, validation)
+    by_market_episode = {
+        item.get("marketEpisodeId"): item for item in episodes
+    }
+    for candidate in results:
+        episode = by_market_episode.get(candidate.get("marketEpisodeId"))
+        if episode is not None:
+            candidate["liveRolePolicyEpisodeId"] = episode.get(
+                "policyEpisodeId"
+            )
+    return {
+        "episodeCount": len(episodes),
+        "evaluatedOutcomeCount": sum(
+            item.get("counterfactualOutcomeStatus") == "COMPLETE"
+            for item in evaluated
+        ),
+        "pendingOutcomeCount": sum(
+            str(item.get("counterfactualOutcomeStatus", "")).startswith("PENDING")
+            for item in evaluated
+        ),
+        "censoredOutcomeCount": sum(
+            item.get("counterfactualOutcomeStatus") == "POLICY_OUTCOME_CENSORED"
+            for item in evaluated
+        ),
+    }
+
+
 def print_results(summary, results):
+    views = build_long_entry_views(results)
+    long_results = [
+        results[reference["resultIndex"]]
+        for reference in views["longEntryResults"]["references"]
+    ]
+    suppressed_count = views["longSuppressedResults"]["count"]
     print(f"Aktif USDT perpetual: {summary['activeSymbols']}")
     print(f"Hacim filtresini geçen: {summary['volumeFilteredSymbols']}")
     print(f"Ön filtreden geçen: {summary['prefilterPassedSymbols']}")
@@ -8450,6 +9238,8 @@ def print_results(summary, results):
     print(f"Filtreleri geçen aday: {summary['matchedSymbols']}")
     print(f"WATCH aday: {summary['watchSymbols']}")
     print(f"CONFIRMED aday: {summary['confirmedSymbols']}")
+    print(f"PROD-4 LONG giriş adayı: {len(long_results)}")
+    print(f"PROD-4 ile LONG bastırılan: {suppressed_count}")
     print(f"Spot verisi alınabilen aday: {summary['spotValidatedSymbols']}")
     print(f"Yeni sinyal: {summary['newSignals']}")
     print(f"Güncellenen: {summary['updatedSignals']}")
@@ -8461,8 +9251,8 @@ def print_results(summary, results):
     print(f"Outcome tamamlanan sinyal: {summary['completedOutcomeSignals']}")
     print(f"Outcome hâlâ bekleyen sinyal: {summary['pendingOutcomeSignals']}")
     print(f"Outcome veri isteği başarısız sembol: {summary['failedOutcomeSymbols']}")
-    if not results:
-        print("Bu taramada filtreleri geçen aday bulunamadı.")
+    if not long_results:
+        print("Bu taramada LONG girişe uygun aday bulunamadı.")
         return
     print()
     print(
@@ -8470,7 +9260,7 @@ def print_results(summary, results):
         f"{'OPP':<6}{'SETUPQ':<8}{'RISK':<6}{'CONF':<6}{'SETUP':<27}"
         f"{'1H%':<7}{'ATRx':<7}{'RVOL':<8}"
     )
-    for index, item in enumerate(results, 1):
+    for index, item in enumerate(long_results, 1):
         shadow = item.get("scores", {})
         print(
             f"{index:<3}{item['signalEvent']:<11}{item['signalStatus']:<11}"
@@ -8491,6 +9281,8 @@ def print_historical_results(analysis_context, run_directory, summary, outcome_s
     print(f"Historical aday: {summary['matchedSymbols']}")
     print(f"WATCH: {summary['watchSymbols']}")
     print(f"CONFIRMED: {summary['confirmedSymbols']}")
+    print(f"PROD-4 LONG giriş adayı: {summary.get('longEligibleSymbols', 0)}")
+    print(f"PROD-4 ile LONG bastırılan: {summary.get('longSuppressedSymbols', 0)}")
     print(f"15m sonucu değerlendirilen: {outcome_summary_data['evaluated15m']}")
     print(f"1h sonucu değerlendirilen: {outcome_summary_data['evaluated1h']}")
     print(f"4h sonucu değerlendirilen: {outcome_summary_data['evaluated4h']}")
@@ -8500,6 +9292,13 @@ def print_historical_results(analysis_context, run_directory, summary, outcome_s
 def scan_filters():
     return {
         "candidateEligibilityVersion": CANDIDATE_ELIGIBILITY_VERSION,
+        "prod4": {
+            "manifestVersion": PROD_4_FILTER_MANIFEST_VERSION,
+            "manifestHash": PROD_4_FILTER_MANIFEST_HASH,
+            "consumerScope": "LONG_ENTRY_ONLY",
+            "enforcementSwitchVersion": PROD_4_ENFORCEMENT_SWITCH_VERSION,
+            "enforcementEnabled": PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        },
         "minQuoteVolume24h": MIN_QUOTE_VOLUME_24H,
         "minPriceChange1hPct": MIN_PRICE_CHANGE_1H_PCT,
         "maxPriceChange1hPct": MAX_PRICE_CHANGE_1H_PCT,
@@ -8519,6 +9318,7 @@ def write_results_json(scanned_at, analysis_context, summary, rejection_summary,
         "analysisContext": analysis_context.to_dict(),
         "filters": scan_filters(),
         "summary": summary, "rejectionSummary": rejection_summary, "results": results,
+        "views": build_long_entry_views(results),
     }
     write_json_file(RESULTS_PATH, output)
 
@@ -8569,6 +9369,17 @@ def build_backtest_summary(batch_context, history, timeline, failed_points, outc
                             "medianMaePct": statistics.median(maes) if maes else None}
     status_performance = {status: historical_outcome_summary([r for r in records if r["initialSignalStatus"] == status])["horizons"] for status in ("WATCH", "CONFIRMED")}
     hits = sum(len(x.get("matchedResults", [])) for x in timeline if x.get("status") != "FAILED")
+    candidate_observations = [
+        item
+        for row in timeline if row.get("status") == "COMPLETED"
+        for item in row.get("candidateObservations", [])
+        if isinstance(item, dict)
+    ]
+    long_eligible_hits = sum(
+        isinstance(item.get("longEligibility"), dict)
+        and item["longEligibility"].get("eligible") is True
+        for item in candidate_observations
+    )
     stage_totals = {
         field: round(sum(
             float(row.get("summary", {}).get(field) or 0)
@@ -8617,6 +9428,11 @@ def build_backtest_summary(batch_context, history, timeline, failed_points, outc
             "modelMetadata": copy.deepcopy(model_metadata or build_model_metadata()),
             "processedPointCount": len(timeline)-failed_points, "failedPointCount": failed_points,
             "snapshotHitCount": hits, "uniqueLifecycleSignalCount": len(records), "duplicateSnapshotHitsSuppressed": max(0, hits-len(records)),
+            "canonicalCandidateObservationCount": len(candidate_observations),
+            "longEligibleObservationCount": long_eligible_hits,
+            "longSuppressedObservationCount": (
+                len(candidate_observations) - long_eligible_hits
+            ),
             **event_summary, "openAtEndSignalCount": sum(r["lifecycleStatus"] == "ACTIVE_AT_RANGE_END" for r in records),
             "expiredSignalCount": sum(r["lifecycleStatus"] == "EXPIRED" for r in records),
             "completedOutcomeSignalCount": sum(r["outcomeTrackingStatus"] == "COMPLETED" for r in records),
@@ -8776,6 +9592,53 @@ def write_timeline_checkpoint(run_dir, timeline):
     )
 
 
+def write_role_policy_artifacts(
+    run_dir, episodes, *, evaluated_episodes=None, validation_report=None,
+):
+    """Atomically persist decision-neutral policy observation artifacts."""
+    ordered = sorted(
+        (copy.deepcopy(item) for item in episodes),
+        key=lambda item: (
+            int(item.get("signalTimeMs") or 0),
+            str(item.get("symbol") or ""),
+            str(item.get("policyEpisodeId") or ""),
+        ),
+    )
+    observations = []
+    for episode in ordered:
+        for event in episode.get("counterfactualPolicyPathEvents", []):
+            observations.append({
+                "policyEpisodeId": episode.get("policyEpisodeId"),
+                "marketEpisodeId": episode.get("marketEpisodeId"),
+                "candidateObservationId": episode.get("candidateObservationId"),
+                "symbol": episode.get("symbol"),
+                **copy.deepcopy(event),
+            })
+    write_text_atomic(
+        Path(run_dir) / "role_policy_observations.jsonl",
+        "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in observations),
+    )
+    write_text_atomic(
+        Path(run_dir) / "role_policy_episodes.jsonl",
+        "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in ordered),
+    )
+    if evaluated_episodes is not None:
+        write_text_atomic(
+            Path(run_dir) / "role_policy_counterfactual_outcomes.jsonl",
+            "".join(
+                json.dumps(item, ensure_ascii=False) + "\n"
+                for item in evaluated_episodes
+            ),
+        )
+    if validation_report is not None:
+        report = copy.deepcopy(validation_report)
+        report.update(role_policy_validation_identity())
+        write_json_file(
+            Path(run_dir) / "role_policy_validation.json",
+            report,
+        )
+
+
 def write_market_structure_memory_research_artifact(
     run_dir, timeline, *, lifecycle_history=None,
 ):
@@ -8882,6 +9745,37 @@ def write_market_structure_validation_artifacts(
     }
 
 
+def _ensure_long_entry_contract(candidate):
+    """Normalize legacy timeline rows without silently applying PROD-4."""
+    output = copy.deepcopy(candidate)
+    if not isinstance(output.get("longEligibility"), dict):
+        output.update({
+            "longEligibility": {
+                "consumerScope": "LONG_ENTRY_ONLY",
+                "applicable": False,
+                "eligible": True,
+                "decision": "PASS_THROUGH",
+                "rejectedBy": [],
+                "rejectionReasons": ["LEGACY_OBSERVATION_PRE_PROD4"],
+                "manifestVersion": None,
+                "manifestHash": None,
+            },
+            "candidateVisibility": {
+                "rawCandidate": True,
+                "longSignalVisible": True,
+                "researchVisible": True,
+                "reverseShortVisible": True,
+            },
+            "longSuppressionContext": {
+                "wasLongFiltered": False,
+                "filteredByProd4": False,
+                "filteredByRolePolicy": False,
+                "filtersTriggered": [],
+            },
+        })
+    return output
+
+
 def rebuild_batch_lifecycle(timeline):
     state, history = {}, {"signals": []}
     for row in sorted(timeline, key=lambda item: item["effectiveTimeUtc"]):
@@ -8889,6 +9783,9 @@ def rebuild_batch_lifecycle(timeline):
             continue
         point = datetime.fromisoformat(row["effectiveTimeUtc"])
         raw_results = row.get("matchedResults", [])
+        # This additive contract references the untouched matchedResults array.
+        # LONG suppression cannot alter canonical or reverse-short membership.
+        row["views"] = build_long_entry_views(raw_results)
         lifecycle_results = copy.deepcopy(raw_results)
         events = apply_lifecycle_step(
             state, history, lifecycle_results, point, set(row.get("uncertainSymbols", [])),
@@ -8897,6 +9794,22 @@ def rebuild_batch_lifecycle(timeline):
         )
         row["lifecycleResults"] = lifecycle_results
         row["lifecycleEvents"] = events
+        lifecycle_by_symbol = {
+            item.get("symbol"): item for item in lifecycle_results
+            if isinstance(item, dict)
+        }
+        row["candidateObservations"] = [
+            build_candidate_observation(
+                _ensure_long_entry_contract(item),
+                canonical_lifecycle=lifecycle_by_symbol.get(item.get("symbol")),
+            )
+            for item in raw_results if isinstance(item, dict)
+        ]
+    # Additive branch only.  Canonical lifecycle/history above remains the
+    # post-entry and reverse-short source universe.
+    rebuild_long_lifecycles(
+        timeline, continuity_grace_steps=BATCH_CONTINUITY_GRACE_STEPS
+    )
     return state, history
 
 
@@ -9025,6 +9938,37 @@ def batch_metadata(batch_context, run_dir, run_started, status, timeline,
             ),
             "etaMetric": "POINT_WALL_DURATION_SECONDS",
             "timingMetadataFlushExcluded": True,
+        },
+        "longEntryArtifacts": {
+            "canonicalCandidateObservationVersion": (
+                CANDIDATE_OBSERVATION_VERSION
+            ),
+            "prod4ManifestVersion": PROD_4_FILTER_MANIFEST_VERSION,
+            "prod4ManifestHash": PROD_4_FILTER_MANIFEST_HASH,
+            "prod4EnforcementSwitchVersion": (
+                PROD_4_ENFORCEMENT_SWITCH_VERSION
+            ),
+            "prod4EnforcementEnabled": (
+                PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED
+            ),
+            "longEligibilityVersion": LONG_ELIGIBILITY_VERSION,
+            "longLifecycleVersion": LONG_LIFECYCLE_VERSION,
+            "longEntryViewsVersion": LONG_ENTRY_VIEWS_VERSION,
+            "longEntryViewsManifestHash": LONG_ENTRY_VIEWS_MANIFEST_HASH,
+            "timelineViewsField": "timeline.jsonl[*].views",
+            "timelineRawResultsField": "timeline.jsonl[*].matchedResults",
+            "timelineLongLifecycleResultsField": (
+                "timeline.jsonl[*].longLifecycleResults"
+            ),
+            "longLifecycleHistory": LONG_LIFECYCLE_HISTORY_FILENAME,
+            "rolePolicyObservations": "role_policy_observations.jsonl",
+            "rolePolicyEpisodes": "role_policy_episodes.jsonl",
+            "rolePolicyCounterfactualOutcomes": (
+                "role_policy_counterfactual_outcomes.jsonl"
+            ),
+            "rolePolicyValidation": "role_policy_validation.json",
+            "canonicalOutcomeTrackingUnchanged": True,
+            "reverseShortSourceUniverseUnchanged": True,
         },
     }
     model_metadata = data["modelMetadata"]
@@ -9477,6 +10421,14 @@ def run_batch_historical(
                     "Resume MarketStructure research config mevcut run ile "
                     "uyuşmuyor. Karışık ON/OFF veya policy run üretilemez."
                 )
+            # Preserve the frozen Release-A diagnostic boundary: legacy
+            # research metadata/config/version incompatibilities must remain
+            # observable before Release-B additive identity validation.  Once
+            # the Release-A contract passes, every Release-B identity is still
+            # required exactly and missing/mixed cohorts fail closed.
+            validate_additive_resume_identities(
+                previous_metadata.get("modelMetadata", {})
+            )
             if (
                 dataset_id is not None
                 and previous_metadata.get("datasetId") not in {None, dataset_id}
@@ -9768,6 +10720,20 @@ def run_batch_historical(
         metadata["configuredProfiles"] = {
             name: profile_config(name).to_dict() for name in PROFILE_ORDER
         }
+        role_policy_prereg_locked = role_policy_untouched_validation_locked(
+            metadata.get("datasetRole")
+        )
+        metadata["rolePolicyUntouchedValidationGate"] = {
+            "locked": role_policy_prereg_locked,
+            "status": (
+                "BLOCKED_PREREG_NOT_READY"
+                if role_policy_prereg_locked else "NOT_APPLICABLE"
+            ),
+            "episodeInspectionAllowed": not role_policy_prereg_locked,
+            "counterfactualOutcomeEvaluationAllowed": (
+                not role_policy_prereg_locked
+            ),
+        }
         metadata_snapshot_version = metadata.get("modelMetadata", {}).get(
             "snapshotOutcomeVersion"
         )
@@ -9822,6 +10788,14 @@ def run_batch_historical(
                 "POST_ENTRY_STAGE_4 başlamış run tracker olmadan tamamlanamaz."
             )
         state, history = rebuild_batch_lifecycle(timeline)
+        long_state, long_history = rebuild_long_lifecycles(
+            timeline, continuity_grace_steps=BATCH_CONTINUITY_GRACE_STEPS
+        )
+        policy_episodes = (
+            [] if role_policy_prereg_locked else rebuild_policy_episodes(
+                timeline, canonical_history=history
+            )
+        )
         initial_post_entry_registrations = register_main_lifecycles_from_timeline(
             timeline, post_entry_repository, POST_ENTRY_CONFIG
         )
@@ -9903,6 +10877,8 @@ def run_batch_historical(
                     run_metadata=metadata,
                 )
         write_json_file(run_dir / "lifecycle_history.json", history)
+        write_json_file(run_dir / LONG_LIFECYCLE_HISTORY_FILENAME, long_history)
+        write_role_policy_artifacts(run_dir, policy_episodes)
 
         interrupted = False
         quota_emergency_stop = False
@@ -10127,6 +11103,14 @@ def run_batch_historical(
                 timeline.append(row)
                 lifecycle_rebuild_started = time.perf_counter()
                 state, history = rebuild_batch_lifecycle(timeline)
+                long_state, long_history = rebuild_long_lifecycles(
+                    timeline, continuity_grace_steps=BATCH_CONTINUITY_GRACE_STEPS
+                )
+                policy_episodes = (
+                    [] if role_policy_prereg_locked else rebuild_policy_episodes(
+                        timeline, canonical_history=history
+                    )
+                )
                 post_entry_registration_results = register_main_lifecycle_results(
                     row.get("lifecycleResults", []),
                     post_entry_repository, POST_ENTRY_CONFIG,
@@ -10221,6 +11205,10 @@ def run_batch_historical(
                         run_metadata=metadata,
                     )
                 write_json_file(run_dir / "lifecycle_history.json", history)
+                write_json_file(
+                    run_dir / LONG_LIFECYCLE_HISTORY_FILENAME, long_history
+                )
+                write_role_policy_artifacts(run_dir, policy_episodes)
                 if post_entry_store is not None and post_entry_state_changed:
                     post_entry_store.save(post_entry_repository)
                 write_candidate_variant_artifacts(
@@ -10456,6 +11444,17 @@ def run_batch_historical(
 
         failed_points = sum(row.get("status") == "FAILED" for row in timeline)
         processed_points = sum(row.get("status") == "COMPLETED" for row in timeline)
+        policy_evaluated_episodes = None
+        policy_validation_report = (
+            role_policy_prereg_locked_report(metadata.get("datasetRole"))
+            if role_policy_prereg_locked
+            else {
+                "validationStatus": "PENDING_COUNTERFACTUAL_OUTCOMES",
+                "enforcementAllowed": False,
+                "episodeN": len(policy_episodes),
+                "hypotheses": {},
+            }
+        )
         if interrupted or quota_emergency_stop:
             run_status = (
                 "INTERRUPTED" if interrupted
@@ -10476,6 +11475,11 @@ def run_batch_historical(
             for record in history["signals"]:
                 if record["signalId"] in {entry["signalId"] for entry in state.values()}:
                     record["lifecycleStatus"] = "ACTIVE_AT_RANGE_END"
+            policy_episodes = (
+                [] if role_policy_prereg_locked else rebuild_policy_episodes(
+                    timeline, canonical_history=history
+                )
+            )
             mark_candidate_variants_active_at_range_end(candidate_variant_result)
             if pareto_selection_enabled:
                 mark_pareto_active_at_range_end(pareto_result)
@@ -10575,7 +11579,26 @@ def run_batch_historical(
                                     f"{type(validation_error).__name__}: "
                                     f"{validation_error}"
                                 )
+                        if not role_policy_prereg_locked:
+                            with request_stage_scope(
+                                "ROLE_POLICY_COUNTERFACTUAL_VALIDATION"
+                            ):
+                                policy_evaluated_episodes = evaluate_policy_episodes(
+                                    policy_episodes,
+                                    server_time_ms=batch_context.server_time_ms,
+                                    candle_provider=get_evaluation_candles,
+                                )
                         outcome_evaluation_duration = time.perf_counter() - outcome_started
+                    policy_validation_report = (
+                        role_policy_prereg_locked_report(
+                            metadata.get("datasetRole")
+                        )
+                        if role_policy_prereg_locked
+                        else build_policy_validation_report(
+                            policy_evaluated_episodes,
+                            bootstrap_iterations=10_000,
+                        )
+                    )
                     snapshot_evaluation_changed = snapshot_outcome_records_changed(
                         snapshot_records_before_evaluation, snapshot_records,
                         run_snapshot_outcome_version,
@@ -10750,6 +11773,13 @@ def run_batch_historical(
                 tp_sl_summary_data, run_metadata=metadata,
             )
         write_json_file(run_dir / "lifecycle_history.json", history)
+        write_json_file(run_dir / LONG_LIFECYCLE_HISTORY_FILENAME, long_history)
+        write_role_policy_artifacts(
+            run_dir,
+            policy_episodes,
+            evaluated_episodes=policy_evaluated_episodes,
+            validation_report=policy_validation_report,
+        )
         write_candidate_variant_artifacts(
             run_dir, candidate_variant_result,
             common_filter_reference=metadata["modelMetadata"].get("configHash"),
@@ -11118,10 +12148,59 @@ def write_historical_run_artifacts(run_directory, analysis_context, scanned_at, 
         "modelMetadataRef": build_model_metadata_ref(model_metadata),
         "filters": scan_filters(), "summary": summary,
         "rejectionSummary": rejection_summary, "results": results,
+        "views": build_long_entry_views(results),
+    }
+    single_timeline = [{
+        "effectiveTimeUtc": analysis_context.effective_time_utc.isoformat(
+            timespec="seconds"
+        ),
+        "status": "COMPLETED",
+        "candidateObservations": [copy.deepcopy(item) for item in results],
+        "uncertainSymbols": [],
+    }]
+    _, long_history = rebuild_long_lifecycles(
+        single_timeline, continuity_grace_steps=0
+    )
+    policy_history = {"signals": [
+        {**copy.deepcopy(signal), "lifecycleStatus": "ACTIVE_AT_RANGE_END"}
+        for signal in signals
+    ]}
+    policy_episodes = rebuild_policy_episodes(
+        single_timeline, canonical_history=policy_history
+    )
+    metadata["longEntryArtifacts"] = {
+        "canonicalCandidateObservationVersion": CANDIDATE_OBSERVATION_VERSION,
+        "prod4ManifestVersion": PROD_4_FILTER_MANIFEST_VERSION,
+        "prod4ManifestHash": PROD_4_FILTER_MANIFEST_HASH,
+        "prod4EnforcementSwitchVersion": PROD_4_ENFORCEMENT_SWITCH_VERSION,
+        "prod4EnforcementEnabled": PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED,
+        "longLifecycleVersion": LONG_LIFECYCLE_VERSION,
+        "longEntryViewsVersion": LONG_ENTRY_VIEWS_VERSION,
+        "longEntryViewsManifestHash": LONG_ENTRY_VIEWS_MANIFEST_HASH,
+        "scanViewsField": "scan_results.json.views",
+        "longLifecycleHistory": LONG_LIFECYCLE_HISTORY_FILENAME,
+        "canonicalOutcomeTrackingUnchanged": True,
+        "reverseShortSourceUniverseUnchanged": True,
+        "rolePolicyObservations": "role_policy_observations.jsonl",
+        "rolePolicyEpisodes": "role_policy_episodes.jsonl",
+        "rolePolicyValidation": "role_policy_validation.json",
     }
     write_json_file(run_directory / "run_metadata.json", metadata)
     write_json_file(run_directory / "scan_results.json", scan_output)
     write_json_file(run_directory / "outcome_results.json", outcome_output)
+    write_json_file(
+        run_directory / LONG_LIFECYCLE_HISTORY_FILENAME, long_history
+    )
+    write_role_policy_artifacts(
+        run_directory,
+        policy_episodes,
+        validation_report={
+            "validationStatus": "PENDING_EXTENDED_POLICY_PATH",
+            "enforcementAllowed": False,
+            "episodeN": len(policy_episodes),
+            "hypotheses": {},
+        },
+    )
     if any(isinstance(item.get("marketStructureResearch"), dict) for item in results):
         signal_by_symbol = {
             item.get("symbol"): item for item in signals
@@ -11479,6 +12558,19 @@ def main(argv=None):
     if any(batch_values) and not all(batch_values):
         print("Batch modunda --from, --to ve --step birlikte verilmelidir.", file=sys.stderr)
         return 1
+    # Preserve the frozen Stage-20 diagnostic precedence: an explicitly
+    # invalid transition interval is a malformed runtime setting even when a
+    # later-required batch provenance argument is also absent.
+    if (
+        args.profile_transition_points is not None
+        and args.profile_transition_points != PROFILE_TRANSITION_POINTS
+    ):
+        print(
+            "Stage 20 ayar hatası: "
+            f"--profile-transition-points tam olarak {PROFILE_TRANSITION_POINTS} olmalıdır.",
+            file=sys.stderr,
+        )
+        return 1
     if all(batch_values) and args.dataset_role is None:
         print(
             "Batch modunda --dataset-role zorunludur; örneğin "
@@ -11829,6 +12921,13 @@ def main(argv=None):
                 item.setdefault("signalId", None)
                 item.setdefault("signalEvent", "UNAVAILABLE")
         try:
+            update_long_signal_lifecycle(results, scanned_at, uncertain_symbols)
+        except (OSError, RuntimeError, ValueError) as error:
+            print(f"LONG yaşam döngüsü yazılamadı: {error}", file=sys.stderr)
+            for item in results:
+                item.setdefault("longSignalId", None)
+                item.setdefault("longSignalEvent", "UNAVAILABLE")
+        try:
             outcome_stats = update_pending_outcomes(analysis_context.server_time_ms)
         except (OSError, RuntimeError) as error:
             print(f"Outcome geçmişi güncellenemedi: {error}", file=sys.stderr)
@@ -11837,6 +12936,22 @@ def main(argv=None):
             sync_outcomes_to_results(results)
         except (OSError, RuntimeError) as error:
             print(f"Outcome sonuçları eşitlenemedi: {error}", file=sys.stderr)
+        try:
+            update_live_role_policy_tracking(
+                results, scanned_at, analysis_context.server_time_ms
+            )
+        except QuotaEmergencyError:
+            # The causal path is written before outcome requests. Role-policy
+            # OBSERVE must never suppress the scanner result on quota failure.
+            print(
+                "Role policy outcome takibi kota nedeniyle ertelendi.",
+                file=sys.stderr,
+            )
+        except (OSError, KeyError, TypeError, ValueError, RuntimeError) as error:
+            print(
+                f"Role policy OBSERVE takibi güncellenemedi: {error}",
+                file=sys.stderr,
+            )
     summary = {
         "activeSymbols": len(active_symbols), "volumeFilteredSymbols": len(candidates),
         "submittedSymbols": len(candidates), "prefilterPassedSymbols": prefilter_passed_symbols,
@@ -11844,6 +12959,16 @@ def main(argv=None):
         "failedSymbols": failed_symbols,
         "matchedSymbols": len(results), "watchSymbols": sum(item["signalStatus"] == "WATCH" for item in results),
         "confirmedSymbols": sum(item["signalStatus"] == "CONFIRMED" for item in results),
+        "longEligibleSymbols": sum(
+            isinstance(item.get("longEligibility"), dict)
+            and item["longEligibility"].get("eligible") is True
+            for item in results
+        ),
+        "longSuppressedSymbols": sum(
+            isinstance(item.get("longEligibility"), dict)
+            and item["longEligibility"].get("eligible") is False
+            for item in results
+        ),
         "spotValidatedSymbols": sum(item["spotRvol15m"] is not None for item in results),
         "marketStructureAvailableSymbols": sum(
             item.get("marketStructureStatus") == MARKET_STRUCTURE_STATUS_AVAILABLE

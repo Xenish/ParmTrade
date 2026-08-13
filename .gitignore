@@ -16,6 +16,12 @@ __MACOSX/
 # Generated scanner/backtest state and research caches.
 scanner_state.json
 signal_history.json
+long_scanner_state.json
+long_signal_history.json
+role_policy_live_episodes.json
+role_policy_live_counterfactual_outcomes.json
+role_policy_live_observations.jsonl
+role_policy_live_validation.json
 scan_results.json
 historical_runs/
 historical_runs 2/

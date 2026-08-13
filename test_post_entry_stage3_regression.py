@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import main
 from post_entry_research.registration import (
@@ -32,6 +33,18 @@ EXPECTED_STAGE1 = {
 EXPECTED_STAGE2_FIXTURE_SHA = "fa26dae347e1bb4dd0126f8e4b8aebfce2e618cd0b47b017d661375acd50ea9c"
 
 
+def setUpModule():
+    """Keep this regression suite hermetic as new sidecar evaluators are added."""
+
+    global _evaluation_candle_patch
+    _evaluation_candle_patch = patch("main.get_evaluation_candles", return_value=[])
+    _evaluation_candle_patch.start()
+
+
+def tearDownModule():
+    _evaluation_candle_patch.stop()
+
+
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -57,6 +70,32 @@ class Stage3RegressionTest(unittest.TestCase):
         verification = verify_stage0_fixture(build_current_stage0_payload(), load_stage0_fixture())
         self.assertTrue(verification["verified"])
         self.assertEqual(verification["semanticHash"], EXPECTED_STAGE0_HASH)
+
+    def test_legacy_config_hash_excludes_only_reviewed_additive_sections(self):
+        self.assertEqual(
+            main.LEGACY_CONFIG_HASH_ADDITIVE_SECTION_ALLOWLIST,
+            frozenset({
+                "canonicalCandidateObservation",
+                "prod4LongEntryPolicy",
+                "roleLifecycleKernel",
+                "rolePolicy",
+            }),
+        )
+        config = main.build_model_config()
+        baseline = main.build_config_hash(config)
+        for section in main.LEGACY_CONFIG_HASH_ADDITIVE_SECTION_ALLOWLIST:
+            changed = copy.deepcopy(config)
+            changed[section] = {"independentSidecarRevision": section}
+            with self.subTest(section=section):
+                self.assertEqual(main.build_config_hash(changed), baseline)
+
+        changed_legacy = copy.deepcopy(config)
+        changed_legacy["filters"]["minPriceChange1hPct"] += 0.01
+        self.assertNotEqual(main.build_config_hash(changed_legacy), baseline)
+
+        unknown_addition = copy.deepcopy(config)
+        unknown_addition["unreviewedAdditiveSection"] = {"enabled": True}
+        self.assertNotEqual(main.build_config_hash(unknown_addition), baseline)
 
     def test_stage1_core_and_fixture_are_byte_identical(self):
         for relative, expected in EXPECTED_STAGE1.items():

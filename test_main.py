@@ -66,6 +66,24 @@ def noop_tp_sl_evaluator(record_sets, server_time_ms):
 
 
 class ScannerCalculationsTest(unittest.TestCase):
+    def test_role_policy_untouched_validation_is_prereg_hard_locked(self):
+        self.assertTrue(
+            scanner_module.role_policy_untouched_validation_locked(
+                "UNTOUCHED_VALIDATION"
+            )
+        )
+        self.assertFalse(
+            scanner_module.role_policy_untouched_validation_locked("VALIDATION")
+        )
+        report = scanner_module.role_policy_prereg_locked_report(
+            "UNTOUCHED_VALIDATION"
+        )
+        self.assertEqual(report["validationStatus"], "BLOCKED_PREREG_NOT_READY")
+        self.assertFalse(report["episodeInspectionPerformed"])
+        self.assertFalse(report["counterfactualOutcomeEvaluationPerformed"])
+        self.assertEqual(report["clusteredBootstrapStatus"], "BLOCKED_NOT_RUN")
+        self.assertEqual(report["hypotheses"], {})
+
     def test_ema_starts_with_simple_average(self):
         self.assertEqual(calculate_ema([1, 2, 3, 4, 5], 3), [2.0, 3.0, 4.0])
 
@@ -232,6 +250,93 @@ class SignalLifecycleTest(unittest.TestCase):
         state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
         self.assertEqual(state["TESTUSDT"]["signalStatus"], "CONFIRMED")
 
+    def test_partial_retention_does_not_overwrite_role_policy_raw_status_live_or_rebuild(self):
+        def role_bound(item):
+            item["marketStructureRolePolicy"] = (
+                scanner_module.evaluate_role_policy(
+                    role_lifecycle_stage="ESTABLISHED_CURRENT_ROLE"
+                )
+            )
+            scanner_module.finalize_role_policy_status(item)
+            return item
+
+        first = role_bound(lifecycle_item(
+            status="CONFIRMED", score=80, setup="BREAKOUT_NOW",
+            signal_candle_open_time=1_000, signal_candle_close_time=1_999,
+        ))
+        update_signal_lifecycle([first], "2026-08-05T08:00:00+00:00")
+        scanner_module.update_long_signal_lifecycle(
+            [first], "2026-08-05T08:00:00+00:00"
+        )
+
+        partial = role_bound(lifecycle_item(
+            status="WATCH", score=55, data_quality="PARTIAL",
+            signal_candle_open_time=901_000,
+            signal_candle_close_time=901_999,
+        ))
+        update_signal_lifecycle([partial], "2026-08-05T08:15:00+00:00")
+        # Base lifecycle retains CONFIRMED, while the immutable current
+        # classifier evaluation remains WATCH for OBSERVE/LONG research.
+        self.assertEqual(partial["signalStatus"], "CONFIRMED")
+        self.assertEqual(partial["rawSignalStatus"], "WATCH")
+        self.assertEqual(partial["effectiveSignalStatus"], "WATCH")
+        self.assertEqual(
+            partial["marketStructureRolePolicy"]["rawSignalStatus"], "WATCH"
+        )
+        self.assertEqual(
+            partial["marketStructureRolePolicy"]["effectiveSignalStatus"],
+            "WATCH",
+        )
+        scanner_module.update_long_signal_lifecycle(
+            [partial], "2026-08-05T08:15:00+00:00"
+        )
+        self.assertEqual(partial["longSignalEvent"], "DOWNGRADED")
+        self.assertEqual(partial["rawSignalStatus"], "WATCH")
+        self.assertEqual(partial["effectiveSignalStatus"], "WATCH")
+
+        batch_first = role_bound(lifecycle_item(
+            status="CONFIRMED", score=80, setup="BREAKOUT_NOW",
+            signal_candle_open_time=1_000, signal_candle_close_time=1_999,
+        ))
+        batch_partial = role_bound(lifecycle_item(
+            status="WATCH", score=55, data_quality="PARTIAL",
+            signal_candle_open_time=901_000,
+            signal_candle_close_time=901_999,
+        ))
+        timeline = [
+            {
+                "effectiveTimeUtc": "2026-08-05T08:00:00+00:00",
+                "status": "COMPLETED",
+                "matchedResults": [batch_first],
+                "uncertainSymbols": [],
+            },
+            {
+                "effectiveTimeUtc": "2026-08-05T08:15:00+00:00",
+                "status": "COMPLETED",
+                "matchedResults": [batch_partial],
+                "uncertainSymbols": [],
+            },
+        ]
+        scanner_module.rebuild_batch_lifecycle(timeline)
+        self.assertEqual(
+            timeline[1]["lifecycleResults"][0]["signalStatus"], "CONFIRMED"
+        )
+        batch_observation = timeline[1]["candidateObservations"][0]
+        self.assertEqual(batch_observation["rawSignalStatus"], "WATCH")
+        self.assertEqual(batch_observation["effectiveSignalStatus"], "WATCH")
+        self.assertEqual(
+            timeline[1]["longLifecycleResults"][0]["rawSignalStatus"],
+            "WATCH",
+        )
+        self.assertEqual(
+            timeline[1]["longLifecycleResults"][0]["effectiveSignalStatus"],
+            "WATCH",
+        )
+        self.assertEqual(
+            timeline[1]["longLifecycleResults"][0]["longSignalEvent"],
+            "DOWNGRADED",
+        )
+
     def test_expired_signal_keeps_last_seen_and_reactivation_gets_new_id(self):
         first = lifecycle_item()
         update_signal_lifecycle([first], "2026-08-05T08:00:00+00:00")
@@ -347,6 +452,155 @@ class SignalLifecycleTest(unittest.TestCase):
         self.assertEqual(record["outcomes"]["15m"]["status"], "PENDING")
         record["outcomes"]["30m"]["status"] = "EVALUATED"
         self.assertEqual(second["outcomes"]["30m"]["status"], "PENDING")
+
+    def test_live_role_policy_path_persists_independently_and_stays_pending(self):
+        first = scanner_module.build_candidate_observation(lifecycle_item())
+        first["marketStructureRolePolicy"] = {
+            "selectedSupportId": "S1",
+            "selectedSupport": {
+                "roleLifecycleStage": "NEW_ROLE_UNCONFIRMED",
+                "contestationState": "NORMAL",
+            },
+            "roleLifecycleStage": "NEW_ROLE_UNCONFIRMED",
+            "contestationState": "NORMAL",
+            "desiredDecision": "FORCE_WATCH",
+            "selectorOutcome": "SELECTED",
+        }
+        scanned = "2026-08-05T08:00:00+00:00"
+        update_signal_lifecycle([first], scanned)
+        with patch("main.get_evaluation_candles") as candles_provider:
+            summary = scanner_module.update_live_role_policy_tracking(
+                [first], scanned, first["signalTimeMs"] + 60_000
+            )
+        candles_provider.assert_not_called()
+        self.assertEqual(summary["episodeCount"], 1)
+        self.assertEqual(summary["pendingOutcomeCount"], 1)
+        episode_store = json.loads(
+            scanner_module.STATE_PATH.with_name(
+                "role_policy_live_episodes.json"
+            ).read_text(encoding="utf-8")
+        )
+        episode = episode_store["episodes"][0]
+        self.assertEqual(episode["marketEpisodeId"], first["signalId"])
+        self.assertEqual(episode["canonicalSignalAnchorStatus"], "BOUND_TO_HISTORY")
+        self.assertEqual(len(episode["counterfactualPolicyPathEvents"]), 1)
+        self.assertTrue(
+            scanner_module.STATE_PATH.with_name(
+                "role_policy_live_observations.jsonl"
+            ).exists()
+        )
+        observation_row = json.loads(
+            scanner_module.STATE_PATH.with_name(
+                "role_policy_live_observations.jsonl"
+            ).read_text(encoding="utf-8").splitlines()[0]
+        )
+        self.assertEqual(observation_row["effectiveDecision"], "PASS_THROUGH")
+        self.assertIsNone(observation_row["policyStatusCap"])
+        self.assertEqual(observation_row["policyMode"], "OBSERVE")
+        self.assertEqual(observation_row["consumerScope"], "LONG_ENTRY")
+        self.assertIn("evidenceGateHypothesisId", observation_row)
+        self.assertIn("evidenceGateStatus", observation_row)
+        self.assertIn("evidenceGateVersion", observation_row)
+        self.assertTrue(
+            scanner_module.STATE_PATH.with_name(
+                "role_policy_live_validation.json"
+            ).exists()
+        )
+        live_validation = json.loads(
+            scanner_module.STATE_PATH.with_name(
+                "role_policy_live_validation.json"
+            ).read_text(encoding="utf-8")
+        )
+        for field, value in (
+            scanner_module.role_policy_validation_identity().items()
+        ):
+            self.assertEqual(live_validation[field], value)
+
+    def test_standalone_role_policy_validation_persists_full_identity_header(self):
+        run_dir = Path(self.temporary_directory.name) / "role-validation"
+        run_dir.mkdir()
+        scanner_module.write_role_policy_artifacts(
+            run_dir,
+            [],
+            validation_report={
+                "validationStatus": "OBSERVE_EVIDENCE_ONLY",
+                "enforcementAllowed": False,
+            },
+        )
+        report = json.loads(
+            (run_dir / "role_policy_validation.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        identity = scanner_module.role_policy_validation_identity()
+        self.assertEqual(
+            set(identity),
+            {
+                "rolePolicyVersion", "rolePolicyMode",
+                "rolePolicySemanticManifestHash",
+                "rolePolicyEvidenceManifestVersion",
+                "rolePolicyEvidenceManifestHash",
+                "roleLifecycleKernelVersion",
+                "roleLifecycleKernelSemanticManifestHash",
+                "episodeSchemaVersion", "outcomeSchemaVersion",
+                "validationSchemaVersion",
+            },
+        )
+        for field, value in identity.items():
+            self.assertEqual(report[field], value)
+
+    def test_live_role_policy_store_identity_is_strict_before_mutation(self):
+        empty = {"episodes": []}
+        scanner_module.validate_live_role_policy_store(
+            empty, store_kind="EPISODE"
+        )
+        for kind in ("EPISODE", "OUTCOME"):
+            identity = scanner_module.live_role_policy_store_identity(kind)
+            self.assertEqual(
+                identity["candidateObservationVersion"],
+                scanner_module.CANDIDATE_OBSERVATION_VERSION,
+            )
+            self.assertEqual(
+                identity["marketEpisodeIdentityVersion"],
+                "CANONICAL_BASE_LIFECYCLE_SIGNAL_ID_TIME_PRICE_V2",
+            )
+            valid = {**identity, "episodes": [{"policyEpisodeId": "P1"}]}
+            scanner_module.validate_live_role_policy_store(
+                valid, store_kind=kind
+            )
+            for field in identity:
+                with self.subTest(kind=kind, field=field, condition="missing"):
+                    missing = copy.deepcopy(valid)
+                    missing.pop(field)
+                    with self.assertRaisesRegex(ValueError, field):
+                        scanner_module.validate_live_role_policy_store(
+                            missing, store_kind=kind
+                        )
+                with self.subTest(kind=kind, field=field, condition="mismatch"):
+                    mismatch = copy.deepcopy(valid)
+                    mismatch[field] = f"MISMATCH:{field}"
+                    with self.assertRaisesRegex(ValueError, field):
+                        scanner_module.validate_live_role_policy_store(
+                            mismatch, store_kind=kind
+                        )
+
+    def test_live_tracking_rejects_legacy_store_before_writing(self):
+        episode_path = scanner_module.STATE_PATH.with_name(
+            "role_policy_live_episodes.json"
+        )
+        legacy = {
+            "policyVersion": "role-lifecycle-policy-observe-v1",
+            "policyMode": "OBSERVE",
+            "schemaVersion": "role-policy-live-store-v1.0.0",
+            "episodes": [{"policyEpisodeId": "LEGACY"}],
+        }
+        episode_path.write_text(json.dumps(legacy), encoding="utf-8")
+        before = episode_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "identity"):
+            scanner_module.update_live_role_policy_tracking(
+                [], "2026-08-05T08:00:00+00:00", 0
+            )
+        self.assertEqual(episode_path.read_bytes(), before)
 
 
 class OutcomeUpdaterTest(unittest.TestCase):
@@ -596,9 +850,21 @@ class HistoricalRunTest(unittest.TestCase):
         self.assertTrue(second.name.endswith("__run-001"))
         self.assertEqual({path.name for path in first.iterdir()}, {
             "run_metadata.json", "scan_results.json", "outcome_results.json",
+            "long_lifecycle_history.json",
+            "role_policy_observations.jsonl",
+            "role_policy_episodes.jsonl",
+            "role_policy_validation.json",
         })
         metadata = json.loads((first / "run_metadata.json").read_text(encoding="utf-8"))
+        scan_output = json.loads(
+            (first / "scan_results.json").read_text(encoding="utf-8")
+        )
         self.assertEqual(metadata["outcomePolicy"], "FUTURE_DATA_USED_ONLY_AFTER_SIGNAL_GENERATION")
+        self.assertEqual(scan_output["views"]["rawCandidates"]["count"], 1)
+        self.assertEqual(
+            scan_output["views"]["reverseShortSourceResults"],
+            scan_output["views"]["rawCandidates"],
+        )
 
     def test_historical_outcomes_use_future_exact_candles_and_keep_unavailable_4h_pending(self):
         signals = build_historical_signals([lifecycle_item()])
@@ -780,7 +1046,7 @@ class BatchHistoricalTest(unittest.TestCase):
             metadata = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf-8"))
             self.assertEqual((metadata["status"], metadata["processedPointCount"], metadata["failedPointCount"]), ("PARTIAL", 1, 1))
             self.assertEqual(runner.call_count, 2)
-            self.assertEqual({path.name for path in run_dir.iterdir()}, {"run_metadata.json", "timeline.jsonl", "lifecycle_history.json", "backtest_summary.json", "progress.json", "snapshot_outcomes.jsonl", "snapshot_outcome_summary.json", "lifecycle_tp_sl_simulations.jsonl", "snapshot_tp_sl_simulations.jsonl", "tp_sl_simulation_summary.json", "candidate_variants", "pareto_selection", "movement_viability", "mfe_path"})
+            self.assertEqual({path.name for path in run_dir.iterdir()}, {"run_metadata.json", "timeline.jsonl", "lifecycle_history.json", "long_lifecycle_history.json", "role_policy_observations.jsonl", "role_policy_episodes.jsonl", "role_policy_counterfactual_outcomes.jsonl", "role_policy_validation.json", "backtest_summary.json", "progress.json", "snapshot_outcomes.jsonl", "snapshot_outcome_summary.json", "lifecycle_tp_sl_simulations.jsonl", "snapshot_tp_sl_simulations.jsonl", "tp_sl_simulation_summary.json", "candidate_variants", "pareto_selection", "movement_viability", "mfe_path"})
 
 
 class BatchOperationalSafetyTest(unittest.TestCase):
@@ -826,6 +1092,44 @@ class BatchOperationalSafetyTest(unittest.TestCase):
         self.assertEqual(output.count("Point duration:"), 2)
         self.assertIn("ETA:", output)
         self.assertIn("Average point duration:", output)
+
+    def test_untouched_dataset_never_opens_role_policy_evidence_path(self):
+        context = self.context(1)
+        with TemporaryDirectory() as temporary, \
+             patch("main.BACKTEST_RUNS_PATH", Path(temporary) / "runs"), \
+             patch("main.get_exchange_symbols", return_value=[]), \
+             patch("main.get_spot_symbols", return_value=set()), \
+             patch("main.run_historical_snapshot", return_value=self.snapshot()), \
+             patch(
+                 "main.evaluate_historical_outcomes",
+                 side_effect=lambda signals, cutoff: historical_outcome_summary(
+                     signals
+                 ),
+             ), \
+             patch("main.get_evaluation_candles", return_value=[]), \
+             patch("main.rebuild_policy_episodes") as rebuild_policy, \
+             patch("main.evaluate_policy_episodes") as evaluate_policy, \
+             patch("main.build_policy_validation_report") as validate_policy, \
+             redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            code = run_batch_historical(
+                context,
+                dataset_role="UNTOUCHED_VALIDATION",
+                enable_tp_sl=False,
+                enable_post_entry_collection=False,
+            )
+            run_dir = next((Path(temporary) / "runs").iterdir())
+            report = json.loads(
+                (run_dir / "role_policy_validation.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+        self.assertEqual(code, 0)
+        rebuild_policy.assert_not_called()
+        evaluate_policy.assert_not_called()
+        validate_policy.assert_not_called()
+        self.assertEqual(report["validationStatus"], "BLOCKED_PREREG_NOT_READY")
+        self.assertFalse(report["episodeInspectionPerformed"])
+        self.assertEqual(report["hypotheses"], {})
 
     def test_snapshot_stage_progress_is_visible(self):
         messages = []
@@ -1252,6 +1556,11 @@ class BatchOperationalSafetyTest(unittest.TestCase):
             self.assertEqual(before, [path.read_bytes() for path in live_paths])
             self.assertEqual({path.name for path in run_dir.iterdir()}, {
                 "run_metadata.json", "timeline.jsonl", "lifecycle_history.json",
+                "long_lifecycle_history.json",
+                "role_policy_observations.jsonl",
+                "role_policy_episodes.jsonl",
+                "role_policy_counterfactual_outcomes.jsonl",
+                "role_policy_validation.json",
                 "backtest_summary.json", "progress.json",
                 "snapshot_outcomes.jsonl", "snapshot_outcome_summary.json",
                 "lifecycle_tp_sl_simulations.jsonl",
@@ -2430,6 +2739,15 @@ class VersionedSchemaBaselineTest(unittest.TestCase):
         reference = scanner_module.build_model_metadata_ref()
         self.assertEqual(set(reference), {
             "schemaVersion", "modelVersion", "candidateEligibilityVersion",
+            "candidateObservationVersion", "prod4ManifestVersion",
+            "prod4ManifestHash", "prod4EnforcementSwitchVersion",
+            "prod4EnforcementEnabled", "longEligibilityVersion",
+            "longLifecycleVersion", "longEntryViewsVersion",
+            "longEntryViewsManifestHash", "roleLifecycleKernelVersion",
+            "roleLifecycleKernelSemanticManifestHash", "rolePolicyVersion",
+            "rolePolicyMode", "rolePolicySemanticManifestHash",
+            "rolePolicyEvidenceManifestVersion",
+            "rolePolicyEvidenceManifestHash",
             "decisionMode", "legacyScoreVersion",
             "shadowScoreVersion", "opportunityClassificationVersion",
             "marketPhaseVersion", "snapshotOutcomeVersion",
@@ -2437,6 +2755,52 @@ class VersionedSchemaBaselineTest(unittest.TestCase):
             "marketStructureEngineVersion", "marketStructureSchemaVersion",
             "marketStructureConfigHash", "configHash",
         })
+
+    def test_additive_resume_identity_contract_matches_model_metadata(self):
+        metadata = scanner_module.build_model_metadata()
+        contract = scanner_module.additive_resume_identity_contract()
+        self.assertEqual(set(contract), {
+            "candidateObservationVersion",
+            "prod4ManifestVersion", "prod4ManifestHash",
+            "prod4EnforcementSwitchVersion", "prod4EnforcementEnabled",
+            "longEligibilityVersion", "longLifecycleVersion",
+            "longEntryViewsVersion", "longEntryViewsManifestHash",
+            "roleLifecycleKernelVersion",
+            "roleLifecycleKernelSemanticManifestHash",
+            "rolePolicyVersion", "rolePolicyMode",
+            "rolePolicySemanticManifestHash",
+            "rolePolicyEvidenceManifestVersion",
+            "rolePolicyEvidenceManifestHash",
+        })
+        self.assertEqual(
+            {field: metadata[field] for field in contract}, contract
+        )
+        scanner_module.validate_additive_resume_identities(metadata)
+
+    def test_additive_resume_rejects_every_missing_or_mismatched_identity(self):
+        metadata = scanner_module.build_model_metadata()
+        contract = scanner_module.additive_resume_identity_contract()
+        for field in contract:
+            with self.subTest(field=field, condition="missing"):
+                missing = copy.deepcopy(metadata)
+                missing.pop(field)
+                with self.assertRaisesRegex(ValueError, field):
+                    scanner_module.validate_additive_resume_identities(missing)
+            with self.subTest(field=field, condition="mismatch"):
+                mismatched = copy.deepcopy(metadata)
+                mismatched[field] = f"MISMATCH:{field}"
+                with self.assertRaisesRegex(ValueError, field):
+                    scanner_module.validate_additive_resume_identities(mismatched)
+
+    def test_additive_resume_rejects_prod4_switch_transition(self):
+        metadata = scanner_module.build_model_metadata()
+        with patch.object(
+            scanner_module,
+            "PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED",
+            not metadata["prod4EnforcementEnabled"],
+        ):
+            with self.assertRaisesRegex(ValueError, "prod4EnforcementEnabled"):
+                scanner_module.validate_additive_resume_identities(metadata)
 
     def test_live_output_is_identical_when_model_metadata_is_removed(self):
         expected = {
@@ -2451,8 +2815,14 @@ class VersionedSchemaBaselineTest(unittest.TestCase):
                 expected["scannedAt"], self.context, expected["summary"],
                 expected["rejectionSummary"], expected["results"],
             )
-            actual = json.loads((Path(temporary) / "scan_results.json").read_text())
+            actual = json.loads(
+                (Path(temporary) / "scan_results.json").read_text()
+            )
         actual.pop("modelMetadata")
+        views = actual.pop("views")
+        self.assertEqual(views["rawCandidates"]["count"], 0)
+        self.assertEqual(views["longEntryResults"]["count"], 0)
+        self.assertEqual(views["reverseShortSourceResults"]["count"], 0)
         self.assertEqual(actual, expected)
 
     def test_live_state_and_history_decisions_are_unchanged(self):

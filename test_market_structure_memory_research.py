@@ -457,6 +457,68 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
             for item in levels if item["currentRole"] is not None
         ))
 
+    def test_shared_role_kernel_runs_on_native_snapshot_and_adapter_is_exact(self):
+        expected = self.baseline["rows"][3]
+        cutoff, entry = expected["analysisTimeMs"], expected["entryPrice"]
+        result = main.build_market_structure_shadow_from_history(
+            [item for item in self.c15 if int(item[6]) < cutoff],
+            [item for item in self.c1 if int(item[6]) < cutoff],
+            cutoff,
+            entry,
+            research_config=DEFAULT_RESEARCH_CONFIG,
+        )
+        role_context = result["marketStructureResearch"][
+            "roleLifecycleContext"
+        ]
+        shared = role_context["sharedRoleLifecycleKernel"]
+        self.assertGreater(
+            sum(
+                item["causalStructuralEventCount"]
+                for item in shared["levels"]
+            ),
+            0,
+        )
+        # Projection intentionally strips event/reaction histories.  The
+        # positive causal counts above therefore prove that the shared kernel
+        # was evaluated against the native snapshot before projection.
+        projected_zones = [
+            zone
+            for timeframe in ("15m", "1h")
+            for zone in result["marketStructure"]["timeframes"][timeframe]
+            ["supportResistance"]["zones"]
+        ]
+        self.assertTrue(projected_zones)
+        self.assertTrue(all(
+            "structuralEvents" not in zone and "reactionHistory" not in zone
+            for zone in projected_zones
+        ))
+
+        shared_by_key = {
+            (item["timeframe"], item["zoneId"]): item
+            for item in shared["levels"]
+        }
+        adapter_by_key = {
+            (item["timeframe"], item["zoneId"]): item
+            for item in role_context["levels"]
+        }
+        self.assertEqual(set(adapter_by_key), set(shared_by_key))
+        for key, kernel_level in shared_by_key.items():
+            adapter_level = adapter_by_key[key]
+            self.assertEqual(adapter_level["roleLifecycleKernel"], kernel_level)
+            for field in (
+                "roleLifecycleStage", "contestationState",
+                "roleResolutionState",
+            ):
+                self.assertEqual(adapter_level[field], kernel_level[field], field)
+        self.assertEqual(
+            result["marketStructureRolePolicy"]["selectorTelemetry"],
+            shared["selector"],
+        )
+        self.assertEqual(
+            result["marketStructureRolePolicy"]["selectedSupportId"],
+            shared["selector"]["selectedSupportId"],
+        )
+
     def test_timestamp_sidecar_failure_cannot_change_production_snapshot(self):
         expected = self.baseline["rows"][3]
         cutoff, entry = expected["analysisTimeMs"], expected["entryPrice"]
@@ -485,6 +547,21 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
         self.assertEqual(timestamp["status"], "ERROR_SHADOW_ONLY")
         self.assertIn("timestamp collector failed", timestamp["error"])
         self.assertGreater(timestamp["coverage"]["incompleteLevelCount"], 0)
+        policy = enabled["marketStructureRolePolicy"]
+        self.assertTrue(policy["researchDataError"])
+        self.assertEqual(policy["selectorOutcome"], "RESEARCH_DATA_ERROR")
+        self.assertEqual(policy["desiredDecision"], "OBSERVE_ONLY")
+        self.assertEqual(policy["effectiveDecision"], "PASS_THROUGH")
+        self.assertIsNone(policy["hypotheticalPolicyStatusCap"])
+        self.assertIn("timestamp collector failed", policy["error"])
+        # Fallback kernel telemetry may remain inspectable, but its stage is
+        # not promoted into an intervention hypothesis.
+        if policy["selectedSupport"] is not None:
+            self.assertEqual(
+                policy["observedRoleLifecycleStage"],
+                policy["selectedSupport"]["roleLifecycleStage"],
+            )
+        self.assertIsNone(policy["roleLifecycleStage"])
 
     def test_timestamp_collection_is_not_claimed_when_role_research_is_off(self):
         expected = self.baseline["rows"][3]
@@ -570,6 +647,21 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
                 ["acquisitionErrorsByTimeframe"]),
             {"15m", "1h", "4h"},
         )
+
+    def test_outer_market_structure_failure_persists_fail_open_policy_event(self):
+        with patch(
+            "main.get_futures_klines", side_effect=RuntimeError("base fetch failed")
+        ):
+            result = main.build_market_structure_shadow(
+                "TESTUSDT", 1_800_000, 100.0, historical=True,
+                research_config=DEFAULT_RESEARCH_CONFIG,
+            )
+        self.assertEqual(result["marketStructureStatus"], "UNAVAILABLE")
+        policy = result["marketStructureRolePolicy"]
+        self.assertTrue(policy["researchDataError"])
+        self.assertEqual(policy["selectorOutcome"], "RESEARCH_DATA_ERROR")
+        self.assertEqual(policy["desiredDecision"], "OBSERVE_ONLY")
+        self.assertEqual(policy["effectiveDecision"], "PASS_THROUGH")
 
     def test_live_research_acquires_its_declared_30d_15m_range(self):
         expected = self.baseline["rows"][2]

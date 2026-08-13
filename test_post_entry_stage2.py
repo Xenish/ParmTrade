@@ -44,6 +44,20 @@ def normalized_output(output):
     for key in DYNAMIC_TIMING_FIELDS:
         result.get("summary", {}).pop(key, None)
         result.get("stageDurations", {}).pop(key, None)
+    for key in main.LEGACY_PARITY_ADDITIVE_OUTPUT_FIELD_ALLOWLIST:
+        result.pop(key, None)
+    # Compare every pre-existing field exactly while permitting only the
+    # reviewed additive LONG-policy/research sidecars.  Popping exact keys at
+    # exact scopes preserves all legacy values and list/event ordering.
+    summary = result.get("summary")
+    if isinstance(summary, dict):
+        for key in main.LEGACY_PARITY_ADDITIVE_SUMMARY_FIELD_ALLOWLIST:
+            summary.pop(key, None)
+    for item in result.get("results", []):
+        if not isinstance(item, dict):
+            continue
+        for key in main.LEGACY_PARITY_ADDITIVE_RESULT_FIELD_ALLOWLIST:
+            item.pop(key, None)
     return result
 
 
@@ -209,11 +223,168 @@ class Stage2CandidateProdV2FixtureTest(unittest.TestCase):
         finally:
             harness.close()
 
+    def test_legacy_parity_allowlist_is_exact_and_scope_limited(self):
+        self.assertEqual(
+            main.LEGACY_PARITY_ADDITIVE_OUTPUT_FIELD_ALLOWLIST,
+            frozenset({"views"}),
+        )
+        self.assertEqual(
+            main.LEGACY_PARITY_ADDITIVE_SUMMARY_FIELD_ALLOWLIST,
+            frozenset({"longEligibleSymbols", "longSuppressedSymbols"}),
+        )
+        self.assertEqual(
+            main.LEGACY_PARITY_ADDITIVE_RESULT_FIELD_ALLOWLIST,
+            frozenset({
+                "analysisTimeMs",
+                "candidateObservationId",
+                "candidateObservationEvidenceEligible",
+                "candidateObservationTimeMs",
+                "candidateObservationTimeSource",
+                "candidateObservationVersion",
+                "candidateVisibility",
+                "currentPriceObservedAtMs",
+                "effectiveSignalStatus",
+                "isolationInvariants",
+                "last30mPct",
+                "longEligibility",
+                "longSuppressionContext",
+                "marketEpisodeId",
+                "marketEpisodeIdentitySource",
+                "marketEpisodeSignalPrice",
+                "marketEpisodeSignalTimeMs",
+                "marketStructureRolePolicy",
+                "momentumDelta30m",
+                "priceChange45mPct",
+                "prior30mPct",
+                "prod4Evaluation",
+                "prod4FeatureContext",
+                "rawSignalStatus",
+                "recoveryFromRecentLowAtr",
+                "reverseShortEligibility",
+                "spotToFuturesRvolRatio",
+            }),
+        )
+        payload = {
+            "views": {"contractVersion": "additive"},
+            "unreviewedOutputField": "must-remain",
+            "summary": {
+                "matchedSymbols": 1,
+                "longEligibleSymbols": 1,
+                "unreviewedSummaryField": "must-remain",
+            },
+            "results": [{
+                "symbol": "TESTUSDT",
+                "longEligibility": {"eligible": True},
+                "unreviewedResultField": "must-remain",
+            }],
+        }
+        projected = normalized_output(payload)
+        self.assertNotIn("views", projected)
+        self.assertEqual(
+            projected["unreviewedOutputField"], "must-remain"
+        )
+        self.assertNotIn("longEligibleSymbols", projected["summary"])
+        self.assertNotIn("longEligibility", projected["results"][0])
+        self.assertEqual(
+            projected["summary"]["unreviewedSummaryField"], "must-remain"
+        )
+        self.assertEqual(
+            projected["results"][0]["unreviewedResultField"], "must-remain"
+        )
+
     def test_atr_rejection_short_circuits_before_oi(self):
         case = self.fixture["cases"]["atrPct1hTooLow"]
         self.assertEqual(case["output"]["rejectionSummary"], {"atrPct1hTooLow": 1})
         self.assertEqual(case["requestContract"]["openInterestRequestCount"], 0)
         self.assertEqual(case["requestContract"]["fundingRequestCount"], 0)
+
+    def test_historical_snapshot_exposes_additive_authoritative_views(self):
+        harness = ScannerParityHarness()
+        try:
+            h = harness.helper
+            candles_15m = h.candles()
+            with patch("main.build_historical_ticker", return_value=(h.ticker, ["hourly"])), \
+                 patch("main.get_futures_klines", return_value=candles_15m), \
+                 patch("main.calculate_hourly_metrics", return_value=h.hourly(1)), \
+                 patch("main.get_historical_funding_rate", return_value=0.0), \
+                 patch("main.get_open_interest_history", return_value=h.oi(candles_15m)), \
+                 patch("main.spot_confirmation", return_value=(2.0, "STRONG", 10)):
+                raw = main.run_historical_snapshot(
+                    h.context,
+                    futures_catalog=h.catalog,
+                    spot_symbols_cache={"TESTUSDT"},
+                    spot_catalog_available=True,
+                    worker_config=main.HistoricalWorkerConfig(2, 2, 2),
+                )
+        finally:
+            harness.close()
+        self.assertEqual(raw["views"]["rawCandidates"]["count"], len(raw["results"]))
+        self.assertEqual(
+            raw["views"]["reverseShortSourceResults"],
+            raw["views"]["rawCandidates"],
+        )
+
+    def test_real_prod4_switch_changes_only_additive_long_consumer_view(self):
+        harness = ScannerParityHarness()
+        try:
+            outputs = {}
+            for enabled in (True, False):
+                with self.subTest(enabled=enabled), \
+                     patch.object(
+                         main,
+                         "PROD_4_LONG_ENTRY_ENFORCEMENT_ENABLED",
+                         enabled,
+                     ), \
+                     patch(
+                         __name__ + ".normalized_output",
+                         side_effect=lambda value: copy.deepcopy(value),
+                     ):
+                    outputs[enabled], _, _ = harness.run_case(
+                        spot_effect=(2.0, "WEAK", 10)
+                    )
+        finally:
+            harness.close()
+
+        on_result = outputs[True]["results"][0]
+        off_result = outputs[False]["results"][0]
+        self.assertTrue(on_result["prod4Evaluation"]["fourFilterFlag"])
+        for field in (
+            "manifestVersion", "manifestHash", "fourFilterFlag",
+            "filtersTriggered", "filtersWithUnavailableInput", "filters",
+            "desiredDecision",
+        ):
+            self.assertEqual(
+                on_result["prod4Evaluation"][field],
+                off_result["prod4Evaluation"][field],
+            )
+        self.assertEqual(on_result["longEligibility"]["decision"], "REJECT")
+        self.assertEqual(
+            off_result["longEligibility"]["decision"], "PASS_THROUGH"
+        )
+        self.assertEqual(
+            outputs[True]["views"]["rawCandidates"],
+            outputs[False]["views"]["rawCandidates"],
+        )
+        self.assertEqual(
+            outputs[True]["views"]["reverseShortSourceResults"],
+            outputs[False]["views"]["reverseShortSourceResults"],
+        )
+        self.assertEqual(
+            outputs[True]["views"]["longEntryResults"]["count"], 0
+        )
+        self.assertEqual(
+            outputs[False]["views"]["longEntryResults"]["count"], 1
+        )
+        # The complete pre-existing scanner projection stays byte/semantic
+        # equivalent. Only reviewed additive PROD-4/view fields differ.
+        self.assertEqual(
+            normalized_output(outputs[True]),
+            normalized_output(outputs[False]),
+        )
+        self.assertEqual(
+            on_result["reverseShortEligibility"],
+            off_result["reverseShortEligibility"],
+        )
 
 
 class FeatureCoreIntegrationTest(unittest.TestCase):
