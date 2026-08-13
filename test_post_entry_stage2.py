@@ -17,7 +17,7 @@ BASE_DIR = Path(__file__).resolve().parent
 FIXTURE_PATH = BASE_DIR / "fixtures/post_entry_stage2_scanner_parity_v1.json"
 CURRENT_FIXTURE_PATH = BASE_DIR / "fixtures/post_entry_stage2_scanner_candidate_prod_v2.json"
 LEGACY_STAGE0_HASH = "dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d"
-EXPECTED_STAGE0_HASH = "f1a1e910efa55b8b484ed0c944ee836d20e6b0de00ad2798c2ff0245d8df332c"
+EXPECTED_STAGE0_HASH = "323f52cc044c518e979a8dbafeae3b9f59fd88f8630f32f82485a5ee652b054c"
 EXPECTED_PRE_REFACTOR_MAIN_SHA = "495be4fdaf5b677f81d15edbd1fd8cc9a0fa1423472cec9f42fa9f594d0f6930"
 EXPECTED_STAGE1_SHA = {
     "post_entry_research/__init__.py": "2ddb9c5989544d47be9b9229655dd0c66248fbb7d49be68e9849ba321c9c5ea2",

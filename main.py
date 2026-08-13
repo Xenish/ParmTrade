@@ -31,6 +31,25 @@ from market_structure_projection import (
     MARKET_STRUCTURE_ROLLING_HISTORY_SCOPE,
     build_market_structure_projection,
 )
+from market_structure_research import (
+    HISTORICAL_CONTEXT_VERSION,
+    HYPOTHESIS_VALIDATION_COLUMNS,
+    MACRO_VALIDATION_COLUMNS,
+    MACRO_QUALIFICATION_VERSION,
+    MACRO_STRUCTURE_MEMORY_VERSION,
+    MARKET_STRUCTURE_RESEARCH_VERSION,
+    MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH,
+    ROLE_VALIDATION_COLUMNS,
+    ROLE_LIFECYCLE_VERSION,
+    MarketStructureResearchConfig,
+    build_explicit_zone_timestamp_sidecar,
+    build_market_structure_memory_research_csv,
+    build_pending_market_structure_first_touch_rows,
+    build_market_structure_research_context,
+    build_market_structure_validation,
+    validation_csv,
+)
+from market_structure_research.cache import HistoricalCandleCache
 
 from tp_sl import (
     AMBIGUOUS_POLICIES, DEFAULT_AMBIGUOUS_POLICY, ENTRY_MODELS,
@@ -134,6 +153,39 @@ MARKET_STRUCTURE_STATUS_PARTIAL = "PARTIAL"
 MARKET_STRUCTURE_STATUS_UNAVAILABLE = "UNAVAILABLE"
 MARKET_STRUCTURE_CONFIG = MarketStructureConfig()
 MARKET_STRUCTURE_ENGINE = MarketStructureEngine(MARKET_STRUCTURE_CONFIG)
+
+
+def _research_feature_flag(name):
+    return str(os.getenv(name, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+MARKET_STRUCTURE_RESEARCH_CONFIG = MarketStructureResearchConfig(
+    historical_structure_context_enabled=_research_feature_flag(
+        "HISTORICAL_STRUCTURE_CONTEXT_ENABLED"
+    ),
+    macro_structure_memory_enabled=_research_feature_flag(
+        "MACRO_STRUCTURE_MEMORY_ENABLED"
+    ),
+    role_lifecycle_research_enabled=_research_feature_flag(
+        "ROLE_LIFECYCLE_RESEARCH_ENABLED"
+    ),
+    shadow_directional_v2_enabled=_research_feature_flag(
+        "SHADOW_DIRECTIONAL_V2_ENABLED"
+    ),
+)
+HISTORICAL_STRUCTURE_CONTEXT_ENABLED = (
+    MARKET_STRUCTURE_RESEARCH_CONFIG.historical_structure_context_enabled
+)
+MACRO_STRUCTURE_MEMORY_ENABLED = (
+    MARKET_STRUCTURE_RESEARCH_CONFIG.macro_structure_memory_enabled
+)
+ROLE_LIFECYCLE_RESEARCH_ENABLED = (
+    MARKET_STRUCTURE_RESEARCH_CONFIG.role_lifecycle_research_enabled
+)
+SHADOW_DIRECTIONAL_V2_ENABLED = (
+    MARKET_STRUCTURE_RESEARCH_CONFIG.shadow_directional_v2_enabled
+)
+MARKET_STRUCTURE_HISTORICAL_CANDLE_CACHE = HistoricalCandleCache()
 
 BASE_DIR = Path(__file__).resolve().parent
 DATASET_ROLES = (
@@ -1272,6 +1324,43 @@ def build_model_metadata():
         "marketStructureEngineVersion": MARKET_STRUCTURE_ENGINE_VERSION,
         "marketStructureSchemaVersion": MARKET_STRUCTURE_SCHEMA_VERSION,
         "marketStructureConfigHash": MARKET_STRUCTURE_CONFIG.config_hash(),
+        "marketStructureResearchVersion": MARKET_STRUCTURE_RESEARCH_VERSION,
+        "marketStructureResearchSemanticManifestHash": (
+            MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH
+        ),
+        "marketStructureResearchConfigHash": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.config_hash()
+        ),
+        "marketStructureResearchFeatureFlags": {
+            "HISTORICAL_STRUCTURE_CONTEXT_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.historical_structure_context_enabled
+            ),
+            "MACRO_STRUCTURE_MEMORY_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.macro_structure_memory_enabled
+            ),
+            "ROLE_LIFECYCLE_RESEARCH_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.role_lifecycle_research_enabled
+            ),
+            "SHADOW_DIRECTIONAL_V2_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.shadow_directional_v2_enabled
+            ),
+        },
+        "historicalContextVersion": HISTORICAL_CONTEXT_VERSION,
+        "macroStructureMemoryVersion": MACRO_STRUCTURE_MEMORY_VERSION,
+        "roleLifecycleVersion": ROLE_LIFECYCLE_VERSION,
+        "recentStructureLookbackDays": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.recent_structure_lookback_days
+        ),
+        "macro1hMaxLookbackDays": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.macro_1h_max_lookback_days
+        ),
+        "macro4hHistoryPolicy": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.macro_4h_history_policy
+        ),
+        "historicalMinCoverageDays": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.historical_min_coverage_days
+        ),
+        "macroQualificationVersion": MACRO_QUALIFICATION_VERSION,
         "configHash": build_config_hash(),
         "codeCommitSha": get_code_commit_sha(),
         "workingTreeDirty": get_working_tree_dirty(),
@@ -2906,6 +2995,10 @@ def build_initial_snapshot(item, model_metadata_ref=None):
         "targetAwareStructure", "downsideTargetAwareStructure",
     )
     snapshot = copy.deepcopy({field: item.get(field) for field in fields})
+    if "marketStructureResearch" in item:
+        snapshot["marketStructureResearch"] = copy.deepcopy(
+            item.get("marketStructureResearch")
+        )
     target_aware = _target_aware_structure_from_result(item)
     if target_aware is not None:
         snapshot["targetAwareStructure"] = target_aware
@@ -3555,8 +3648,12 @@ def get_exchange_symbols():
 
 
 def get_active_symbols():
+    return active_symbols_from_catalog(get_exchange_symbols())
+
+
+def active_symbols_from_catalog(catalog):
     return {
-        item["symbol"] for item in get_exchange_symbols()
+        item["symbol"] for item in catalog
         if item.get("status") == "TRADING"
         and item.get("contractType") == "PERPETUAL"
         and item.get("quoteAsset") == "USDT"
@@ -3608,41 +3705,200 @@ def get_futures_klines(symbol, interval, limit, cutoff_time_ms, historical=False
     return [candle for candle in data if int(candle[6]) < cutoff_time_ms]
 
 
-def get_market_structure_backtest_history(symbol, start_time_ms, end_time_ms):
+def get_market_structure_candle_range(
+    symbol, interval, start_time_ms, end_time_ms,
+):
+    """Fetch one exact closed-candle range with deterministic pagination."""
+    interval_ms_by_name = {
+        "15m": 15 * 60_000,
+        "1h": 60 * 60_000,
+        "4h": 4 * 60 * 60_000,
+    }
+    if interval not in interval_ms_by_name:
+        raise ValueError("MarketStructure range timeframe geçersiz.")
+    start_time_ms, end_time_ms = int(start_time_ms), int(end_time_ms)
+    if start_time_ms < 0 or end_time_ms <= start_time_ms:
+        raise ValueError("MarketStructure range aralığı geçersiz.")
+    interval_ms = interval_ms_by_name[interval]
+    cursor = start_time_ms
+    by_open_time = {}
+    while cursor < end_time_ms:
+        batch = get_json(FUTURES_BASE_URL, "/fapi/v1/klines", {
+            "symbol": symbol,
+            "interval": interval,
+            "startTime": cursor,
+            "endTime": end_time_ms - 1,
+            "limit": MARKET_STRUCTURE_BACKTEST_PAGE_LIMIT,
+        })
+        if not isinstance(batch, list):
+            raise TypeError("MarketStructure range kline yanıtı list olmalıdır.")
+        for candle in batch:
+            open_time, close_time = int(candle[0]), int(candle[6])
+            if start_time_ms <= open_time and close_time < end_time_ms:
+                by_open_time[open_time] = candle
+        if not batch:
+            break
+        next_cursor = max(int(candle[0]) for candle in batch) + interval_ms
+        if next_cursor <= cursor:
+            raise RuntimeError("MarketStructure range pagination ilerlemedi.")
+        cursor = next_cursor
+        if len(batch) < MARKET_STRUCTURE_BACKTEST_PAGE_LIMIT:
+            break
+    return [by_open_time[key] for key in sorted(by_open_time)]
+
+
+def _market_structure_acquisition_record(
+    *, timeframe, requested_start_ms, requested_end_ms, candles,
+    status, source, error=None,
+):
+    """Describe acquisition independently from lifecycle coverage policy."""
+    actual_starts = []
+    actual_ends = []
+    for candle in candles:
+        try:
+            actual_starts.append(int(candle[0]))
+            actual_ends.append(int(candle[6]) + 1)
+        except (IndexError, TypeError, ValueError):
+            # Coverage validation owns malformed-row classification. Acquisition
+            # metadata must never be able to break the production path.
+            continue
+    return {
+        "timeframe": str(timeframe),
+        "requestedStartMs": (
+            None if requested_start_ms is None else int(requested_start_ms)
+        ),
+        "requestedEndMs": int(requested_end_ms),
+        "actualStartMs": min(actual_starts) if actual_starts else None,
+        "actualEndMs": max(actual_ends) if actual_ends else None,
+        "returnedBarCount": len(actual_starts),
+        "status": str(status),
+        "source": str(source),
+        "error": error,
+    }
+
+
+def _market_structure_research_acquisition_start(
+    policy_start_ms, listing_start_ms, interval_ms,
+):
+    """Resolve an acquisition grid without losing the first listing candle."""
+    policy_start_ms = max(0, int(policy_start_ms))
+    if listing_start_ms is None:
+        return policy_start_ms
+    listing_start_ms = max(0, int(listing_start_ms))
+    if listing_start_ms < policy_start_ms:
+        return policy_start_ms
+    return listing_start_ms - listing_start_ms % int(interval_ms)
+
+
+def get_market_structure_backtest_history(
+    symbol, start_time_ms, end_time_ms, listing_start_ms=None,
+    research_config=MARKET_STRUCTURE_RESEARCH_CONFIG,
+):
     """Fetch one fixed warm-up history; callers slice it causally per point."""
     start_time_ms, end_time_ms = int(start_time_ms), int(end_time_ms)
     if start_time_ms < 0 or end_time_ms <= start_time_ms:
         raise ValueError("MarketStructure backtest history aralığı geçersiz.")
 
-    def fetch_interval(interval, interval_ms):
-        cursor = start_time_ms
-        by_open_time = {}
-        while cursor < end_time_ms:
-            batch = get_json(FUTURES_BASE_URL, "/fapi/v1/klines", {
-                "symbol": symbol,
-                "interval": interval,
-                "startTime": cursor,
-                "endTime": end_time_ms - 1,
-                "limit": MARKET_STRUCTURE_BACKTEST_PAGE_LIMIT,
-            })
-            if not isinstance(batch, list):
-                raise TypeError("MarketStructure backtest kline yanıtı list olmalıdır.")
-            for candle in batch:
-                open_time, close_time = int(candle[0]), int(candle[6])
-                if start_time_ms <= open_time and close_time < end_time_ms:
-                    by_open_time[open_time] = candle
-            if not batch:
-                break
-            next_cursor = max(int(candle[0]) for candle in batch) + interval_ms
-            if next_cursor <= cursor:
-                raise RuntimeError("MarketStructure backtest pagination ilerlemedi.")
-            cursor = next_cursor
-            if len(batch) < MARKET_STRUCTURE_BACKTEST_PAGE_LIMIT:
-                break
-        return [by_open_time[key] for key in sorted(by_open_time)]
-
-    candles_15m = fetch_interval("15m", 15 * 60_000)
-    candles_1h = fetch_interval("1h", 60 * 60_000)
+    candles_15m = get_market_structure_candle_range(
+        symbol, "15m", start_time_ms, end_time_ms
+    )
+    # Legacy 1h acquisition is always independent of research acquisition.
+    # Enabling research therefore cannot replace or weaken the production feed.
+    candles_1h = get_market_structure_candle_range(
+        symbol, "1h", start_time_ms, end_time_ms
+    )
+    research_1h = list(candles_1h)
+    candles_4h = []
+    research_acquisition_starts = None
+    research_acquisition = None
+    research_history_errors = {}
+    if research_config.extended_history_enabled:
+        listing_start_ms = (
+            None if listing_start_ms is None else int(listing_start_ms)
+        )
+        earliest_analysis_ms = min(
+            end_time_ms,
+            start_time_ms + MARKET_STRUCTURE_BACKTEST_WARMUP_DAYS * 86_400_000,
+        )
+        policy_1h_start = max(
+            0,
+            earliest_analysis_ms
+            - research_config.macro_1h_max_lookback_days * 86_400_000,
+        )
+        research_1h_start = _market_structure_research_acquisition_start(
+            policy_1h_start, listing_start_ms, 60 * 60_000,
+        )
+        research_4h_start = (
+            _market_structure_research_acquisition_start(
+                0, listing_start_ms, 4 * 60 * 60_000,
+            )
+        )
+        research_acquisition_starts = {
+            "15m": start_time_ms,
+            "1h": research_1h_start,
+            "4h": research_4h_start,
+        }
+        research_acquisition = {
+            "15m": _market_structure_acquisition_record(
+                timeframe="15m", requested_start_ms=start_time_ms,
+                requested_end_ms=end_time_ms, candles=candles_15m,
+                status="AVAILABLE", source="LEGACY_PRODUCTION_RANGE",
+            ),
+        }
+        for timeframe, range_start in (
+            ("1h", research_1h_start), ("4h", research_4h_start)
+        ):
+            try:
+                loaded = (
+                    MARKET_STRUCTURE_HISTORICAL_CANDLE_CACHE
+                    .get_or_load_incremental(
+                        symbol, timeframe, range_start, end_time_ms,
+                        lambda gap_start, gap_end, timeframe=timeframe: (
+                            get_market_structure_candle_range(
+                                symbol, timeframe, gap_start, gap_end
+                            )
+                        ),
+                    )
+                )
+                if timeframe == "1h":
+                    research_1h = loaded
+                else:
+                    candles_4h = loaded
+                research_acquisition[timeframe] = (
+                    _market_structure_acquisition_record(
+                        timeframe=timeframe,
+                        requested_start_ms=range_start,
+                        requested_end_ms=end_time_ms,
+                        candles=loaded,
+                        status="AVAILABLE",
+                        source="EXTENDED_RANGE_CACHE",
+                    )
+                )
+            except QuotaEmergencyError:
+                raise
+            except Exception as error:
+                error_text = (
+                    f"{type(error).__name__}: {error}"
+                )
+                research_history_errors[timeframe] = error_text
+                fallback = research_1h if timeframe == "1h" else []
+                research_acquisition[timeframe] = (
+                    _market_structure_acquisition_record(
+                        timeframe=timeframe,
+                        requested_start_ms=range_start,
+                        requested_end_ms=end_time_ms,
+                        candles=fallback,
+                        status=(
+                            "ERROR_WITH_LEGACY_FALLBACK"
+                            if timeframe == "1h" else "ERROR"
+                        ),
+                        source=(
+                            "LEGACY_PRODUCTION_1H_FALLBACK"
+                            if timeframe == "1h" else "NO_FALLBACK"
+                        ),
+                        error=error_text,
+                    )
+                )
     coverage_by_timeframe = {
         "15m": max((int(candle[6]) + 1 for candle in candles_15m), default=start_time_ms),
         "1h": max((int(candle[6]) + 1 for candle in candles_1h), default=start_time_ms),
@@ -3659,6 +3915,12 @@ def get_market_structure_backtest_history(symbol, start_time_ms, end_time_ms):
         "historyCoverageByTimeframeMs": coverage_by_timeframe,
         "15m": candles_15m,
         "1h": candles_1h,
+        "research1h": research_1h,
+        "4h": candles_4h,
+        "listingStartMs": listing_start_ms,
+        "researchAcquisitionStartMsByTimeframe": research_acquisition_starts,
+        "researchAcquisitionByTimeframe": research_acquisition,
+        "researchHistoryErrorsByTimeframe": research_history_errors,
     }
 
 
@@ -3729,26 +3991,39 @@ def market_structure_history_covers(history, analysis_time_ms):
     )
 
 
-def _market_structure_shadow_contract(status, *, snapshot=None, error=None, quality_reasons=None):
-    return {
+def _market_structure_shadow_contract(
+    status, *, snapshot=None, error=None, quality_reasons=None, research=None,
+):
+    result = {
         "marketStructure": copy.deepcopy(snapshot),
         "marketStructureStatus": status,
         "marketStructureQualityReasons": list(quality_reasons or []),
         "marketStructureError": error,
         "marketStructureIntegrationVersion": MARKET_STRUCTURE_INTEGRATION_VERSION,
     }
+    if research is not None:
+        result["marketStructureResearch"] = copy.deepcopy(research)
+    return result
 
 
 def build_market_structure_shadow_from_history(
     candles_15m, candles_1h, cutoff_time_ms, reference_price, *,
     history_scope=MARKET_STRUCTURE_ROLLING_HISTORY_SCOPE,
+    research_candles_15m=None, macro_candles_1h=None, candles_4h=None,
+    listing_start_ms=None,
+    research_acquisition_start_ms_by_timeframe=None,
+    research_acquisition_by_timeframe=None,
+    research_history_errors_by_timeframe=None,
+    research_config=MARKET_STRUCTURE_RESEARCH_CONFIG,
 ):
     """Analyze closed history with rolling-live or fixed-warm-up semantics."""
     try:
         required_15m = MARKET_STRUCTURE_CONFIG.timeframe_15m.required_history_bars
         required_1h = MARKET_STRUCTURE_CONFIG.timeframe_1h.required_history_bars
-        candles_15m = list(candles_15m)
-        candles_1h = list(candles_1h)
+        full_candles_15m = list(candles_15m)
+        full_candles_1h = list(candles_1h)
+        candles_15m = list(full_candles_15m)
+        candles_1h = list(full_candles_1h)
         if history_scope == MARKET_STRUCTURE_ROLLING_HISTORY_SCOPE:
             candles_15m = candles_15m[-required_15m:]
             candles_1h = candles_1h[-required_1h:]
@@ -3756,12 +4031,32 @@ def build_market_structure_shadow_from_history(
             raise ValueError("MarketStructure history scope geçersiz.")
         if any(int(candle[6]) >= int(cutoff_time_ms) for candle in candles_15m + candles_1h):
             raise ValueError("MarketStructure history analysis time sonrasındaki candle içeremez.")
+        timestamp_collection_requested = bool(
+            research_config.role_lifecycle_research_enabled
+            or research_config.shadow_directional_v2_enabled
+        )
         native_snapshot = MARKET_STRUCTURE_ENGINE.analyze(
             candles_15m=candles_15m,
             candles_1h=candles_1h,
             analysis_time_ms=int(cutoff_time_ms),
             reference_price=float(reference_price),
         ).to_dict()
+        zone_timestamps_by_id = None
+        if timestamp_collection_requested:
+            try:
+                zone_timestamps_by_id = build_explicit_zone_timestamp_sidecar(
+                    native_snapshot
+                )
+            except Exception as timestamp_error:
+                zone_timestamps_by_id = {
+                    "__collector__": {
+                        "status": "ERROR_SHADOW_ONLY",
+                        "error": (
+                            f"{type(timestamp_error).__name__}: "
+                            f"{timestamp_error}"
+                        ),
+                    },
+                }
         snapshot = build_market_structure_projection(
             native_snapshot,
             history_bars_15m=len(candles_15m),
@@ -3793,9 +4088,55 @@ def build_market_structure_shadow_from_history(
             MARKET_STRUCTURE_STATUS_PARTIAL
             if quality_reasons else MARKET_STRUCTURE_STATUS_AVAILABLE
         )
-        return _market_structure_shadow_contract(
+        contract = _market_structure_shadow_contract(
             status, snapshot=snapshot, quality_reasons=quality_reasons
         )
+        # Research is failure-isolated: no exception here may change the
+        # already-computed production-compatible MarketStructure envelope.
+        try:
+            research_history_15m = list(
+                full_candles_15m
+                if research_candles_15m is None else research_candles_15m
+            )
+            research_candles_1h = list(
+                full_candles_1h
+                if macro_candles_1h is None else macro_candles_1h
+            )
+            research_candles_4h = list(candles_4h or [])
+            research = build_market_structure_research_context(
+                recent_shadow=contract,
+                native_recent_snapshot=native_snapshot,
+                candles_15m=research_history_15m,
+                candles_1h=candles_1h,
+                macro_candles_1h=research_candles_1h,
+                candles_4h=research_candles_4h,
+                analysis_time_ms=int(cutoff_time_ms),
+                entry_price=float(reference_price),
+                listing_start_ms=(
+                    int(listing_start_ms) if listing_start_ms is not None else None
+                ),
+                acquisition_start_ms_by_timeframe=(
+                    research_acquisition_start_ms_by_timeframe
+                ),
+                acquisition_by_timeframe=research_acquisition_by_timeframe,
+                acquisition_errors_by_timeframe=(
+                    research_history_errors_by_timeframe
+                ),
+                zone_timestamps_by_id=zone_timestamps_by_id,
+                config=research_config,
+            )
+            if research is not None:
+                contract["marketStructureResearch"] = research
+        except Exception as research_error:
+            if research_config.any_enabled:
+                contract["marketStructureResearch"] = {
+                    "marketStructureResearchVersion": MARKET_STRUCTURE_RESEARCH_VERSION,
+                    "status": "ERROR",
+                    "decisionImpact": "SHADOW_ONLY",
+                    "productionConsumersAllowed": False,
+                    "error": f"{type(research_error).__name__}: {research_error}",
+                }
+        return contract
     except QuotaEmergencyError:
         raise
     except (KeyError, TypeError, ValueError, RuntimeError) as error:
@@ -3806,7 +4147,10 @@ def build_market_structure_shadow_from_history(
         )
 
 
-def build_market_structure_shadow(symbol, cutoff_time_ms, reference_price, historical=False):
+def build_market_structure_shadow(
+    symbol, cutoff_time_ms, reference_price, historical=False, *,
+    listing_start_ms=None, research_config=MARKET_STRUCTURE_RESEARCH_CONFIG,
+):
     """Build additive market-structure data without affecting scanner decisions."""
     try:
         candles_15m = get_futures_klines(
@@ -3815,8 +4159,119 @@ def build_market_structure_shadow(symbol, cutoff_time_ms, reference_price, histo
         candles_1h = get_futures_klines(
             symbol, "1h", MARKET_STRUCTURE_FETCH_LIMIT, cutoff_time_ms, historical
         )
+        research_15m = list(candles_15m)
+        research_1h = list(candles_1h)
+        candles_4h = []
+        acquisition_starts = None
+        acquisition_by_timeframe = None
+        acquisition_errors = {}
+        if research_config.extended_history_enabled:
+            policy_start = max(
+                0,
+                int(cutoff_time_ms)
+                - research_config.macro_1h_max_lookback_days * 86_400_000,
+            )
+            resolved_listing = (
+                None if listing_start_ms is None else int(listing_start_ms)
+            )
+            research_15m_policy_start = max(
+                0,
+                int(cutoff_time_ms)
+                - research_config.recent_structure_lookback_days * 86_400_000,
+            )
+            research_15m_start = _market_structure_research_acquisition_start(
+                research_15m_policy_start,
+                resolved_listing,
+                15 * 60_000,
+            )
+            research_1h_start = _market_structure_research_acquisition_start(
+                policy_start, resolved_listing, 60 * 60_000,
+            )
+            research_4h_start = (
+                _market_structure_research_acquisition_start(
+                    0, resolved_listing, 4 * 60 * 60_000,
+                )
+            )
+            acquisition_starts = {
+                "15m": research_15m_start,
+                "1h": research_1h_start,
+                "4h": research_4h_start,
+            }
+            acquisition_by_timeframe = {}
+            for timeframe, range_start in (
+                ("15m", research_15m_start),
+                ("1h", research_1h_start),
+                ("4h", research_4h_start),
+            ):
+                try:
+                    loaded = (
+                        MARKET_STRUCTURE_HISTORICAL_CANDLE_CACHE
+                        .get_or_load_incremental(
+                            symbol, timeframe, range_start,
+                            int(cutoff_time_ms),
+                            lambda gap_start, gap_end, timeframe=timeframe: (
+                                get_market_structure_candle_range(
+                                    symbol, timeframe, gap_start, gap_end,
+                                )
+                            ),
+                        )
+                    )
+                    if timeframe == "15m":
+                        research_15m = loaded
+                    elif timeframe == "1h":
+                        research_1h = loaded
+                    else:
+                        candles_4h = loaded
+                    acquisition_by_timeframe[timeframe] = (
+                        _market_structure_acquisition_record(
+                            timeframe=timeframe,
+                            requested_start_ms=range_start,
+                            requested_end_ms=int(cutoff_time_ms),
+                            candles=loaded,
+                            status="AVAILABLE",
+                            source="EXTENDED_RANGE_CACHE",
+                        )
+                    )
+                except QuotaEmergencyError:
+                    raise
+                except Exception as error:
+                    error_text = (
+                        f"{type(error).__name__}: {error}"
+                    )
+                    acquisition_errors[timeframe] = error_text
+                    fallback = (
+                        research_15m if timeframe == "15m"
+                        else research_1h if timeframe == "1h"
+                        else []
+                    )
+                    acquisition_by_timeframe[timeframe] = (
+                        _market_structure_acquisition_record(
+                            timeframe=timeframe,
+                            requested_start_ms=range_start,
+                            requested_end_ms=int(cutoff_time_ms),
+                            candles=fallback,
+                            status=(
+                                "ERROR_WITH_LEGACY_FALLBACK"
+                                if timeframe in {"15m", "1h"} else "ERROR"
+                            ),
+                            source=(
+                                f"LEGACY_PRODUCTION_{timeframe.upper()}_FALLBACK"
+                                if timeframe in {"15m", "1h"}
+                                else "NO_FALLBACK"
+                            ),
+                            error=error_text,
+                        )
+                    )
         return build_market_structure_shadow_from_history(
-            candles_15m, candles_1h, cutoff_time_ms, reference_price
+            candles_15m, candles_1h, cutoff_time_ms, reference_price,
+            research_candles_15m=research_15m,
+            macro_candles_1h=research_1h,
+            candles_4h=candles_4h,
+            listing_start_ms=listing_start_ms,
+            research_acquisition_start_ms_by_timeframe=acquisition_starts,
+            research_acquisition_by_timeframe=acquisition_by_timeframe,
+            research_history_errors_by_timeframe=acquisition_errors,
+            research_config=research_config,
         )
     except QuotaEmergencyError:
         raise
@@ -4813,6 +5268,7 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
                    funding_data_available=True, spot_universe_available=True,
                    historical=False, hourly_klines=None, phase_1=None):
     symbol = ticker["symbol"]
+    listing_start_ms = ticker.get("_marketStructureListingStartMs")
     phase_1 = phase_1 or analyze_symbol_phase_1(
         ticker, cutoff_time_ms, historical, hourly_klines
     )
@@ -4951,17 +5407,44 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
                 candle for candle in market_structure_history.get("1h", [])
                 if int(candle[6]) < int(cutoff_time_ms)
             ]
+            macro_1h = [
+                candle for candle in market_structure_history.get("research1h", full_1h)
+                if int(candle[6]) < int(cutoff_time_ms)
+            ]
+            macro_4h = [
+                candle for candle in market_structure_history.get("4h", [])
+                if int(candle[6]) < int(cutoff_time_ms)
+            ]
             result.update(run_in_request_stage(
                 "MARKET_STRUCTURE",
                 build_market_structure_shadow_from_history,
                 full_15m, full_1h, cutoff_time_ms, latest_close,
                 history_scope=MARKET_STRUCTURE_FULL_HISTORY_SCOPE,
+                macro_candles_1h=macro_1h,
+                candles_4h=macro_4h,
+                listing_start_ms=market_structure_history.get("listingStartMs"),
+                research_acquisition_start_ms_by_timeframe=(
+                    market_structure_history.get(
+                        "researchAcquisitionStartMsByTimeframe"
+                    )
+                ),
+                research_acquisition_by_timeframe=(
+                    market_structure_history.get(
+                        "researchAcquisitionByTimeframe"
+                    )
+                ),
+                research_history_errors_by_timeframe=(
+                    market_structure_history.get(
+                        "researchHistoryErrorsByTimeframe"
+                    )
+                ),
             ))
         else:
             result.update(run_in_request_stage(
                 "MARKET_STRUCTURE",
                 build_market_structure_shadow,
                 symbol, cutoff_time_ms, latest_close, historical,
+                listing_start_ms=listing_start_ms,
             ))
         return result
     except QuotaEmergencyError:
@@ -5432,9 +5915,29 @@ def build_post_entry_point_in_time_observation(
             candle for candle in market_structure_history.get("1h", [])
             if int(candle[6]) < analysis_time_ms
         ]
+        research_1h = [
+            candle for candle in market_structure_history.get("research1h", ms_1h)
+            if int(candle[6]) < analysis_time_ms
+        ]
+        research_4h = [
+            candle for candle in market_structure_history.get("4h", [])
+            if int(candle[6]) < analysis_time_ms
+        ]
         ms_shadow = build_market_structure_shadow_from_history(
             ms_15m, ms_1h, analysis_time_ms, latest_close,
             history_scope=MARKET_STRUCTURE_FULL_HISTORY_SCOPE,
+            macro_candles_1h=research_1h,
+            candles_4h=research_4h,
+            listing_start_ms=market_structure_history.get("listingStartMs"),
+            research_acquisition_start_ms_by_timeframe=market_structure_history.get(
+                "researchAcquisitionStartMsByTimeframe"
+            ),
+            research_acquisition_by_timeframe=market_structure_history.get(
+                "researchAcquisitionByTimeframe"
+            ),
+            research_history_errors_by_timeframe=market_structure_history.get(
+                "researchHistoryErrorsByTimeframe"
+            ),
         )
     else:
         # Coverage that is stale, malformed or internally gapped must not leak
@@ -7174,6 +7677,11 @@ def run_historical_snapshot(analysis_context, *, persist_artifacts=False, lifecy
         historical_symbols_from_catalog(futures_catalog, analysis_context.effective_time_ms)
         if futures_catalog is not None else get_historical_symbols(analysis_context.effective_time_ms)
     )
+    listing_start_by_symbol = {
+        str(item.get("symbol")): int(item.get("onboardDate") or 0)
+        for item in (futures_catalog or [])
+        if item.get("symbol")
+    }
     tickers, hourly_cache, failed = [], {}, 0
     # Historical ticker inputs are 1h candles. Every point inside the same UTC
     # hour observes the exact same closed-candle set, so sharing this immutable
@@ -7318,6 +7826,7 @@ def run_historical_snapshot(analysis_context, *, persist_artifacts=False, lifecy
                     get_market_structure_backtest_history, symbol,
                     market_structure_history_start_ms,
                     market_structure_history_end_ms,
+                    listing_start_by_symbol.get(symbol) or None,
                 ): symbol
                 for symbol in missing_history_symbols
             }
@@ -8267,6 +8776,112 @@ def write_timeline_checkpoint(run_dir, timeline):
     )
 
 
+def write_market_structure_memory_research_artifact(
+    run_dir, timeline, *, lifecycle_history=None,
+):
+    """Persist one causal signal-time research row per lifecycle."""
+    research_items = []
+    seen_lifecycles = set()
+    lifecycle_records = (
+        lifecycle_history.get("signals", [])
+        if isinstance(lifecycle_history, dict) else []
+    )
+    for record in sorted(
+        (item for item in lifecycle_records if isinstance(item, dict)),
+        key=lambda item: (
+            int(item.get("signalTimeMs") or 0), str(item.get("signalId"))
+        ),
+    ):
+        initial_snapshot = record.get("initialSnapshot")
+        research = (
+            initial_snapshot.get("marketStructureResearch")
+            if isinstance(initial_snapshot, dict) else None
+        )
+        if not isinstance(research, dict):
+            continue
+        research_items.append({
+            "signalId": record.get("signalId"),
+            "symbol": record.get("symbol"),
+            "signalTimeMs": record.get("signalTimeMs"),
+            "signalPrice": record.get("signalPrice"),
+            "marketStructureResearch": research,
+        })
+    if not research_items:
+        for row in sorted(timeline, key=lambda value: value["effectiveTimeUtc"]):
+            items = (
+                row.get("lifecycleResults")
+                if isinstance(row.get("lifecycleResults"), list)
+                else row.get("matchedResults", [])
+            )
+            for position, item in enumerate(items):
+                if not isinstance(item, dict) or not isinstance(
+                    item.get("marketStructureResearch"), dict
+                ):
+                    continue
+                if item.get("signalId") is not None:
+                    lifecycle_key = ("SIGNAL", str(item["signalId"]))
+                else:
+                    lifecycle_key = (
+                        "OBSERVATION", row.get("effectiveTimeUtc"),
+                        item.get("symbol"), position,
+                    )
+                if lifecycle_key in seen_lifecycles:
+                    continue
+                seen_lifecycles.add(lifecycle_key)
+                research_items.append(item)
+    if not research_items:
+        return None
+    artifact_path = run_dir / "market_structure_memory_research.csv"
+    write_text_atomic(
+        artifact_path,
+        build_market_structure_memory_research_csv(research_items),
+    )
+    return artifact_path
+
+
+def write_market_structure_validation_artifacts(
+    run_dir, lifecycle_history, *, first_touch_results=(),
+    first_touch_source_error=None,
+):
+    """Persist fixed Stage-36 cohort tables when research lifecycles exist."""
+
+    validation = build_market_structure_validation(
+        lifecycle_history,
+        first_touch_results=first_touch_results,
+        first_touch_source_error=first_touch_source_error,
+    )
+    if validation is None:
+        return None
+    json_path = run_dir / "market_structure_validation.json"
+    macro_path = run_dir / "market_structure_macro_validation.csv"
+    role_path = run_dir / "market_structure_role_validation.csv"
+    hypothesis_path = run_dir / "market_structure_hypothesis_validation.csv"
+    write_json_file(json_path, validation)
+    write_text_atomic(
+        macro_path,
+        validation_csv(validation["macroRows"], MACRO_VALIDATION_COLUMNS),
+    )
+    write_text_atomic(
+        role_path,
+        validation_csv(validation["roleRows"], ROLE_VALIDATION_COLUMNS),
+    )
+    write_text_atomic(
+        hypothesis_path,
+        validation_csv(
+            validation["hypothesisRows"], HYPOTHESIS_VALIDATION_COLUMNS,
+        ),
+    )
+    return {
+        "json": json_path,
+        "macroCsv": macro_path,
+        "roleCsv": role_path,
+        "hypothesisCsv": hypothesis_path,
+        "researchLifecycleN": validation["researchLifecycleN"],
+        "downsideDefinitionStatus": validation["downsideDefinition"]["status"],
+        "firstTouchSourceStatus": validation["firstTouchSourceStatus"],
+    }
+
+
 def rebuild_batch_lifecycle(timeline):
     state, history = {}, {"signals": []}
     for row in sorted(timeline, key=lambda item: item["effectiveTimeUtc"]):
@@ -8424,6 +9039,31 @@ def batch_metadata(batch_context, run_dir, run_started, status, timeline,
         "schemaVersion": model_metadata.get("schemaVersion"),
         "marketStructureEngineVersion": model_metadata.get("marketStructureEngineVersion"),
         "marketStructureSchemaVersion": model_metadata.get("marketStructureSchemaVersion"),
+        "marketStructureResearchVersion": model_metadata.get(
+            "marketStructureResearchVersion"
+        ),
+        "marketStructureResearchConfigHash": model_metadata.get(
+            "marketStructureResearchConfigHash"
+        ),
+        "marketStructureResearchFeatureFlags": copy.deepcopy(
+            model_metadata.get("marketStructureResearchFeatureFlags")
+        ),
+        "historicalContextVersion": model_metadata.get("historicalContextVersion"),
+        "macroStructureMemoryVersion": model_metadata.get(
+            "macroStructureMemoryVersion"
+        ),
+        "roleLifecycleVersion": model_metadata.get("roleLifecycleVersion"),
+        "recentStructureLookbackDays": model_metadata.get(
+            "recentStructureLookbackDays"
+        ),
+        "macro1hMaxLookbackDays": model_metadata.get("macro1hMaxLookbackDays"),
+        "macro4hHistoryPolicy": model_metadata.get("macro4hHistoryPolicy"),
+        "historicalMinCoverageDays": model_metadata.get(
+            "historicalMinCoverageDays"
+        ),
+        "macroQualificationVersion": model_metadata.get(
+            "macroQualificationVersion"
+        ),
     })
     data["candidateVariantEngine"] = build_candidate_variant_manifest(
         data.get("modelMetadata", {}).get("configHash")
@@ -8790,6 +9430,53 @@ def run_batch_historical(
             run_dir = Path(resume_directory).resolve()
             assert_no_numbered_conflict_copies(run_dir)
             previous_metadata = load_json_file(run_dir / "run_metadata.json", {})
+            previous_research_hash = previous_metadata.get(
+                "modelMetadata", {}
+            ).get("marketStructureResearchConfigHash")
+            previous_research_version = previous_metadata.get(
+                "modelMetadata", {}
+            ).get("marketStructureResearchVersion")
+            previous_research_flags = previous_metadata.get(
+                "modelMetadata", {}
+            ).get("marketStructureResearchFeatureFlags")
+            previous_research_enabled = (
+                any(bool(value) for value in previous_research_flags.values())
+                if isinstance(previous_research_flags, dict)
+                else previous_research_hash is not None
+            )
+            research_resume_contract_active = bool(
+                MARKET_STRUCTURE_RESEARCH_CONFIG.any_enabled
+                or previous_research_enabled
+            )
+            current_research_hash = MARKET_STRUCTURE_RESEARCH_CONFIG.config_hash()
+            if (
+                previous_research_hash is None
+                and MARKET_STRUCTURE_RESEARCH_CONFIG.any_enabled
+            ):
+                raise ValueError(
+                    "Research metadata/hash içermeyen legacy run, "
+                    "MarketStructure research açıkken resume edilemez. "
+                    "Karışık telemetry cohort'u üretilemez."
+                )
+            if (
+                research_resume_contract_active
+                and previous_research_hash is not None
+                and previous_research_version != MARKET_STRUCTURE_RESEARCH_VERSION
+            ):
+                raise ValueError(
+                    "Resume MarketStructure research sürümü mevcut run ile "
+                    "uyuşmuyor. Farklı semantic version cohort'ları "
+                    "birleştirilemez."
+                )
+            if (
+                research_resume_contract_active
+                and previous_research_hash is not None
+                and previous_research_hash != current_research_hash
+            ):
+                raise ValueError(
+                    "Resume MarketStructure research config mevcut run ile "
+                    "uyuşmuyor. Karışık ON/OFF veya policy run üretilemez."
+                )
             if (
                 dataset_id is not None
                 and previous_metadata.get("datasetId") not in {None, dataset_id}
@@ -9167,6 +9854,11 @@ def run_batch_historical(
             write_pareto_artifacts(
                 run_dir, pareto_result, pareto_first_touch_results,
             )
+        # The lifecycle history is still empty/incomplete on a fresh batch at
+        # this point.  Build Stage-36 first-touch rows only after the scan has
+        # finished so newly discovered shadow lifecycles are included.
+        market_structure_first_touch_results = []
+        market_structure_first_touch_error = None
         existing_snapshot_records = read_snapshot_outcomes(
             run_dir / "snapshot_outcomes.jsonl"
         ) if resume_directory else []
@@ -9815,6 +10507,12 @@ def run_batch_historical(
                             profile_name=ACTIVE_PARALLEL_PROFILE_NAME,
                             point_index=None, stage="EVALUATION",
                         )
+                    if MARKET_STRUCTURE_RESEARCH_CONFIG.any_enabled:
+                        market_structure_first_touch_results = (
+                            build_pending_market_structure_first_touch_rows(
+                                history
+                            )
+                        )
                     snapshot_records_before_evaluation = copy.deepcopy(snapshot_records)
                     with evaluation_candle_cache_scope():
                         if enable_tp_sl:
@@ -9858,6 +10556,25 @@ def run_batch_historical(
                                 batch_context.server_time_ms,
                                 get_evaluation_candles,
                             )
+                        if market_structure_first_touch_results:
+                            try:
+                                with request_stage_scope(
+                                    "MARKET_STRUCTURE_RESEARCH_VALIDATION"
+                                ):
+                                    market_structure_first_touch_results = (
+                                        evaluate_first_touch_results(
+                                            market_structure_first_touch_results,
+                                            batch_context.server_time_ms,
+                                            get_evaluation_candles,
+                                        )
+                                    )
+                            except QuotaEmergencyError:
+                                raise
+                            except Exception as validation_error:
+                                market_structure_first_touch_error = (
+                                    f"{type(validation_error).__name__}: "
+                                    f"{validation_error}"
+                                )
                         outcome_evaluation_duration = time.perf_counter() - outcome_started
                     snapshot_evaluation_changed = snapshot_outcome_records_changed(
                         snapshot_records_before_evaluation, snapshot_records,
@@ -9958,6 +10675,66 @@ def run_batch_historical(
             "apiQuotaSummary": copy.deepcopy(quota_summary),
         })
         write_timeline_checkpoint(run_dir, timeline)
+        try:
+            research_artifact = write_market_structure_memory_research_artifact(
+                run_dir, timeline, lifecycle_history=history
+            )
+            metadata["marketStructureResearchArtifact"] = {
+                "status": "NOT_APPLICABLE" if research_artifact is None else "WRITTEN",
+                "path": None if research_artifact is None else research_artifact.name,
+            }
+        except Exception as research_export_error:
+            metadata["marketStructureResearchArtifact"] = {
+                "status": "ERROR_SHADOW_ONLY",
+                "path": None,
+                "error": (
+                    f"{type(research_export_error).__name__}: "
+                    f"{research_export_error}"
+                ),
+            }
+        try:
+            validation_artifacts = write_market_structure_validation_artifacts(
+                run_dir,
+                history,
+                first_touch_results=market_structure_first_touch_results,
+                first_touch_source_error=(
+                    market_structure_first_touch_error
+                ),
+            )
+            metadata["marketStructureValidationArtifacts"] = {
+                "status": (
+                    "NOT_APPLICABLE"
+                    if validation_artifacts is None else "WRITTEN"
+                ),
+                **(
+                    {}
+                    if validation_artifacts is None else {
+                        "json": validation_artifacts["json"].name,
+                        "macroCsv": validation_artifacts["macroCsv"].name,
+                        "roleCsv": validation_artifacts["roleCsv"].name,
+                        "hypothesisCsv": validation_artifacts[
+                            "hypothesisCsv"
+                        ].name,
+                        "researchLifecycleN": validation_artifacts[
+                            "researchLifecycleN"
+                        ],
+                        "downsideDefinitionStatus": validation_artifacts[
+                            "downsideDefinitionStatus"
+                        ],
+                        "firstTouchSourceStatus": validation_artifacts[
+                            "firstTouchSourceStatus"
+                        ],
+                    }
+                ),
+            }
+        except Exception as validation_export_error:
+            metadata["marketStructureValidationArtifacts"] = {
+                "status": "ERROR_SHADOW_ONLY",
+                "error": (
+                    f"{type(validation_export_error).__name__}: "
+                    f"{validation_export_error}"
+                ),
+            }
         if not interrupted and snapshot_evaluation_changed:
             write_snapshot_outcome_checkpoint(
                 run_dir, snapshot_records, run_metadata=metadata,
@@ -10089,6 +10866,11 @@ def run_batch_historical(
                                     symbol,
                                     market_structure_history_start_ms,
                                     requested_end_ms,
+                                    next((
+                                        int(item.get("onboardDate") or 0) or None
+                                        for item in futures_catalog
+                                        if item.get("symbol") == symbol
+                                    ), None),
                                 )
                             except QuotaEmergencyError:
                                 raise
@@ -10287,6 +11069,41 @@ def write_historical_run_artifacts(run_directory, analysis_context, scanned_at, 
         "historicalUniversePolicy": "CURRENT_CATALOG_FILTERED_BY_LISTING_DATES",
         "outcomePolicy": "FUTURE_DATA_USED_ONLY_AFTER_SIGNAL_GENERATION",
         "signalDirection": LONG, "status": "COMPLETED",
+        "marketStructureResearchVersion": MARKET_STRUCTURE_RESEARCH_VERSION,
+        "marketStructureResearchSemanticManifestHash": (
+            MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH
+        ),
+        "marketStructureResearchConfigHash": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.config_hash()
+        ),
+        "marketStructureResearchFeatureFlags": {
+            "HISTORICAL_STRUCTURE_CONTEXT_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.historical_structure_context_enabled
+            ),
+            "MACRO_STRUCTURE_MEMORY_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.macro_structure_memory_enabled
+            ),
+            "ROLE_LIFECYCLE_RESEARCH_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.role_lifecycle_research_enabled
+            ),
+            "SHADOW_DIRECTIONAL_V2_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.shadow_directional_v2_enabled
+            ),
+        },
+        "historicalContextVersion": HISTORICAL_CONTEXT_VERSION,
+        "macroStructureMemoryVersion": MACRO_STRUCTURE_MEMORY_VERSION,
+        "roleLifecycleVersion": ROLE_LIFECYCLE_VERSION,
+        "recentStructureLookbackDays": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.recent_structure_lookback_days
+        ),
+        "macro1hMaxLookbackDays": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.macro_1h_max_lookback_days
+        ),
+        "macro4hHistoryPolicy": MARKET_STRUCTURE_RESEARCH_CONFIG.macro_4h_history_policy,
+        "historicalMinCoverageDays": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG.historical_min_coverage_days
+        ),
+        "macroQualificationVersion": MACRO_QUALIFICATION_VERSION,
     }
     outcome_output = {
         "runId": run_id,
@@ -10305,6 +11122,38 @@ def write_historical_run_artifacts(run_directory, analysis_context, scanned_at, 
     write_json_file(run_directory / "run_metadata.json", metadata)
     write_json_file(run_directory / "scan_results.json", scan_output)
     write_json_file(run_directory / "outcome_results.json", outcome_output)
+    if any(isinstance(item.get("marketStructureResearch"), dict) for item in results):
+        signal_by_symbol = {
+            item.get("symbol"): item for item in signals
+            if isinstance(item, dict) and item.get("symbol") is not None
+        }
+        research_export_items = []
+        for item in results:
+            export_item = copy.deepcopy(item)
+            signal = signal_by_symbol.get(item.get("symbol"), {})
+            for field in ("signalId", "signalTimeMs", "signalTimeUtc"):
+                if export_item.get(field) is None and signal.get(field) is not None:
+                    export_item[field] = signal[field]
+            research_export_items.append(export_item)
+        try:
+            write_text_atomic(
+                run_directory / "market_structure_memory_research.csv",
+                build_market_structure_memory_research_csv(research_export_items),
+            )
+            metadata["marketStructureResearchArtifact"] = {
+                "status": "WRITTEN",
+                "path": "market_structure_memory_research.csv",
+            }
+        except Exception as research_export_error:
+            metadata["marketStructureResearchArtifact"] = {
+                "status": "ERROR_SHADOW_ONLY",
+                "path": None,
+                "error": (
+                    f"{type(research_export_error).__name__}: "
+                    f"{research_export_error}"
+                ),
+            }
+        write_json_file(run_directory / "run_metadata.json", metadata)
     if snapshot_outcomes is not None:
         write_snapshot_outcome_checkpoint(
             run_directory, snapshot_outcomes, run_metadata=metadata,
@@ -10776,8 +11625,22 @@ def main(argv=None):
             if analysis_context.mode == HISTORICAL_MODE
             else analysis_context.server_time_ms
         )
+        research_listing_start_by_symbol = {}
         if analysis_context.mode == HISTORICAL_MODE:
-            active_symbols = get_historical_symbols(analysis_context.effective_time_ms)
+            if MARKET_STRUCTURE_RESEARCH_CONFIG.extended_history_enabled:
+                research_catalog = get_exchange_symbols()
+                active_symbols = historical_symbols_from_catalog(
+                    research_catalog, analysis_context.effective_time_ms
+                )
+                research_listing_start_by_symbol = {
+                    str(item.get("symbol")): int(item.get("onboardDate") or 0)
+                    for item in research_catalog
+                    if item.get("symbol") and int(item.get("onboardDate") or 0) > 0
+                }
+            else:
+                active_symbols = get_historical_symbols(
+                    analysis_context.effective_time_ms
+                )
             all_tickers = []
             hourly_cache = {}
             failed_snapshot_symbols = 0
@@ -10798,7 +11661,16 @@ def main(argv=None):
                         all_tickers.append(ticker)
                         hourly_cache[symbol] = hourly_klines
         else:
-            active_symbols = get_active_symbols()
+            if MARKET_STRUCTURE_RESEARCH_CONFIG.extended_history_enabled:
+                research_catalog = get_exchange_symbols()
+                active_symbols = active_symbols_from_catalog(research_catalog)
+                research_listing_start_by_symbol = {
+                    str(item.get("symbol")): int(item.get("onboardDate") or 0)
+                    for item in research_catalog
+                    if item.get("symbol") and int(item.get("onboardDate") or 0) > 0
+                }
+            else:
+                active_symbols = get_active_symbols()
             all_tickers = get_all_tickers()
             hourly_cache = {}
             failed_snapshot_symbols = 0
@@ -10807,6 +11679,10 @@ def main(argv=None):
         return 1
     candidates = [ticker for ticker in all_tickers if ticker.get("symbol") in active_symbols
                   and float(ticker.get("quoteVolume", 0)) >= MIN_QUOTE_VOLUME_24H]
+    for ticker in candidates:
+        listing_start_ms = research_listing_start_by_symbol.get(ticker.get("symbol"))
+        if listing_start_ms is not None:
+            ticker["_marketStructureListingStartMs"] = int(listing_start_ms)
     candidates.sort(key=lambda item: float(item["quoteVolume"]), reverse=True)
     if analysis_context.mode == HISTORICAL_MODE:
         funding_rates = {}
@@ -10851,7 +11727,7 @@ def main(argv=None):
             executor.submit(analyze_symbol, ticker, funding_rates.get(ticker["symbol"]),
                             analysis_cutoff_time_ms, scanned_at, spot_symbols, funding_data_available,
                             spot_universe_available, analysis_context.mode == HISTORICAL_MODE,
-                            hourly_cache.get(ticker["symbol"])): ticker["symbol"] for ticker in candidates
+                            hourly_cache.get(ticker["symbol"]), None): ticker["symbol"] for ticker in candidates
         }
         for future in as_completed(futures):
             future_symbol = futures[future]

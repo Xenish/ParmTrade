@@ -35,7 +35,7 @@ from test_post_entry_stage0 import build_current_stage0_payload
 BASE_DIR = Path(__file__).resolve().parent
 ENTRY_TIME = 1_785_947_400_000
 LIFECYCLE_ID = "TESTUSDT-1785947400000"
-EXPECTED_STAGE0_HASH = "f1a1e910efa55b8b484ed0c944ee836d20e6b0de00ad2798c2ff0245d8df332c"
+EXPECTED_STAGE0_HASH = "323f52cc044c518e979a8dbafeae3b9f59fd88f8630f32f82485a5ee652b054c"
 # Stage 1 froze production bytes while its domain layer was being introduced.
 # Stage 2 intentionally refactors main.py behind an exact scanner-parity fixture, so
 # main.py byte identity is now owned by Stage-2 semantic parity rather than this

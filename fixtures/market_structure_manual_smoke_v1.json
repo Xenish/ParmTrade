@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "market-structure-manual-smoke-v1",
+  "decisionImpact": "SHADOW_ONLY",
+  "source": "BINANCE_FUTURES_READ_ONLY_CAUSAL_REPLAY",
+  "capturedAtUtc": "2026-08-13",
+  "examples": [
+    {
+      "stage32Case": "B_OLD_PRICE_COVERAGE_ONLY",
+      "symbol": "VELVETUSDT",
+      "signalTimeMs": 1786590000000,
+      "signalTimeUtc": "2026-08-13T03:00:00+00:00",
+      "entryPrice": 0.6895,
+      "structureCoverageState": "OLD_PRICE_COVERAGE_ONLY",
+      "classificationReasons": [
+        "RECENT_TP3_OBSTRUCTION_ZERO",
+        "OLDER_PRICE_COVERAGE_TO_TP3",
+        "NO_QUALIFIED_MACRO_REFERENCE_TO_TP3"
+      ],
+      "recentRawObstructionToTp3": 0,
+      "recentLocalAbsenceInterpretable": true,
+      "research30dRequestedRangeComplete": true,
+      "olderPriceCoverageToTp3": true,
+      "olderTradedBarCountToTp3": 19,
+      "olderDistinctTradingEpisodesToTp3": 5,
+      "qualifiedMacroReferenceExistsToTp3": false,
+      "macroReferenceAbsenceInterpretable": true,
+      "coverage": {
+        "15m": {"bars": 2880, "days": 30.0, "complete": true},
+        "1h": {"bars": 4320, "days": 180.0, "complete": true},
+        "4h": {"bars": 2362, "days": 393.6666666666667, "complete": true}
+      },
+      "historyExhaustiveFromListing": true,
+      "futureLeakageDetected": false,
+      "signalWindow15m": [
+        [1786582800000, 0.7315, 0.732, 0.6369, 0.6477],
+        [1786583700000, 0.6476, 0.6767, 0.6412, 0.6711],
+        [1786584600000, 0.6708, 0.6906, 0.6707, 0.6772],
+        [1786585500000, 0.6773, 0.6897, 0.6636, 0.6805],
+        [1786586400000, 0.6805, 0.7425, 0.6805, 0.7371],
+        [1786587300000, 0.7371, 0.75, 0.7262, 0.7437],
+        [1786588200000, 0.7436, 0.7459, 0.728, 0.7302],
+        [1786589100000, 0.7303, 0.7317, 0.6856, 0.6895]
+      ],
+      "signalWindowColumns": ["openTimeMs", "open", "high", "low", "close"]
+    },
+    {
+      "stage32Case": "C_EDGE_OF_KNOWN_HISTORY",
+      "symbol": "CAPUSDT",
+      "signalTimeMs": 1786324500000,
+      "signalTimeUtc": "2026-08-10T01:15:00+00:00",
+      "entryPrice": 0.04433,
+      "structureCoverageState": "EDGE_OF_KNOWN_HISTORY",
+      "classificationReasons": [
+        "ENTRY_WITHIN_OBSERVED_RANGE",
+        "TP3_ABOVE_OBSERVED_RANGE"
+      ],
+      "recentRawObstructionToTp3": 0,
+      "recentLocalAbsenceInterpretable": true,
+      "research30dRequestedRangeComplete": true,
+      "observedHistoryHighBeforeSignal": 0.04433,
+      "tp3Price": 0.0456599,
+      "entryAboveObservedHigh": false,
+      "tp3AboveObservedHigh": true,
+      "olderPriceCoverageToTp3": false,
+      "qualifiedMacroReferenceExistsToTp3": false,
+      "macroReferenceAbsenceInterpretable": true,
+      "coverage": {
+        "15m": {"bars": 2880, "days": 30.0, "complete": true},
+        "1h": {"bars": 1046, "days": 43.583333333333336, "complete": true},
+        "4h": {"bars": 262, "days": 43.666666666666664, "complete": true}
+      },
+      "historyExhaustiveFromListing": true,
+      "futureLeakageDetected": false,
+      "signalWindow15m": [
+        [1786317300000, 0.03928, 0.0395, 0.03904, 0.03946],
+        [1786318200000, 0.03945, 0.03964, 0.03911, 0.03918],
+        [1786319100000, 0.03918, 0.03959, 0.0391, 0.03956],
+        [1786320000000, 0.03956, 0.04084, 0.0394, 0.04079],
+        [1786320900000, 0.04079, 0.04193, 0.04049, 0.04161],
+        [1786321800000, 0.04159, 0.04433, 0.04124, 0.0425],
+        [1786322700000, 0.04252, 0.04425, 0.04183, 0.04298],
+        [1786323600000, 0.04299, 0.04444, 0.04256, 0.04433]
+      ],
+      "signalWindowColumns": ["openTimeMs", "open", "high", "low", "close"]
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "market-structure-memory-hypotheses-v0",
+  "status": "FROZEN_BEFORE_EXTENDED_BACKTEST",
+  "thresholdOptimizationAllowed": false,
+  "macroScoreAllowed": false,
+  "hypotheses": [
+    {
+      "id": "H-MS1",
+      "name": "Recent Void replication",
+      "cohort": "recentRawObstructionToTP3 == 0",
+      "question": "Does the cohort reproduce elevated DOWNSIDE risk?"
+    },
+    {
+      "id": "H-MS2",
+      "name": "Macro Re-entry",
+      "cohort": "recentRawObstructionToTP3 == 0 AND macroResistanceExistsToTP3 == true",
+      "question": "Is DOWNSIDE concentration higher?"
+    },
+    {
+      "id": "H-MS3",
+      "name": "Old Price Coverage Only",
+      "cohort": "recentRawObstructionToTP3 == 0 AND historicalPriceCoverageToTP3 == true AND qualifiedMacroResistanceToTP3 == false",
+      "question": "Is its effect different from H-MS2?"
+    },
+    {
+      "id": "H-MS4",
+      "name": "No structure in extended history",
+      "cohort": "recentRawObstructionToTP3 == 0 AND macroReferenceToTP3 == 0 AND searchedHistorySufficient == true",
+      "question": "Is the extended structural void genuinely risky?"
+    },
+    {
+      "id": "H-MS5-EDGE",
+      "name": "Edge of known history",
+      "cohort": "structureCoverageState == EDGE_OF_KNOWN_HISTORY",
+      "question": "Does an edge-of-known-history signal have a distinct effect?"
+    },
+    {
+      "id": "H-MS5-PRICE_DISCOVERY",
+      "name": "True price discovery",
+      "cohort": "structureCoverageState == TRUE_PRICE_DISCOVERY",
+      "question": "Does causally proven price discovery have a distinct effect?"
+    },
+    {
+      "id": "H-R1",
+      "name": "Fresh unproven",
+      "cohort": "FRESH_UNPROVEN",
+      "question": "Is it genuinely low-quality support?"
+    },
+    {
+      "id": "H-R2",
+      "name": "Historical new role unconfirmed",
+      "cohort": "HISTORICAL_LEVEL_NEW_ROLE_UNCONFIRMED",
+      "question": "Does it deserve the legacy hard rejection?"
+    },
+    {
+      "id": "H-R3",
+      "name": "New role retested",
+      "cohort": "HISTORICAL_LEVEL_NEW_ROLE_RETESTED",
+      "question": "Does it outperform the unconfirmed new-role class?"
+    },
+    {
+      "id": "H-R4",
+      "name": "New role confirmed",
+      "cohort": "HISTORICAL_LEVEL_NEW_ROLE_CONFIRMED",
+      "question": "Is it a real protection or continuation signal?"
+    },
+    {
+      "id": "H-R5",
+      "name": "Suppressed historical new role",
+      "cohort": "legacySuppressed == true AND historicalImportance IN [HIGH, KEY_LEVEL] AND recentRoleTransition == RESISTANCE_TO_SUPPORT",
+      "question": "Is the legacy-suppressed cohort actually poor?"
+    }
+  ]
+}

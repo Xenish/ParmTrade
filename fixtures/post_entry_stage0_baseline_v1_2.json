@@ -1,6 +1,6 @@
 {
   "fixtureVersion": "post-entry-stage0-v1.2",
-  "semanticHash": "f1a1e910efa55b8b484ed0c944ee836d20e6b0de00ad2798c2ff0245d8df332c",
+  "semanticHash": "323f52cc044c518e979a8dbafeae3b9f59fd88f8630f32f82485a5ee652b054c",
   "payload": {
     "versions": {
       "schemaVersion": "2.0",
@@ -15,11 +15,11 @@
       "candidateVariantEngineVersion": "1.1",
       "candidateVariantConfigHash": "d73e798afac9bcc84be938f8e5b584d8fd062337c8dd344bcfe24cf56109f92d",
       "mfePathVersion": "1.1",
-      "marketStructureIntegrationVersion": "2.2-shadow",
-      "marketStructureEngineVersion": "1.5.3",
-      "marketStructureSchemaVersion": "1.11",
+      "marketStructureIntegrationVersion": "2.6-shadow",
+      "marketStructureEngineVersion": "1.5.8",
+      "marketStructureSchemaVersion": "1.15",
       "marketStructureConfigHash": "ec482ba7fd3a4e55d7a147bc0b50439fd6ba43bda5d7e74d90001729a70d2208",
-      "configHash": "188e9bcd9a51b3e0ddbfcc18b974058a6e6dbc8047eb5cfa5f7154643c39b1f7"
+      "configHash": "28738efdf14bebc5fca287fc02e2481bf672f10b4312c73941e0015fc3db1c2d"
     },
     "scanner": {
       "matchedSymbols": [

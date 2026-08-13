@@ -1,0 +1,22 @@
+{
+  "manifestId": "MARKET_STRUCTURE_RESEARCH_V0_FREEZE",
+  "manifestVersion": "1.0",
+  "status": "FROZEN",
+  "decisionImpact": "SHADOW_ONLY",
+  "marketStructureResearchVersion": "0.9-shadow",
+  "historicalContextVersion": "0.9",
+  "macroStructureMemoryVersion": "0.8",
+  "roleLifecycleVersion": "0.7",
+  "semanticManifestHash": "f118bad2592aeb4e954615cbddc5926f1079ed4e3209ca8eb9a03f7070f7f3ad",
+  "frozenArtifacts": {
+    "MARKET_STRUCTURE_MEMORY_RESEARCH_V0_HYPOTHESES.json": "a74c6f2734910ef045fb937080a547a987114bf75442a2aa60403f5024906cee",
+    "fixtures/market_structure_manual_smoke_v1.json": "59c025d40301debf13798ea7168650ad79735e985b09918f37a8e0b53742843a",
+    "fixtures/market_structure_production_baseline_v1.json": "8933b3a8a512fb9f4b237404e25051839b666057eb7e914182c5ca79edd31ada"
+  },
+  "acceptance": {
+    "futureLeakageCount": 0,
+    "productionDifferenceCount": 0,
+    "determinismDifferenceCount": 0,
+    "manualSmokeFixtureStatus": "FROZEN_CAUSAL_REPLAY"
+  }
+}
