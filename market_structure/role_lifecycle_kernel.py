@@ -27,6 +27,10 @@ from typing import Any
 
 
 ROLE_LIFECYCLE_KERNEL_VERSION = "1.0.0-observe"
+GEOMETRIC_SUPPORT_SELECTOR_VERSION = (
+    "SIGNED_DOWNSIDE_SUPPORT_V3_PARAMETRIC_COUNT"
+)
+ROLE_EPISODE_ORIGIN_VERSION = "1.0-observe"
 ROLE_LIFECYCLE_STAGES = (
     "FRESH_UNPROVEN",
     "NEW_ROLE_UNCONFIRMED",
@@ -217,6 +221,61 @@ def _canonical_hash(value: Mapping[str, Any]) -> str:
 
 ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH = _canonical_hash(
     ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST
+)
+
+
+# Additive identities.  Neither manifest mutates the frozen lifecycle stage
+# predicates above; they version new provenance and selector eligibility only.
+ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST: dict[str, Any] = {
+    "schemaVersion": "role-episode-origin-semantic-v1",
+    "version": ROLE_EPISODE_ORIGIN_VERSION,
+    "decisionImpact": "SHADOW_ONLY",
+    "productionConsumersAllowed": False,
+    "baseLifecycleManifestHash": ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
+    "baseLifecycleStageMutation": False,
+    "values": ["FRESH_ORIGIN", "ROLE_FLIP", "RECLAIM", "CONTINUATION"],
+    "eventSelection": "LAST_CAUSAL_MAPPED_ROLE_EVENT_BY_FROZEN_ORDER",
+    "eventMapping": {
+        "SUPPORT_RECLAIM|RESISTANCE_RECLAIM": "RECLAIM",
+        "ROLE_FLIPPED_TO_SUPPORT|ROLE_FLIPPED_TO_RESISTANCE": "ROLE_FLIP",
+    },
+    "fallbackOrder": [
+        "SNAPSHOT_ROLE_DIFFERS_FROM_ORIGIN",
+        "FROZEN_FRESH_UNPROVEN_STAGE",
+        "CONTINUATION",
+    ],
+    "historicalRoleEpisodePredicate": (
+        "roleEpisodeOrigin IN {ROLE_FLIP,RECLAIM} OR "
+        "hasHistoricalInteraction == true"
+    ),
+}
+ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH = _canonical_hash(
+    ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST
+)
+
+GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST: dict[str, Any] = {
+    "schemaVersion": "geometric-support-selector-semantic-v3",
+    "version": GEOMETRIC_SUPPORT_SELECTOR_VERSION,
+    "decisionImpact": "SHADOW_ONLY",
+    "productionConsumersAllowed": False,
+    "availabilityPredicate": "availableAtAnalysis is true",
+    "unknownAvailability": "EXCLUDED_FAIL_CLOSED",
+    "futureAvailability": "EXCLUDED_FAIL_CLOSED",
+    "candidateCountField": "candidateCount",
+    "candidateCountBoundary": (
+        "0 <= signedDistancePct <= maxDistancePct"
+    ),
+    "geometryAndTieBreak": "UNCHANGED_FROM_SIGNED_DOWNSIDE_SUPPORT_V1",
+    "conflictDimensions": [
+        "roleLifecycleStage",
+        "roleResolutionState",
+        "contestationState",
+        "roleEpisodeOrigin",
+        "historicalRoleEpisode",
+    ],
+}
+GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH = _canonical_hash(
+    GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST
 )
 
 
@@ -585,6 +644,46 @@ def _broken_without_reclaim(events: Sequence[Mapping[str, Any]]) -> bool:
     )
 
 
+def _role_episode_origin(
+    transition: Mapping[str, Any],
+    historical: Mapping[str, Any],
+    *,
+    stage: str,
+) -> dict[str, Any]:
+    """Classify episode provenance without changing frozen stage semantics."""
+
+    transition_type = str(transition.get("roleTransitionType") or "")
+    if transition_type in {"SUPPORT_RECLAIM", "RESISTANCE_RECLAIM"}:
+        origin = "RECLAIM"
+        evidence = "EXPLICIT_CAUSAL_RECLAIM_EVENT"
+    elif transition_type in {
+        "ROLE_FLIPPED_TO_SUPPORT", "ROLE_FLIPPED_TO_RESISTANCE",
+    }:
+        origin = "ROLE_FLIP"
+        evidence = "EXPLICIT_CAUSAL_ROLE_FLIP_EVENT"
+    elif transition.get("currentRoleChanged") is True:
+        origin = "ROLE_FLIP"
+        evidence = "SNAPSHOT_ROLE_DIFFERS_FROM_ORIGIN"
+    elif stage == "FRESH_UNPROVEN":
+        origin = "FRESH_ORIGIN"
+        evidence = "FROZEN_FRESH_UNPROVEN_STAGE"
+    else:
+        origin = "CONTINUATION"
+        evidence = "ORIGINAL_ROLE_CONTINUATION"
+    return {
+        "roleEpisodeOrigin": origin,
+        "roleEpisodeOriginEvidence": evidence,
+        "historicalRoleEpisode": bool(
+            origin in {"ROLE_FLIP", "RECLAIM"}
+            or historical.get("hasHistoricalInteraction") is True
+        ),
+        "roleEpisodeOriginVersion": ROLE_EPISODE_ORIGIN_VERSION,
+        "roleEpisodeOriginSemanticManifestHash": (
+            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH
+        ),
+    }
+
+
 def _support_geometry(
     zone: Mapping[str, Any], entry_price: float, current_role: str | None,
 ) -> dict[str, Any]:
@@ -704,6 +803,9 @@ def evaluate_role_lifecycle(
             stage = "NEW_ROLE_UNCONFIRMED"
     else:
         stage = "ESTABLISHED_CURRENT_ROLE"
+    episode_origin = _role_episode_origin(
+        transition, historical, stage=stage
+    )
 
     contestation = (
         "HEAVILY_CONTESTED"
@@ -724,7 +826,18 @@ def evaluate_role_lifecycle(
     available_at = _time(explicit.get("availableAtMs"))
     if available_at is None:
         available_at = _time(zone.get("firstConfirmedAtMs"))
-    available_at_analysis = available_at is None or available_at <= analysis_time_ms
+    availability_timestamp_known = available_at is not None
+    available_at_analysis = bool(
+        availability_timestamp_known and available_at <= analysis_time_ms
+    )
+    availability_exclusion_reason = (
+        None
+        if available_at_analysis else (
+            "UNKNOWN_AVAILABLE_AT_TIMESTAMP"
+            if not availability_timestamp_known
+            else "FUTURE_AVAILABILITY"
+        )
+    )
     geometry = _support_geometry(zone, entry_price, current_role)
 
     return {
@@ -732,10 +845,21 @@ def evaluate_role_lifecycle(
         "semanticManifestHash": ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
         "zoneId": zone.get("zoneId"),
         "timeframe": zone.get("timeframe"),
+        **(
+            {"researchLevelSource": zone.get("researchLevelSource")}
+            if zone.get("researchLevelSource") is not None else {}
+        ),
+        **(
+            {"historicalRegistryVersion": zone.get("historicalRegistryVersion")}
+            if zone.get("historicalRegistryVersion") is not None else {}
+        ),
         "analysisTimeMs": analysis_time_ms,
         "availableAtMs": available_at,
+        "availabilityTimestampKnown": availability_timestamp_known,
         "availableAtAnalysis": available_at_analysis,
+        "availabilityExclusionReason": availability_exclusion_reason,
         **transition,
+        **episode_origin,
         "zoneState": zone.get("state"),
         "directionalState": zone.get("directionalState"),
         "directionalStateResolvedRole": directional_role,
@@ -788,9 +912,23 @@ def select_nearest_geometric_support(
     maximum = _number(max_distance_pct)
     if maximum is None or maximum < 0:
         raise ValueError("max_distance_pct must be finite and non-negative")
+    level_values = [dict(item) for item in levels if isinstance(item, Mapping)]
+    unknown_availability = [
+        item for item in level_values
+        if item.get("availableAtAnalysis") is not True
+        and (
+            item.get("availabilityTimestampKnown") is False
+            or item.get("availableAtAnalysis") is None
+        )
+    ]
+    future_availability = [
+        item for item in level_values
+        if item.get("availableAtAnalysis") is False
+        and item.get("availabilityTimestampKnown") is not False
+    ]
     candidates = [
-        dict(item) for item in levels
-        if item.get("availableAtAnalysis") is not False
+        item for item in level_values
+        if item.get("availableAtAnalysis") is True
         and item.get("currentRole") == "SUPPORT"
         and isinstance(item.get("geometry"), Mapping)
         and item["geometry"].get("geometryValid") is True
@@ -810,7 +948,8 @@ def select_nearest_geometric_support(
     conflict_reasons: list[str] = []
     if selected is not None and alternate is not None:
         for field in (
-            "roleLifecycleStage", "roleResolutionState", "contestationState"
+            "roleLifecycleStage", "roleResolutionState", "contestationState",
+            "roleEpisodeOrigin", "historicalRoleEpisode",
         ):
             if selected.get(field) != alternate.get(field):
                 conflict_reasons.append(field)
@@ -830,9 +969,35 @@ def select_nearest_geometric_support(
         return {
             "zoneId": item.get("zoneId"),
             "timeframe": item.get("timeframe"),
+            **(
+                {"researchLevelSource": item.get("researchLevelSource")}
+                if item.get("researchLevelSource") is not None else {}
+            ),
+            **(
+                {
+                    "historicalRegistryVersion": item.get(
+                        "historicalRegistryVersion"
+                    )
+                }
+                if item.get("historicalRegistryVersion") is not None else {}
+            ),
             "signedDistancePct": geometry.get("signedDistancePct"),
             "distancePct": geometry.get("distancePct"),
             "insideZone": geometry.get("insideZone"),
+            "availableAtMs": item.get("availableAtMs"),
+            "availabilityTimestampKnown": item.get(
+                "availabilityTimestampKnown"
+            ),
+            "availableAtAnalysis": item.get("availableAtAnalysis"),
+            "roleEpisodeOrigin": item.get("roleEpisodeOrigin"),
+            "roleEpisodeOriginEvidence": item.get(
+                "roleEpisodeOriginEvidence"
+            ),
+            "historicalRoleEpisode": item.get("historicalRoleEpisode"),
+            "roleEpisodeOriginVersion": item.get("roleEpisodeOriginVersion"),
+            "roleEpisodeOriginSemanticManifestHash": item.get(
+                "roleEpisodeOriginSemanticManifestHash"
+            ),
             "roleLifecycleStage": item.get("roleLifecycleStage"),
             "contestationState": item.get("contestationState"),
             "roleResolutionState": item.get("roleResolutionState"),
@@ -844,7 +1009,11 @@ def select_nearest_geometric_support(
     tf15 = compact(by_timeframe["15m"])
     tf1h = compact(by_timeframe["1h"])
     return {
-        "selectorVersion": "SIGNED_DOWNSIDE_SUPPORT_V1",
+        "selectorVersion": GEOMETRIC_SUPPORT_SELECTOR_VERSION,
+        "selectorSemanticManifestHash": (
+            GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH
+        ),
+        "availabilityPredicate": "availableAtAnalysis is true",
         "maxDistancePct": maximum,
         "selectedSupport": selected_compact,
         "selectedSupportId": (
@@ -854,7 +1023,17 @@ def select_nearest_geometric_support(
             None if selected_compact is None
             else selected_compact["roleLifecycleStage"]
         ),
-        "supportCandidateCountWithin3Pct": len(candidates),
+        "candidateCount": len(candidates),
+        "unknownAvailabilityExcludedCount": len(unknown_availability),
+        "unknownAvailabilityExcludedZoneIds": sorted(
+            str(item.get("zoneId")) for item in unknown_availability
+            if item.get("zoneId") is not None
+        ),
+        "futureAvailabilityExcludedCount": len(future_availability),
+        "futureAvailabilityExcludedZoneIds": sorted(
+            str(item.get("zoneId")) for item in future_availability
+            if item.get("zoneId") is not None
+        ),
         "alternateNearestSupport": alternate_compact,
         "alternateNearestSupportId": (
             None if alternate_compact is None else alternate_compact["zoneId"]
@@ -979,11 +1158,17 @@ class RoleLifecycleKernel:
 
 __all__ = [
     "CONTESTATION_STATES",
+    "GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST",
+    "GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH",
+    "GEOMETRIC_SUPPORT_SELECTOR_VERSION",
     "ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST",
     "ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH",
     "ROLE_LIFECYCLE_KERNEL_VERSION",
     "ROLE_LIFECYCLE_STAGES",
     "ROLE_RESOLUTION_STATES",
+    "ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST",
+    "ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH",
+    "ROLE_EPISODE_ORIGIN_VERSION",
     "RoleLifecycleKernel",
     "directional_state_resolves_to_role",
     "evaluate_role_lifecycle",

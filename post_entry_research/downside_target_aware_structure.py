@@ -9,12 +9,22 @@ import copy
 import math
 from typing import Mapping
 
+from market_structure.role_lifecycle_kernel import (
+    GEOMETRIC_SUPPORT_SELECTOR_VERSION,
+    ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
+    ROLE_LIFECYCLE_KERNEL_VERSION,
+    evaluate_snapshot_role_lifecycle,
+    select_nearest_geometric_support,
+)
 from market_structure_projection import resolve_entity_list
 from .market_structure_temporal import is_market_structure_temporal_key
 
 
-DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION = "1.0-research"
+DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION = "1.2-research"
+PRE_TARGET_SCOPED_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION = "1.1-research"
+LEGACY_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION = "1.0-research"
 DOWNSIDE_TARGET_AWARE_STRUCTURE_BASIS = "ENTRY_PRICE"
+DOWNSIDE_SUPPORT_SELECTOR_MAX_DISTANCE_PCT = 3.0
 DOWNSIDE_TARGET_PCTS = (1, 2, 3, 5)
 DOWNSIDE_TARGET_LABELS = tuple(f"minus{value}pct" for value in DOWNSIDE_TARGET_PCTS)
 
@@ -39,6 +49,10 @@ _SELL_SIDE_LIQUIDITY_LEVEL_KEYS = frozenset({
 _FIRST_DOWNSIDE_LEVEL_KEYS = frozenset({
     "type", "id", "timeframe", "distancePct", "distanceAtr", "state",
     "structuralImportance", "structuralRelevance",
+})
+_SUPPORT_SELECTOR_AUDIT_KEYS = frozenset({
+    "kernelVersion", "semanticManifestHash", "selectorVersion",
+    "maxDistancePct", "selectedSupportId", "candidateZoneIdsInOrder",
 })
 
 
@@ -108,7 +122,7 @@ def _resolved(namespace, selector, *, all_key: str, id_key: str):
 
 def _support_levels(
     raw: Mapping, *, entry_price: float, target_price: float,
-    analysis_time_ms: int,
+    analysis_time_ms: int, selector_rank: Mapping[str, int],
 ):
     levels = []
     timeframes = raw.get("timeframes")
@@ -122,15 +136,24 @@ def _support_levels(
         sr = tf.get("supportResistance")
         if not isinstance(sr, Mapping):
             continue
-        semantic = sr.get("semantic") if isinstance(sr.get("semantic"), Mapping) else {}
-        selector = semantic.get("directionalSupports", sr.get("directionalSupports"))
         seen = set()
-        for zone in _resolved(sr, selector or [], all_key="zones", id_key="zoneId"):
+        for zone in _resolved(
+            sr, sr.get("zones") or [], all_key="zones", id_key="zoneId"
+        ):
             zone_id = zone.get("zoneId")
             low, high = _positive(zone.get("low")), _positive(zone.get("high"))
-            if not isinstance(zone_id, str) or not zone_id or low is None or high is None:
+            if (
+                not isinstance(zone_id, str)
+                or not zone_id
+                or low is None
+                or high is None
+            ):
                 continue
-            if zone_id in seen or not (low < entry_price and high >= target_price):
+            if (
+                zone_id not in selector_rank
+                or zone_id in seen
+                or not (low <= entry_price and high >= target_price)
+            ):
                 continue
             _assert_causal_entity(
                 zone,
@@ -162,11 +185,35 @@ def _support_levels(
             })
     return sorted(
         levels,
-        key=lambda item: (
-            item["distancePct"], 0 if item["timeframe"] == "15m" else 1,
-            item["zoneId"],
-        ),
+        key=lambda item: selector_rank[item["zoneId"]],
     )
+
+
+def _geometric_support_selector(
+    raw: Mapping, *, entry_price: float, analysis_time_ms: int,
+):
+    """Resolve the nearest-support audit and reusable causal kernel levels."""
+
+    lifecycle = evaluate_snapshot_role_lifecycle(
+        raw,
+        analysis_time_ms=analysis_time_ms,
+        entry_price=entry_price,
+        max_distance_pct=DOWNSIDE_SUPPORT_SELECTOR_MAX_DISTANCE_PCT,
+    )
+    selector = lifecycle["selector"]
+    return _support_selector_audit(lifecycle, selector), lifecycle["levels"]
+
+
+def _support_selector_audit(lifecycle: Mapping, selector: Mapping):
+    candidate_ids = selector["candidateZoneIdsInOrder"]
+    return {
+        "kernelVersion": lifecycle["kernelVersion"],
+        "semanticManifestHash": lifecycle["semanticManifestHash"],
+        "selectorVersion": selector["selectorVersion"],
+        "maxDistancePct": selector["maxDistancePct"],
+        "selectedSupportId": selector["selectedSupportId"],
+        "candidateZoneIdsInOrder": list(candidate_ids),
+    }
 
 
 def _bullish_fvg_levels(
@@ -426,12 +473,34 @@ def build_downside_target_aware_structure(
                 "MarketStructure historyCoverageThroughMs analysisTimeMs sonrasında olamaz."
             )
 
+    support_selector, kernel_levels = _geometric_support_selector(
+        raw, entry_price=entry, analysis_time_ms=analysis_time_ms
+    )
     targets = {}
     for target_pct in DOWNSIDE_TARGET_PCTS:
         target_price = entry * (1.0 - target_pct / 100.0)
+        corridor_selector = select_nearest_geometric_support(
+            kernel_levels, max_distance_pct=float(target_pct)
+        )
+        support_corridor_selector = _support_selector_audit(
+            {
+                "kernelVersion": support_selector["kernelVersion"],
+                "semanticManifestHash": support_selector[
+                    "semanticManifestHash"
+                ],
+            },
+            corridor_selector,
+        )
+        support_selector_rank = {
+            zone_id: index
+            for index, zone_id in enumerate(
+                support_corridor_selector["candidateZoneIdsInOrder"]
+            )
+        }
         supports = _support_levels(
             raw, entry_price=entry, target_price=target_price,
             analysis_time_ms=analysis_time_ms,
+            selector_rank=support_selector_rank,
         )
         bullish_fvgs = _bullish_fvg_levels(
             raw, entry_price=entry, target_price=target_price,
@@ -444,6 +513,7 @@ def build_downside_target_aware_structure(
         targets[f"minus{target_pct}pct"] = {
             "targetPct": -float(target_pct),
             "targetPrice": target_price,
+            "supportCorridorSelector": support_corridor_selector,
             "support": _family(supports),
             "bullishFvg": _family(bullish_fvgs),
             "sellSideLiquidity": _family(sell_side_liquidity),
@@ -459,6 +529,7 @@ def build_downside_target_aware_structure(
         "basis": DOWNSIDE_TARGET_AWARE_STRUCTURE_BASIS,
         "direction": direction,
         "entryPrice": entry,
+        "supportSelector": support_selector,
         "targets": targets,
     }
     validate_downside_target_aware_structure(
@@ -515,7 +586,7 @@ def _validate_family(value, path, *, entry_price, target_price, kind):
         if kind == "SUPPORT":
             low = _validate_number(item.get("low"), f"{item_path}.low", positive=True)
             high = _validate_number(item.get("high"), f"{item_path}.high", positive=True)
-            if low > high or not (low < entry_price and high >= target_price):
+            if low > high or not (low <= entry_price and high >= target_price):
                 raise ValueError(f"{item_path} target corridor dışında.")
             expected_distance = max(0.0, entry_price - high) / entry_price * 100.0
             for field in ("validatedLow", "validatedHigh"):
@@ -633,16 +704,64 @@ def _validate_family(value, path, *, entry_price, target_price, kind):
             raise ValueError(f"{path}.{field} levels ile uyuşmuyor.")
 
 
+def _validate_support_selector_audit(
+    selector, path: str, *, expected_max_distance_pct: float,
+) -> list[str]:
+    if (
+        not isinstance(selector, Mapping)
+        or set(selector) != _SUPPORT_SELECTOR_AUDIT_KEYS
+    ):
+        raise ValueError(f"{path} contract bozuk.")
+    if selector.get("kernelVersion") != ROLE_LIFECYCLE_KERNEL_VERSION:
+        raise ValueError(f"{path}.kernelVersion uyuşmuyor.")
+    if (
+        selector.get("semanticManifestHash")
+        != ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH
+    ):
+        raise ValueError(f"{path}.semanticManifestHash uyuşmuyor.")
+    if selector.get("selectorVersion") != GEOMETRIC_SUPPORT_SELECTOR_VERSION:
+        raise ValueError(f"{path}.selectorVersion uyuşmuyor.")
+    maximum = _validate_number(
+        selector.get("maxDistancePct"),
+        f"{path}.maxDistancePct",
+        non_negative=True,
+    )
+    if maximum != expected_max_distance_pct:
+        raise ValueError(f"{path}.maxDistancePct uyuşmuyor.")
+    ordered_ids = selector.get("candidateZoneIdsInOrder")
+    if (
+        not isinstance(ordered_ids, list)
+        or any(not isinstance(item, str) or not item for item in ordered_ids)
+        or len(set(ordered_ids)) != len(ordered_ids)
+    ):
+        raise ValueError(f"{path}.candidateZoneIdsInOrder bozuk.")
+    selected_id = selector.get("selectedSupportId")
+    expected_selected = ordered_ids[0] if ordered_ids else None
+    if selected_id != expected_selected:
+        raise ValueError(f"{path}.selectedSupportId bozuk.")
+    return ordered_ids
+
+
 def validate_downside_target_aware_structure(
     value: Mapping, *, entry_price: float | None = None,
     direction: str | None = None,
 ) -> None:
-    if not isinstance(value, Mapping) or set(value) != {
-        "version", "basis", "direction", "entryPrice", "targets",
-    }:
+    if not isinstance(value, Mapping):
         raise ValueError("downsideTargetAwareStructure top-level contract bozuk.")
-    if value.get("version") != DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION:
+    version = value.get("version")
+    if version not in {
+        DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION,
+        PRE_TARGET_SCOPED_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION,
+        LEGACY_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION,
+    }:
         raise ValueError("downsideTargetAwareStructure version uyuşmuyor.")
+    legacy = version == LEGACY_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION
+    target_scoped = version == DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION
+    expected_keys = {"version", "basis", "direction", "entryPrice", "targets"}
+    if not legacy:
+        expected_keys.add("supportSelector")
+    if set(value) != expected_keys:
+        raise ValueError("downsideTargetAwareStructure top-level contract bozuk.")
     if value.get("basis") != DOWNSIDE_TARGET_AWARE_STRUCTURE_BASIS:
         raise ValueError("downsideTargetAwareStructure basis uyuşmuyor.")
     if value.get("direction") != "LONG":
@@ -656,11 +775,22 @@ def validate_downside_target_aware_structure(
         raise ValueError("downsideTargetAwareStructure entryPrice snapshot ile uyuşmuyor.")
     if direction is not None and value.get("direction") != direction:
         raise ValueError("downsideTargetAwareStructure direction snapshot ile uyuşmuyor.")
+    candidate_ids: set[str] | None = None
+    if not legacy:
+        ordered_ids = _validate_support_selector_audit(
+            value.get("supportSelector"),
+            "downsideTargetAwareStructure.supportSelector",
+            expected_max_distance_pct=(
+                DOWNSIDE_SUPPORT_SELECTOR_MAX_DISTANCE_PCT
+            ),
+        )
+        candidate_ids = set(ordered_ids)
     targets = value.get("targets")
     if not isinstance(targets, Mapping) or tuple(targets) != DOWNSIDE_TARGET_LABELS:
         raise ValueError("downsideTargetAwareStructure targets contract/order bozuk.")
 
     previous = {"support": {}, "bullishFvg": {}, "sellSideLiquidity": {}}
+    previous_corridor_candidate_ids: list[str] = []
     id_keys = {
         "support": "zoneId",
         "bullishFvg": "imbalanceId",
@@ -674,11 +804,14 @@ def validate_downside_target_aware_structure(
     for target_pct, label in zip(DOWNSIDE_TARGET_PCTS, DOWNSIDE_TARGET_LABELS):
         target = targets[label]
         path = f"downsideTargetAwareStructure.targets.{label}"
-        if not isinstance(target, Mapping) or set(target) != {
+        expected_target_keys = {
             "targetPct", "targetPrice", "support", "bullishFvg",
             "sellSideLiquidity", "firstDownsideLevel",
             "rawDownsideStructureCount",
-        }:
+        }
+        if target_scoped:
+            expected_target_keys.add("supportCorridorSelector")
+        if not isinstance(target, Mapping) or set(target) != expected_target_keys:
             raise ValueError(f"{path} contract bozuk.")
         persisted_pct = _validate_number(target.get("targetPct"), f"{path}.targetPct")
         if persisted_pct != -float(target_pct):
@@ -689,6 +822,22 @@ def validate_downside_target_aware_structure(
         expected_price = entry * (1.0 - target_pct / 100.0)
         if not math.isclose(target_price, expected_price, rel_tol=0.0, abs_tol=1e-12):
             raise ValueError(f"{path}.targetPrice entry ile uyuşmuyor.")
+
+        corridor_candidate_ids: list[str] | None = None
+        if target_scoped:
+            corridor_candidate_ids = _validate_support_selector_audit(
+                target.get("supportCorridorSelector"),
+                f"{path}.supportCorridorSelector",
+                expected_max_distance_pct=float(target_pct),
+            )
+            if (
+                corridor_candidate_ids[:len(previous_corridor_candidate_ids)]
+                != previous_corridor_candidate_ids
+            ):
+                raise ValueError(
+                    f"{path}.supportCorridorSelector önceki target evrenini "
+                    "kaybedemez veya yeniden sıralayamaz."
+                )
 
         current = {}
         for family, kind in kinds.items():
@@ -701,6 +850,19 @@ def validate_downside_target_aware_structure(
                 (item["timeframe"], item[id_key]): item
                 for item in target[family]["levels"]
             }
+            if family == "support" and target_scoped:
+                persisted_support_ids = [
+                    item["zoneId"] for item in target[family]["levels"]
+                ]
+                if persisted_support_ids != corridor_candidate_ids:
+                    raise ValueError(
+                        f"{path}.support target-scoped selector ile uyuşmuyor."
+                    )
+            elif family == "support" and candidate_ids is not None:
+                if any(identity[1] not in candidate_ids for identity in current[family]):
+                    raise ValueError(
+                        f"{path}.support canonical selector dışında seviye içeriyor."
+                    )
             if not set(previous[family]).issubset(current[family]):
                 raise ValueError(f"{path}.{family} önceki target seviyelerini kaybedemez.")
             for identity, prior in previous[family].items():
@@ -727,3 +889,5 @@ def validate_downside_target_aware_structure(
         if first != expected_first:
             raise ValueError(f"{path}.firstDownsideLevel levels ile uyuşmuyor.")
         previous = current
+        if corridor_candidate_ids is not None:
+            previous_corridor_candidate_ids = corridor_candidate_ids

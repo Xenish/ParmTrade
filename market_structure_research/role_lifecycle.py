@@ -11,6 +11,7 @@ from .models import (
     RoleLifecycleClass,
     RoleTransitionType,
 )
+from .semantic_manifest import KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH
 
 
 MINUTE_MS = 60_000
@@ -492,6 +493,39 @@ def _shadow_directional(
     return True, DirectionalConfidence.HIGH if reacted else DirectionalConfidence.MEDIUM
 
 
+def _kernel_directional(
+    kernel: Mapping[str, Any],
+) -> tuple[bool, DirectionalConfidence]:
+    """Apply the frozen shadow confidence scale to shared-kernel semantics.
+
+    This is deliberately a parallel classifier.  It must never overwrite the
+    V0 ``roleLifecycleClass``-based Shadow V2 result.
+    """
+
+    stage = kernel.get("roleLifecycleStage")
+    contestation = kernel.get("contestationState")
+    if stage == "FAILED_CURRENT_ROLE":
+        return False, DirectionalConfidence.NONE
+    if contestation == "HEAVILY_CONTESTED":
+        return False, DirectionalConfidence.LOW
+    if stage == "FRESH_UNPROVEN":
+        return False, DirectionalConfidence.LOW
+    if stage == "NEW_ROLE_UNCONFIRMED":
+        return True, DirectionalConfidence.LOW
+    if stage == "NEW_ROLE_RETESTED":
+        return True, DirectionalConfidence.MEDIUM
+    if stage == "NEW_ROLE_CONFIRMED":
+        return True, DirectionalConfidence.HIGH
+    if stage == "ESTABLISHED_CURRENT_ROLE":
+        return (
+            True,
+            DirectionalConfidence.HIGH
+            if kernel.get("currentRoleReacted") is True
+            else DirectionalConfidence.MEDIUM,
+        )
+    return False, DirectionalConfidence.NONE
+
+
 def build_level_role_lifecycle(
     zone: Mapping[str, Any], *, analysis_time_ms: int, entry_price: float,
     legacy_telemetry: Mapping[str, Any] | None = None,
@@ -546,6 +580,11 @@ def build_level_role_lifecycle(
     )
     shadow_eligible, confidence = _shadow_directional(
         classification, reacted=bool(counters["currentRoleReacted"])
+    )
+    kernel_eligible, kernel_confidence = _kernel_directional(shared_kernel)
+    kernel_support_stage = (
+        shared_kernel.get("roleLifecycleStage")
+        if shared_kernel.get("currentRole") == "SUPPORT" else None
     )
     origin_time = _explicit_timestamp(explicit_timestamps, zone, "originTimeMs")
     available_at = _explicit_timestamp(
@@ -611,6 +650,8 @@ def build_level_role_lifecycle(
     return {
         "zoneId": zone.get("zoneId"),
         "timeframe": zone.get("timeframe"),
+        "researchLevelSource": zone.get("researchLevelSource"),
+        "historicalRegistryVersion": zone.get("historicalRegistryVersion"),
         "price": zone.get("center"),
         "zoneLow": zone.get("low"),
         "zoneHigh": zone.get("high"),
@@ -618,6 +659,13 @@ def build_level_role_lifecycle(
         "distanceAtr": distance_atr,
         "originTimeMs": origin_time,
         "availableAtMs": available_at,
+        "availabilityTimestampKnown": shared_kernel.get(
+            "availabilityTimestampKnown"
+        ),
+        "availableAtAnalysis": shared_kernel.get("availableAtAnalysis"),
+        "availabilityExclusionReason": shared_kernel.get(
+            "availabilityExclusionReason"
+        ),
         "validatedAtMs": validated_at,
         "currentRoleSinceMs": role_since,
         "lastRoleFlipAtMs": last_flip,
@@ -696,6 +744,29 @@ def build_level_role_lifecycle(
         # serialized legacy counters.  Consumers that need the new semantics
         # read this namespaced payload (or the three additive state fields).
         "kernelRoleTransitionType": shared_kernel.get("roleTransitionType"),
+        "roleEpisodeOrigin": shared_kernel.get("roleEpisodeOrigin"),
+        "roleEpisodeOriginEvidence": shared_kernel.get(
+            "roleEpisodeOriginEvidence"
+        ),
+        "historicalRoleEpisode": shared_kernel.get(
+            "historicalRoleEpisode"
+        ),
+        "roleEpisodeOriginVersion": shared_kernel.get(
+            "roleEpisodeOriginVersion"
+        ),
+        "roleEpisodeOriginSemanticManifestHash": shared_kernel.get(
+            "roleEpisodeOriginSemanticManifestHash"
+        ),
+        "kernelDirectionalEligible": kernel_eligible,
+        "kernelDirectionalConfidence": kernel_confidence.value,
+        "kernelDirectionalSemanticManifestHash": (
+            KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH
+        ),
+        "kernelSupportLifecycleStage": kernel_support_stage,
+        "kernelRoleResolutionState": shared_kernel.get(
+            "roleResolutionState"
+        ),
+        "kernelContestationState": shared_kernel.get("contestationState"),
         "signedDistancePct": shared_kernel.get("geometry", {}).get(
             "signedDistancePct"
         ),
@@ -726,6 +797,7 @@ def build_role_lifecycle_context(
     shared_kernel_result: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     levels: list[dict[str, Any]] = []
+    availability_audit_levels: list[dict[str, Any]] = []
     shared_levels = {
         (str(item.get("timeframe")), str(item.get("zoneId"))): item
         for item in (
@@ -753,17 +825,56 @@ def build_role_lifecycle_context(
         }
         for zone in sr.get("zones", []):
             if isinstance(zone, Mapping):
+                zone_id = str(zone.get("zoneId"))
+                explicit = (zone_timestamps_by_id or {}).get(zone_id, {})
+                kernel_evaluation = shared_levels.get((timeframe, zone_id))
+                if not isinstance(kernel_evaluation, Mapping):
+                    kernel_evaluation = RoleLifecycleKernel.evaluate(
+                        zone,
+                        analysis_time_ms=analysis_time_ms,
+                        entry_price=entry_price,
+                        explicit_timestamps=explicit,
+                    )
+                current_role, _, _, _ = _role_transition(zone, explicit)
+                geometry_eligible, _, _ = _geometry(
+                    zone,
+                    entry_price=entry_price,
+                    current_role=current_role,
+                )
+                legacy_telemetry = telemetry_by_zone.get(zone.get("zoneId"))
+                if (
+                    isinstance(legacy_telemetry, Mapping)
+                    and isinstance(
+                        legacy_telemetry.get("geometricEligible"), bool
+                    )
+                ):
+                    geometry_eligible = legacy_telemetry["geometricEligible"]
+                availability_audit_levels.append({
+                    "zoneId": zone.get("zoneId"),
+                    "currentRole": current_role,
+                    "geometryEligible": geometry_eligible,
+                    "availabilityTimestampKnown": kernel_evaluation.get(
+                        "availabilityTimestampKnown"
+                    ),
+                    "availableAtAnalysis": kernel_evaluation.get(
+                        "availableAtAnalysis"
+                    ),
+                })
+                # A not-yet-available zone is retained in the shared-kernel
+                # exclusion audit but must not enter the lifecycle level
+                # payload or its nearest/suppressed projections.
+                if (
+                    kernel_evaluation.get("availabilityTimestampKnown") is True
+                    and kernel_evaluation.get("availableAtAnalysis") is False
+                ):
+                    continue
                 levels.append(build_level_role_lifecycle(
                     zone,
                     analysis_time_ms=analysis_time_ms,
                     entry_price=entry_price,
-                    legacy_telemetry=telemetry_by_zone.get(zone.get("zoneId")),
-                    explicit_timestamps=(zone_timestamps_by_id or {}).get(
-                        str(zone.get("zoneId")), {}
-                    ),
-                    kernel_evaluation=shared_levels.get(
-                        (timeframe, str(zone.get("zoneId")))
-                    ),
+                    legacy_telemetry=legacy_telemetry,
+                    explicit_timestamps=explicit,
+                    kernel_evaluation=kernel_evaluation,
                 ))
         for side in ("Support", "Resistance"):
             value = sr.get(f"nearestDirectional{side}")
@@ -792,11 +903,15 @@ def build_role_lifecycle_context(
 
     geometric_supports = [
         item for item in levels
-        if item["currentRole"] == "SUPPORT" and item["geometryEligible"]
+        if item["currentRole"] == "SUPPORT"
+        and item["geometryEligible"]
+        and item.get("availableAtAnalysis") is True
     ]
     geometric_resistances = [
         item for item in levels
-        if item["currentRole"] == "RESISTANCE" and item["geometryEligible"]
+        if item["currentRole"] == "RESISTANCE"
+        and item["geometryEligible"]
+        and item.get("availableAtAnalysis") is True
     ]
     suppressed_supports = sorted(
         (
@@ -841,6 +956,36 @@ def build_role_lifecycle_context(
         for item in levels
         if not item.get("explicitTimestampComplete")
     )
+    unknown_support_availability_zone_ids = sorted(
+        str(item.get("zoneId"))
+        for item in availability_audit_levels
+        if item.get("currentRole") == "SUPPORT"
+        and item.get("geometryEligible") is True
+        and item.get("availabilityTimestampKnown") is False
+    )
+    future_support_availability_zone_ids = sorted(
+        str(item.get("zoneId"))
+        for item in availability_audit_levels
+        if item.get("currentRole") == "SUPPORT"
+        and item.get("geometryEligible") is True
+        and item.get("availabilityTimestampKnown") is True
+        and item.get("availableAtAnalysis") is False
+    )
+    unknown_resistance_availability_zone_ids = sorted(
+        str(item.get("zoneId"))
+        for item in availability_audit_levels
+        if item.get("currentRole") == "RESISTANCE"
+        and item.get("geometryEligible") is True
+        and item.get("availabilityTimestampKnown") is False
+    )
+    future_resistance_availability_zone_ids = sorted(
+        str(item.get("zoneId"))
+        for item in availability_audit_levels
+        if item.get("currentRole") == "RESISTANCE"
+        and item.get("geometryEligible") is True
+        and item.get("availabilityTimestampKnown") is True
+        and item.get("availableAtAnalysis") is False
+    )
     return {
         "pipeline": "GEOMETRIC_LEVEL_THEN_SEMANTIC_LEVEL_THEN_DIRECTIONAL_ELIGIBILITY",
         "decisionImpact": "SHADOW_ONLY",
@@ -861,6 +1006,36 @@ def build_role_lifecycle_context(
             ),
             "incompleteLevelCount": len(incomplete_timestamp_zone_ids),
             "incompleteZoneIds": incomplete_timestamp_zone_ids,
+        },
+        "geometricSupportAvailability": {
+            "predicate": "availableAtAnalysis is true",
+            "unknownAvailabilityExcludedCount": len(
+                unknown_support_availability_zone_ids
+            ),
+            "unknownAvailabilityExcludedZoneIds": (
+                unknown_support_availability_zone_ids
+            ),
+            "futureAvailabilityExcludedCount": len(
+                future_support_availability_zone_ids
+            ),
+            "futureAvailabilityExcludedZoneIds": (
+                future_support_availability_zone_ids
+            ),
+        },
+        "geometricResistanceAvailability": {
+            "predicate": "availableAtAnalysis is true",
+            "unknownAvailabilityExcludedCount": len(
+                unknown_resistance_availability_zone_ids
+            ),
+            "unknownAvailabilityExcludedZoneIds": (
+                unknown_resistance_availability_zone_ids
+            ),
+            "futureAvailabilityExcludedCount": len(
+                future_resistance_availability_zone_ids
+            ),
+            "futureAvailabilityExcludedZoneIds": (
+                future_resistance_availability_zone_ids
+            ),
         },
         "nearestGeometricSupport": _nearest(geometric_supports),
         "nearestGeometricResistance": _nearest(geometric_resistances),

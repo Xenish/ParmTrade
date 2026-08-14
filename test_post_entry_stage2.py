@@ -17,7 +17,7 @@ BASE_DIR = Path(__file__).resolve().parent
 FIXTURE_PATH = BASE_DIR / "fixtures/post_entry_stage2_scanner_parity_v1.json"
 CURRENT_FIXTURE_PATH = BASE_DIR / "fixtures/post_entry_stage2_scanner_candidate_prod_v2.json"
 LEGACY_STAGE0_HASH = "dab74b13257417193539ae7ad296bbc3d0f25f2d9e8baffe701310c9f388843d"
-EXPECTED_STAGE0_HASH = "323f52cc044c518e979a8dbafeae3b9f59fd88f8630f32f82485a5ee652b054c"
+EXPECTED_STAGE0_HASH = "302b8c2990eb688f1287f50547f4b92c3f1ef56d117fbadb95204e1e17445827"
 EXPECTED_PRE_REFACTOR_MAIN_SHA = "495be4fdaf5b677f81d15edbd1fd8cc9a0fa1423472cec9f42fa9f594d0f6930"
 EXPECTED_STAGE1_SHA = {
     "post_entry_research/__init__.py": "2ddb9c5989544d47be9b9229655dd0c66248fbb7d49be68e9849ba321c9c5ea2",
@@ -253,7 +253,10 @@ class Stage2CandidateProdV2FixtureTest(unittest.TestCase):
                 "marketEpisodeSignalPrice",
                 "marketEpisodeSignalTimeMs",
                 "marketStructureRolePolicy",
-                "momentumDelta30m",
+                "momentum1h30mAgoPct",
+                "momentum1hNowPct",
+                "rolling1hMomentumDelta30mPctPoints",
+                "nonOverlapping30mAccelerationPctPoints",
                 "priceChange45mPct",
                 "prior30mPct",
                 "prod4Evaluation",
@@ -347,6 +350,25 @@ class Stage2CandidateProdV2FixtureTest(unittest.TestCase):
 
         on_result = outputs[True]["results"][0]
         off_result = outputs[False]["results"][0]
+        self.assertNotIn("momentumDelta30m", on_result)
+        self.assertNotIn("momentumDelta30m", on_result["prod4FeatureContext"])
+        prod4_context = on_result["prod4FeatureContext"]
+        for field in (
+            "nonOverlapping30mAccelerationPctPoints",
+            "momentum1hNowPct",
+            "momentum1h30mAgoPct",
+            "rolling1hMomentumDelta30mPctPoints",
+        ):
+            self.assertEqual(on_result[field], prod4_context[field])
+        self.assertAlmostEqual(
+            on_result["rolling1hMomentumDelta30mPctPoints"],
+            on_result["momentum1hNowPct"]
+            - on_result["momentum1h30mAgoPct"],
+        )
+        self.assertAlmostEqual(
+            on_result["nonOverlapping30mAccelerationPctPoints"],
+            on_result["last30mPct"] - on_result["prior30mPct"],
+        )
         self.assertTrue(on_result["prod4Evaluation"]["fourFilterFlag"])
         for field in (
             "manifestVersion", "manifestHash", "fourFilterFlag",

@@ -5,6 +5,12 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from post_entry_research.target_aware_structure import build_target_aware_structure
+from market_structure.role_lifecycle_kernel import (
+    GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH,
+    GEOMETRIC_SUPPORT_SELECTOR_VERSION,
+    ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH,
+    ROLE_EPISODE_ORIGIN_VERSION,
+)
 
 from .config import DEFAULT_RESEARCH_CONFIG, MarketStructureResearchConfig
 from .coverage import (
@@ -18,9 +24,15 @@ from .coverage import (
 from .macro import build_macro_structure_registry, build_macro_target_context
 from .models import StructureCoverageState
 from .role_lifecycle import build_role_lifecycle_context
-from .semantic_manifest import MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH
+from .semantic_manifest import (
+    HISTORICAL_LEVEL_REGISTRY_SEMANTIC_MANIFEST_HASH,
+    KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH,
+    MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH,
+)
 from .version import (
     HISTORICAL_CONTEXT_VERSION,
+    HISTORICAL_LEVEL_REGISTRY_VERSION,
+    KERNEL_DIRECTIONAL_VERSION,
     MACRO_QUALIFICATION_VERSION,
     MACRO_STRUCTURE_MEMORY_VERSION,
     MARKET_STRUCTURE_RESEARCH_VERSION,
@@ -917,6 +929,7 @@ def build_market_structure_research_context(
     acquisition_errors_by_timeframe: Mapping[str, str] | None = None,
     zone_timestamps_by_id: Mapping[str, Mapping[str, Any]] | None = None,
     shared_role_lifecycle_kernel_result: Mapping[str, Any] | None = None,
+    historical_level_registry_context: Mapping[str, Any] | None = None,
     config: MarketStructureResearchConfig = DEFAULT_RESEARCH_CONFIG,
 ) -> dict[str, Any] | None:
     """Build additive research telemetry without mutating any input snapshot."""
@@ -971,6 +984,18 @@ def build_market_structure_research_context(
     history_enabled = config.historical_structure_context_enabled
     coverage_required = bool(
         history_enabled or config.macro_structure_memory_enabled
+    )
+    historical_registry = copy.deepcopy(
+        dict(historical_level_registry_context or {})
+    )
+    historical_registry_error = (
+        config.historical_level_registry_enabled
+        and historical_registry.get("status") == "ERROR_NATIVE_FALLBACK"
+    )
+    historical_registry_partial = (
+        config.historical_level_registry_enabled
+        and historical_registry.get("coverageClassification")
+        == "PARTIAL_LOOKBACK"
     )
     fifteen_minute_ms = 15 * 60_000
     completed_15m_boundary_ms = (
@@ -1553,6 +1578,8 @@ def build_market_structure_research_context(
                 )
                 or bool(timestamp_collector_error)
                 or timestamp_coverage_partial
+                or historical_registry_error
+                or historical_registry_partial
                 else "AVAILABLE"
             )
         ),
@@ -1563,16 +1590,42 @@ def build_market_structure_research_context(
             "MACRO_STRUCTURE_MEMORY_ENABLED": config.macro_structure_memory_enabled,
             "ROLE_LIFECYCLE_RESEARCH_ENABLED": config.role_lifecycle_research_enabled,
             "SHADOW_DIRECTIONAL_V2_ENABLED": config.shadow_directional_v2_enabled,
+            "HISTORICAL_LEVEL_REGISTRY_ENABLED": (
+                config.historical_level_registry_enabled
+            ),
         },
         "metadata": {
             "semanticManifestHash": (
                 MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH
             ),
+            "kernelDirectionalSemanticManifestHash": (
+                KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH
+            ),
+            "kernelDirectionalVersion": KERNEL_DIRECTIONAL_VERSION,
+            "roleEpisodeOriginVersion": ROLE_EPISODE_ORIGIN_VERSION,
+            "roleEpisodeOriginSemanticManifestHash": (
+                ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH
+            ),
+            "geometricSupportSelectorVersion": (
+                GEOMETRIC_SUPPORT_SELECTOR_VERSION
+            ),
+            "geometricSupportSelectorSemanticManifestHash": (
+                GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH
+            ),
             "historicalContextVersion": HISTORICAL_CONTEXT_VERSION,
+            "historicalLevelRegistryVersion": (
+                HISTORICAL_LEVEL_REGISTRY_VERSION
+            ),
+            "historicalLevelRegistrySemanticManifestHash": (
+                HISTORICAL_LEVEL_REGISTRY_SEMANTIC_MANIFEST_HASH
+            ),
             "macroStructureMemoryVersion": MACRO_STRUCTURE_MEMORY_VERSION,
             "roleLifecycleVersion": ROLE_LIFECYCLE_VERSION,
             "recentStructureLookbackDays": config.recent_structure_lookback_days,
             "macro1hMaxLookbackDays": config.macro_1h_max_lookback_days,
+            "historicalLevelRegistry1hLookbackDays": (
+                config.historical_level_registry_1h_lookback_days
+            ),
             "macro4hHistoryPolicy": config.macro_4h_history_policy,
             "historicalMinCoverageDays": config.historical_min_coverage_days,
             "macroQualificationVersion": MACRO_QUALIFICATION_VERSION,
@@ -1610,6 +1663,7 @@ def build_market_structure_research_context(
             "registry": macro_registry,
             "targetContext": macro_targets,
         },
+        "historicalLevelRegistry": historical_registry,
         "recentStructureContext": {
             "basis": "UNCHANGED_RECENT_TARGET_AWARE_STRUCTURE",
             "rawObstructionCountToTP3": recent_tp3,

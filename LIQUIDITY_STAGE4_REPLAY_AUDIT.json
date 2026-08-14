@@ -4,9 +4,9 @@
     "repetitions": 3,
     "status": "PASS",
     "records": [
-      {"analysisTimeMs": 1785744900000, "hash": "785eb3c72279c2502ace7d00890b17d09962636b111313a4df3c8ace73fd2b83"},
-      {"analysisTimeMs": 1785975300000, "hash": "85fb620705d39860c1e3531962c5090504a42df53674cb679018a98775f6f88a"},
-      {"analysisTimeMs": 1786263300000, "hash": "39e90f4ea6de283feb3a804529d35b4aee956491fd0e83f79fa08ae25d98a517"}
+      {"analysisTimeMs": 1785744900000, "hash": "dd7d95839ad3df7bc3e37d2d7be854b6c94b9aead1af79c8f50bcd4234c359dc"},
+      {"analysisTimeMs": 1785975300000, "hash": "57c208cb0b9e513c22868c7c6262b8521bcc5cbfb8dcac36c6ec719f1d420b95"},
+      {"analysisTimeMs": 1786263300000, "hash": "3668f9b3daa02b88de795efe35d5ae006bae01c9b58746a404a3ae0135602f39"}
     ]
   },
   "noLookahead": {
@@ -17,27 +17,30 @@
     "snapshotCount": 20,
     "status": "PASS",
     "records": [
-      {"analysisTimeMs": 1785744900000, "regime": "UP", "semanticHash": "27994ab36a41142139147d3214f9cf165046b425bd451542ced7e976f65982c2"},
-      {"analysisTimeMs": 1785773700000, "regime": "DOWN", "semanticHash": "af8629dd29bbf9946354445e529c20b55da98035ab6317b6fab7f6bf323bd4e2"},
-      {"analysisTimeMs": 1785802500000, "regime": "DOWN", "semanticHash": "e8acb85edbf9d06dd6dfc0872642e2d18c5263d70f14de1f2d11f550be2bfc93"},
-      {"analysisTimeMs": 1785831300000, "regime": "DOWN", "semanticHash": "1863751d4ff38d88a0127920c4433258285e5ec59609205042e1df25fc667ca3"},
-      {"analysisTimeMs": 1785860100000, "regime": "DOWN", "semanticHash": "241fe89775d12c2a303228ae43a6dda8f65a9019eee1d07733ede7759b39b29e"},
-      {"analysisTimeMs": 1785888900000, "regime": "DOWN", "semanticHash": "e5bbe1bded69e065ec1d41757f6e8cc8009a681b7fe2b47dff1b978fec123bcc"},
-      {"analysisTimeMs": 1785917700000, "regime": "DOWN", "semanticHash": "f08508ec3e26eae0a4150db40a780257e3fe97ec2ea217397739bf89b1d5c87d"},
-      {"analysisTimeMs": 1785946500000, "regime": "UP", "semanticHash": "575764c2054cae9473b2f116ee193c85dfc0e2856d4c4671f827955b6c3dca1f"},
-      {"analysisTimeMs": 1785975300000, "regime": "FLAT", "semanticHash": "9c523003a7d8abb7777fd507d5b478ba316709c2ff4b79909aaaecb5de4473d7"},
-      {"analysisTimeMs": 1786004100000, "regime": "DOWN", "semanticHash": "15a86bfa2b1cb4042640d059bb90a6337c30850d16eb94dff4b18eca2c5cb58a"},
-      {"analysisTimeMs": 1786032900000, "regime": "DOWN", "semanticHash": "305d4b5ad247bb88ddbea6ff2433496be788cc7cad6d4d5a13e83a1a5d791cd2"},
-      {"analysisTimeMs": 1786061700000, "regime": "UP", "semanticHash": "7392dbfd28b6f66cd481a0798c21a54aa294a187e3d7d6cc43e688b32a203ab6"},
-      {"analysisTimeMs": 1786090500000, "regime": "UP", "semanticHash": "b0f4d9d470a6ea0e46c341be869709a829506b40935dceae32c0aca6e5de09a8"},
-      {"analysisTimeMs": 1786119300000, "regime": "UP", "semanticHash": "6f95c6e78fa1cf4472a1d374ae43b4935accf74862246159d8278a0d55a5ded1"},
-      {"analysisTimeMs": 1786148100000, "regime": "DOWN", "semanticHash": "bf95c02b31ca7d44f132f8581381e94f2e6d2b1809f9bfe8619b37c39418b378"},
-      {"analysisTimeMs": 1786176900000, "regime": "DOWN", "semanticHash": "f34cc0ae22dfc62c93817c9a15f19e747d4c6bd359fb7d692793806be2f25ae8"},
-      {"analysisTimeMs": 1786205700000, "regime": "UP", "semanticHash": "26caad3de894def1ca63eb566b455a0a69c2d882a0ba7ed5061729952ffb577b"},
-      {"analysisTimeMs": 1786234500000, "regime": "DOWN", "semanticHash": "53a4404e4c7449d879258a1fb2e812b5fdee8398d4552526ebd469123c377d64"},
-      {"analysisTimeMs": 1786263300000, "regime": "FLAT", "semanticHash": "d38a7ef358c9875b1486b8025674d93a5346a8692838e0834c4fb25021d2c1d4"},
-      {"analysisTimeMs": 1786292100000, "regime": "DOWN", "semanticHash": "a1cbccf3b8ec3466189a3d8e1a363a7af9ce0b2633892ebdf0117f3fdb2da37c"}
+      {"analysisTimeMs": 1785744900000, "regime": "UP", "semanticHash": "193f6e9b2fa4be6be31a7e972534200fad83dc672d3447e45bf78cbb3c527e83"},
+      {"analysisTimeMs": 1785773700000, "regime": "DOWN", "semanticHash": "a736f0b84ea3eb30f829b2a2f987cb7a04a12baeab313f86ed1200b00a9ba5f5"},
+      {"analysisTimeMs": 1785802500000, "regime": "DOWN", "semanticHash": "896a21e783b49a8b50d6d5c93b3d92ad5975b642a4499898490127b6bda752fa"},
+      {"analysisTimeMs": 1785831300000, "regime": "DOWN", "semanticHash": "1f33feb13163f3726e430d51773903f265f7bd1c9833807a7db3fa6153ad6fe8"},
+      {"analysisTimeMs": 1785860100000, "regime": "DOWN", "semanticHash": "4be28c5179608b266e0269076d38cc69f1fb7e4d49b7296ea09bb289f2c6f306"},
+      {"analysisTimeMs": 1785888900000, "regime": "DOWN", "semanticHash": "9079659837fcb14bd9b7a2052080e6ce9002fe43055ba6c48235ab7cc7c60218"},
+      {"analysisTimeMs": 1785917700000, "regime": "DOWN", "semanticHash": "b9dced92a2fd05c3c93633b4f28fe52fe91b5680b4db1db6c043eb8bb39cf505"},
+      {"analysisTimeMs": 1785946500000, "regime": "UP", "semanticHash": "9eb51795ff089c531a81894f0b1e68515ef73736c2e94d804c2b61fbc491c816"},
+      {"analysisTimeMs": 1785975300000, "regime": "FLAT", "semanticHash": "d6b1de2ab0a59ff448926c928670a5d12f496151cd290b2a2558aa3fbb747ae8"},
+      {"analysisTimeMs": 1786004100000, "regime": "DOWN", "semanticHash": "11d7bd1eedb34214e9b61ebb3c55188c158120d1819ea638a09826e5c5a4d88f"},
+      {"analysisTimeMs": 1786032900000, "regime": "DOWN", "semanticHash": "bc7c6a2dcd7585d2b1c4db558d5628946003630e7e271be035b99f97e3a83da3"},
+      {"analysisTimeMs": 1786061700000, "regime": "UP", "semanticHash": "cc34a972004c86860331f23957a95bcfeb2040828d0900c7ed48ee0eb3723eb8"},
+      {"analysisTimeMs": 1786090500000, "regime": "UP", "semanticHash": "077169af3dfc62094d196c61acbb52e189970b306eddcf6838f32e8e21edd30b"},
+      {"analysisTimeMs": 1786119300000, "regime": "UP", "semanticHash": "632199c934aa218980ede00e157fb9e392a936ff6e9ada96fa6a3a3b979ff318"},
+      {"analysisTimeMs": 1786148100000, "regime": "DOWN", "semanticHash": "63aba8c2e8c7173a89d4ae3723b4717888b84569121d0f910cd12920036f33f4"},
+      {"analysisTimeMs": 1786176900000, "regime": "DOWN", "semanticHash": "4badf66ac31a70c31761bca75b1483654f14a09bd894512567fbe46c7a0b20a1"},
+      {"analysisTimeMs": 1786205700000, "regime": "UP", "semanticHash": "c33d5587d6bdad953c9822eaf48a9957b18be751259262c347e07716e540acab"},
+      {"analysisTimeMs": 1786234500000, "regime": "DOWN", "semanticHash": "b771246ff65f704664b58e6ef8e73442a1e8a01b0819e9e76bd19d7873042d39"},
+      {"analysisTimeMs": 1786263300000, "regime": "FLAT", "semanticHash": "fa4df4dbf5811cfd9d68f45df9c1286a28cbb62120905ee8a0bd35f76639daf1"},
+      {"analysisTimeMs": 1786292100000, "regime": "DOWN", "semanticHash": "6300ab09923deb6f9a064803eb5c36b7f6303ee15c5d3e37b9136f359f360730"}
     ]
   },
-  "validationVersion": "1.2"
+  "validationVersion": "1.3",
+  "engineVersion": "1.5.9",
+  "schemaVersion": "1.16",
+  "projectionVersion": "2.7-shadow"
 }

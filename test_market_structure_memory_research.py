@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -8,6 +9,14 @@ from unittest.mock import patch
 
 import main
 from market_structure.models import Candle
+from market_structure.role_lifecycle_kernel import (
+    GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH,
+    GEOMETRIC_SUPPORT_SELECTOR_VERSION,
+    ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
+    ROLE_LIFECYCLE_KERNEL_VERSION,
+    ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH,
+    ROLE_EPISODE_ORIGIN_VERSION,
+)
 from market_structure_research.cache import HistoricalCandleCache
 from market_structure_research.config import (
     DEFAULT_RESEARCH_CONFIG,
@@ -45,7 +54,13 @@ from market_structure_research.role_lifecycle import (
 )
 from market_structure_research.semantic_manifest import (
     FROZEN_HYPOTHESIS_IDS,
+    HISTORICAL_LEVEL_REGISTRY_SEMANTIC_MANIFEST_HASH,
+    KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH,
     MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH,
+)
+from market_structure_research.version import (
+    HISTORICAL_LEVEL_REGISTRY_VERSION,
+    KERNEL_DIRECTIONAL_VERSION,
 )
 from market_structure_research.validation import (
     HYPOTHESIS_VALIDATION_COLUMNS,
@@ -56,6 +71,9 @@ from market_structure_research.validation import (
     validation_csv,
 )
 from post_entry_research.target_aware_structure import build_target_aware_structure
+from post_entry_research.downside_target_aware_structure import (
+    DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION,
+)
 
 
 BASE = Path(__file__).resolve().parent
@@ -118,7 +136,11 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
             (source / "KOMAUSDT_binance_futures_1h_raw.json").read_text()
         )
         cls.baseline = json.loads(
-            (BASE / "fixtures" / "market_structure_production_baseline_v1.json").read_text()
+            (BASE / "fixtures" / "market_structure_production_baseline_v2.json").read_text()
+        )
+        cls.replay_golden = json.loads(
+            (BASE / "fixtures" / "market_structure_replay_golden_v2.json")
+            .read_text()
         )
 
     @staticmethod
@@ -128,6 +150,10 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
         row = {
             "analysisTimeMs": cutoff,
             "entryPrice": entry,
+            "engineVersion": shadow["marketStructure"]["engineVersion"],
+            "schemaVersion": shadow["marketStructure"]["schemaVersion"],
+            "projectionVersion": shadow["marketStructure"]
+            ["integrationProjection"]["version"],
             "timeframes": {},
             "targetAware": {},
         }
@@ -152,6 +178,16 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
         return row
 
     def test_six_lifecycle_production_surface_matches_frozen_hashes(self):
+        self.assertEqual(
+            self.baseline["engineVersion"], main.MARKET_STRUCTURE_ENGINE_VERSION
+        )
+        self.assertEqual(
+            self.baseline["schemaVersion"], main.MARKET_STRUCTURE_SCHEMA_VERSION
+        )
+        self.assertEqual(
+            self.baseline["projectionVersion"],
+            main.MARKET_STRUCTURE_PROJECTION_VERSION,
+        )
         for expected in self.baseline["rows"]:
             cutoff = expected["analysisTimeMs"]
             c15 = [item for item in self.c15 if int(item[6]) < cutoff]
@@ -169,10 +205,22 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
     def test_twenty_point_short_replay_is_causal_and_production_neutral(self):
         states = {}
         role_classes = {}
+        kernel_stages = {}
+        role_episode_origins = {}
         production_differences = 0
         future_leakage = 0
         suppressed_level_observations = 0
         macro_reference_observations = 0
+        kernel_directional_eligible_observations = 0
+        registry_merged_level_observations = 0
+        registry_historical_only_level_observations = 0
+        nearest_registry_support_observations = 0
+        availability_exclusions = {
+            "supportUnknown": 0,
+            "supportFuture": 0,
+            "resistanceUnknown": 0,
+            "resistanceFuture": 0,
+        }
         for index in range(700, 1200, 25):
             latest = self.c15[index]
             cutoff = int(latest[6]) + 1
@@ -202,25 +250,87 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
             state = research["structureCoverageState"]
             states[state] = states.get(state, 0) + 1
             role = research["roleLifecycleContext"]
+            registry_merge = research["historicalLevelRegistry"].get(
+                "merge", {}
+            )
+            registry_merged_level_observations += int(
+                registry_merge.get("mergedLevelCount1h") or 0
+            )
+            registry_historical_only_level_observations += len(
+                registry_merge.get("historicalOnlyZoneIds", [])
+            )
             suppressed_level_observations += (
                 len(role["suppressedSupports"])
                 + len(role["suppressedResistances"])
             )
+            nearest = role.get("nearestGeometricSupport")
+            nearest_registry_support_observations += bool(
+                isinstance(nearest, Mapping)
+                and nearest.get("researchLevelSource")
+                == "HISTORICAL_LEVEL_REGISTRY"
+            )
+            support_availability = role["geometricSupportAvailability"]
+            resistance_availability = role[
+                "geometricResistanceAvailability"
+            ]
+            availability_exclusions["supportUnknown"] += (
+                support_availability["unknownAvailabilityExcludedCount"]
+            )
+            availability_exclusions["supportFuture"] += (
+                support_availability["futureAvailabilityExcludedCount"]
+            )
+            availability_exclusions["resistanceUnknown"] += (
+                resistance_availability["unknownAvailabilityExcludedCount"]
+            )
+            availability_exclusions["resistanceFuture"] += (
+                resistance_availability["futureAvailabilityExcludedCount"]
+            )
             for level in role["levels"]:
                 role_class = level["roleLifecycleClass"]
                 role_classes[role_class] = role_classes.get(role_class, 0) + 1
+                kernel_stage = level["roleLifecycleStage"]
+                kernel_stages[kernel_stage] = (
+                    kernel_stages.get(kernel_stage, 0) + 1
+                )
+                episode_origin = level["roleEpisodeOrigin"]
+                role_episode_origins[episode_origin] = (
+                    role_episode_origins.get(episode_origin, 0) + 1
+                )
+                kernel_directional_eligible_observations += bool(
+                    level["kernelDirectionalEligible"]
+                )
             macro_reference_observations += research[
                 "macroStructureMemory"
             ]["registry"]["referenceCount"]
-        self.assertEqual(production_differences, 0)
-        self.assertEqual(future_leakage, 0)
-        self.assertEqual(states, {
-            "MAPPED_LOCAL": 15,
-            "NO_LOCAL_LEVEL_BUT_MACRO_EXISTS": 5,
-        })
-        self.assertEqual(suppressed_level_observations, 38)
-        self.assertEqual(macro_reference_observations, 820)
-        self.assertEqual(sum(role_classes.values()), 889)
+        actual = {
+            "pointCount": 20,
+            "productionDifferenceCount": production_differences,
+            "futureLeakageCount": future_leakage,
+            "coverageStates": dict(sorted(states.items())),
+            "suppressedLevelObservationCount": (
+                suppressed_level_observations
+            ),
+            "macroReferenceObservationCount": macro_reference_observations,
+            "legacyRoleClasses": dict(sorted(role_classes.items())),
+            "kernelLifecycleStages": dict(sorted(kernel_stages.items())),
+            "roleEpisodeOrigins": dict(
+                sorted(role_episode_origins.items())
+            ),
+            "kernelDirectionalEligibleObservationCount": (
+                kernel_directional_eligible_observations
+            ),
+            "registryMergedLevelObservationCount": (
+                registry_merged_level_observations
+            ),
+            "registryHistoricalOnlyLevelObservationCount": (
+                registry_historical_only_level_observations
+            ),
+            "nearestRegistrySupportObservationCount": (
+                nearest_registry_support_observations
+            ),
+            "availabilityExclusions": availability_exclusions,
+        }
+        self.assertEqual(actual, self.replay_golden["expected"])
 
     def test_feature_flags_on_off_do_not_change_production_outputs(self):
         expected = self.baseline["rows"][2]
@@ -457,7 +567,7 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
             for item in levels if item["currentRole"] is not None
         ))
 
-    def test_shared_role_kernel_runs_on_native_snapshot_and_adapter_is_exact(self):
+    def test_research_registry_kernel_adapter_is_exact_and_policy_stays_native(self):
         expected = self.baseline["rows"][3]
         cutoff, entry = expected["analysisTimeMs"], expected["entryPrice"]
         result = main.build_market_structure_shadow_from_history(
@@ -470,6 +580,18 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
         role_context = result["marketStructureResearch"][
             "roleLifecycleContext"
         ]
+        self.assertEqual(
+            result["marketStructureResearch"]["metadata"][
+                "kernelDirectionalSemanticManifestHash"
+            ],
+            KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH,
+        )
+        self.assertEqual(
+            result["marketStructureResearch"]["metadata"][
+                "kernelDirectionalVersion"
+            ],
+            KERNEL_DIRECTIONAL_VERSION,
+        )
         shared = role_context["sharedRoleLifecycleKernel"]
         self.assertGreater(
             sum(
@@ -510,14 +632,28 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
                 "roleResolutionState",
             ):
                 self.assertEqual(adapter_level[field], kernel_level[field], field)
-        self.assertEqual(
-            result["marketStructureRolePolicy"]["selectorTelemetry"],
-            shared["selector"],
-        )
-        self.assertEqual(
-            result["marketStructureRolePolicy"]["selectedSupportId"],
-            shared["selector"]["selectedSupportId"],
-        )
+            self.assertEqual(
+                adapter_level["kernelSupportLifecycleStage"],
+                kernel_level["roleLifecycleStage"]
+                if kernel_level["currentRole"] == "SUPPORT" else None,
+            )
+            self.assertEqual(
+                adapter_level["kernelRoleResolutionState"],
+                kernel_level["roleResolutionState"],
+            )
+            self.assertEqual(
+                adapter_level["kernelContestationState"],
+                kernel_level["contestationState"],
+            )
+        # Historical registry levels intentionally stop at the research
+        # envelope.  The existing role-policy OBSERVE surface is evaluated
+        # from the unmodified native snapshot, so it must not inherit a
+        # registry source marker even when the research selector does.
+        policy_selected = result["marketStructureRolePolicy"][
+            "selectorTelemetry"
+        ].get("selectedSupport")
+        if policy_selected is not None:
+            self.assertIsNone(policy_selected.get("researchLevelSource"))
 
     def test_timestamp_sidecar_failure_cannot_change_production_snapshot(self):
         expected = self.baseline["rows"][3]
@@ -615,6 +751,11 @@ class ProductionBaselineRegressionTest(unittest.TestCase):
         self.assertTrue(all(
             item["directionalEligibleShadowV2"] is None
             and item["directionalConfidenceShadow"] is None
+            for item in payloads
+        ))
+        self.assertTrue(all(
+            isinstance(item["kernelDirectionalEligible"], bool)
+            and item["kernelDirectionalConfidence"] is not None
             for item in payloads
         ))
 
@@ -2109,7 +2250,7 @@ class RoleLifecycleTest(unittest.TestCase):
             MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH,
         )
 
-    def test_release_a_freeze_manifest_hashes_are_exact(self):
+    def test_legacy_release_a_freeze_manifest_hashes_remain_exact(self):
         freeze = json.loads(
             (BASE / "MARKET_STRUCTURE_RESEARCH_V0_FREEZE_MANIFEST.json")
             .read_text(encoding="utf-8")
@@ -2117,6 +2258,85 @@ class RoleLifecycleTest(unittest.TestCase):
         self.assertEqual(
             freeze["semanticManifestHash"],
             MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH,
+        )
+        for relative, expected in freeze["frozenArtifacts"].items():
+            actual = hashlib.sha256((BASE / relative).read_bytes()).hexdigest()
+            self.assertEqual(actual, expected, relative)
+
+    def test_current_refreeze_manifest_versions_and_hashes_are_exact(self):
+        freeze_path = BASE / "MARKET_STRUCTURE_RESEARCH_V1_FREEZE_MANIFEST.json"
+        freeze = json.loads(freeze_path.read_text(encoding="utf-8"))
+        versions = freeze["versions"]
+        semantic_hashes = freeze["semanticManifestHashes"]
+
+        self.assertEqual(
+            versions["marketStructureResearchVersion"],
+            main.MARKET_STRUCTURE_RESEARCH_VERSION,
+        )
+        self.assertEqual(
+            versions["marketStructureEngineVersion"],
+            main.MARKET_STRUCTURE_ENGINE_VERSION,
+        )
+        self.assertEqual(
+            versions["marketStructureSchemaVersion"],
+            main.MARKET_STRUCTURE_SCHEMA_VERSION,
+        )
+        self.assertEqual(
+            versions["marketStructureProjectionVersion"],
+            main.MARKET_STRUCTURE_PROJECTION_VERSION,
+        )
+        self.assertEqual(
+            versions["roleLifecycleKernelVersion"],
+            ROLE_LIFECYCLE_KERNEL_VERSION,
+        )
+        self.assertEqual(
+            versions["roleEpisodeOriginVersion"], ROLE_EPISODE_ORIGIN_VERSION
+        )
+        self.assertEqual(
+            versions["geometricSupportSelectorVersion"],
+            GEOMETRIC_SUPPORT_SELECTOR_VERSION,
+        )
+        self.assertEqual(
+            versions["kernelDirectionalVersion"], KERNEL_DIRECTIONAL_VERSION
+        )
+        self.assertEqual(
+            versions["historicalLevelRegistryVersion"],
+            HISTORICAL_LEVEL_REGISTRY_VERSION,
+        )
+        self.assertEqual(
+            versions["downsideTargetAwareStructureVersion"],
+            DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION,
+        )
+        self.assertEqual(
+            semantic_hashes["marketStructureResearch"],
+            MARKET_STRUCTURE_RESEARCH_SEMANTIC_MANIFEST_HASH,
+        )
+        self.assertEqual(
+            semantic_hashes["roleLifecycleKernel"],
+            ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
+        )
+        self.assertEqual(
+            semantic_hashes["roleEpisodeOrigin"],
+            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH,
+        )
+        self.assertEqual(
+            semantic_hashes["geometricSupportSelector"],
+            GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH,
+        )
+        self.assertEqual(
+            semantic_hashes["kernelDirectional"],
+            KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH,
+        )
+        self.assertEqual(
+            semantic_hashes["historicalLevelRegistry"],
+            HISTORICAL_LEVEL_REGISTRY_SEMANTIC_MANIFEST_HASH,
+        )
+        previous_path = BASE / freeze["supersedesForCurrentResearch"][
+            "manifestFile"
+        ]
+        self.assertEqual(
+            hashlib.sha256(previous_path.read_bytes()).hexdigest(),
+            freeze["supersedesForCurrentResearch"]["manifestFileSha256"],
         )
         for relative, expected in freeze["frozenArtifacts"].items():
             actual = hashlib.sha256((BASE / relative).read_bytes()).hexdigest()
@@ -2162,6 +2382,57 @@ class RoleLifecycleTest(unittest.TestCase):
         self.assertEqual(value["touchCountSinceCurrentRole"], 0)
         self.assertTrue(value["directionalEligibleShadowV2"])
         self.assertFalse(value["directionalEligibleLegacy"])
+
+    def test_same_role_reclaim_exposes_frozen_v0_and_kernel_views_separately(self):
+        zone = zone_fixture(now=self.NOW, state="RECLAIMED_SUPPORT")
+        first_touch = self.NOW - 4 * HOUR_MS
+        second_touch = self.NOW - 3 * HOUR_MS
+        break_at = self.NOW - 2 * HOUR_MS
+        reclaim_at = self.NOW - HOUR_MS
+        zone.update({
+            "directionalState": "CONTESTED",
+            "touchCount": 2,
+            "breakCount": 1,
+            "reclaimCount": 1,
+            "structuralEvents": [
+                {
+                    "event": "SUPPORT_TOUCH_STARTED",
+                    "confirmedAtMs": first_touch,
+                },
+                {
+                    "event": "SUPPORT_TOUCH_STARTED",
+                    "confirmedAtMs": second_touch,
+                },
+                {"event": "SUPPORT_BREAK", "confirmedAtMs": break_at},
+                {"event": "SUPPORT_RECLAIM", "confirmedAtMs": reclaim_at},
+            ],
+        })
+
+        value = build_level_role_lifecycle(
+            zone, analysis_time_ms=self.NOW, entry_price=101.0
+        )
+
+        self.assertFalse(value["directionalEligibleLegacy"])
+        self.assertEqual(
+            value["directionalRejectReasonLegacy"],
+            "DIRECTIONAL_STATE_CONTESTED",
+        )
+        self.assertEqual(value["roleLifecycleClass"], "HEAVILY_CONTESTED")
+        self.assertFalse(value["directionalEligibleShadowV2"])
+        self.assertEqual(value["directionalConfidenceShadow"], "LOW")
+        self.assertEqual(
+            value["kernelSupportLifecycleStage"], "NEW_ROLE_UNCONFIRMED"
+        )
+        self.assertEqual(
+            value["kernelRoleResolutionState"], "PENDING_VALIDATION"
+        )
+        self.assertEqual(value["kernelContestationState"], "NORMAL")
+        self.assertTrue(value["kernelDirectionalEligible"])
+        self.assertEqual(value["kernelDirectionalConfidence"], "LOW")
+        self.assertEqual(
+            value["kernelDirectionalSemanticManifestHash"],
+            KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH,
+        )
 
     def test_new_role_retested_and_confirmed(self):
         zone, flip_at = self.flipped_zone()
@@ -2689,6 +2960,14 @@ class CacheExportDeterminismTest(unittest.TestCase):
                 "macroStructureMemory": {"targetContext": {"targets": {"tp3": {}}}},
                 "recentStructureContext": {},
                 "roleLifecycleContext": {
+                    "geometricSupportAvailability": {
+                        "unknownAvailabilityExcludedCount": 2,
+                        "futureAvailabilityExcludedCount": 3,
+                    },
+                    "geometricResistanceAvailability": {
+                        "unknownAvailabilityExcludedCount": 4,
+                        "futureAvailabilityExcludedCount": 5,
+                    },
                     "nearestGeometricSupport": {
                         "zoneId": "Z1",
                         "historicalImportance": "HIGH",
@@ -2696,6 +2975,30 @@ class CacheExportDeterminismTest(unittest.TestCase):
                         "previousRole": "RESISTANCE",
                         "roleTransitionType": "RESISTANCE_TO_SUPPORT",
                         "historicalInteractionBeforeCurrentRole": True,
+                        "roleLifecycleStage": "NEW_ROLE_RETESTED",
+                        "roleResolutionState": "PENDING_VALIDATION",
+                        "contestationState": "NORMAL",
+                        "kernelRoleTransitionType": "SUPPORT_RECLAIM",
+                        "roleEpisodeOrigin": "RECLAIM",
+                        "roleEpisodeOriginEvidence": (
+                            "EXPLICIT_CAUSAL_RECLAIM_EVENT"
+                        ),
+                        "historicalRoleEpisode": True,
+                        "roleEpisodeOriginVersion": ROLE_EPISODE_ORIGIN_VERSION,
+                        "roleEpisodeOriginSemanticManifestHash": (
+                            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH
+                        ),
+                        "availabilityTimestampKnown": True,
+                        "availableAtAnalysis": True,
+                        "availabilityExclusionReason": None,
+                        "kernelDirectionalEligible": True,
+                        "kernelDirectionalConfidence": "MEDIUM",
+                        "kernelSupportLifecycleStage": "NEW_ROLE_RETESTED",
+                        "kernelRoleResolutionState": "PENDING_VALIDATION",
+                        "kernelContestationState": "NORMAL",
+                        "kernelDirectionalSemanticManifestHash": (
+                            KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH
+                        ),
                     },
                     "suppressedSupports": [{
                         "zoneId": "Z1",
@@ -2732,6 +3035,55 @@ class CacheExportDeterminismTest(unittest.TestCase):
         )
         self.assertTrue(
             flattened["hR5SuppressedHistoricalRToSSupportExists"]
+        )
+        self.assertTrue(flattened["kernelDirectionalEligible"])
+        self.assertEqual(
+            flattened["roleLifecycleStage"], "NEW_ROLE_RETESTED"
+        )
+        self.assertEqual(
+            flattened["roleResolutionState"], "PENDING_VALIDATION"
+        )
+        self.assertEqual(flattened["contestationState"], "NORMAL")
+        self.assertEqual(
+            flattened["kernelRoleTransitionType"], "SUPPORT_RECLAIM"
+        )
+        self.assertEqual(flattened["roleEpisodeOrigin"], "RECLAIM")
+        self.assertTrue(flattened["historicalRoleEpisode"])
+        self.assertEqual(
+            flattened["roleEpisodeOriginSemanticManifestHash"],
+            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH,
+        )
+        self.assertTrue(
+            flattened["nearestGeometricSupportAvailabilityTimestampKnown"]
+        )
+        self.assertTrue(
+            flattened["nearestGeometricSupportAvailableAtAnalysis"]
+        )
+        self.assertEqual(
+            flattened["unknownAvailabilityExcludedSupportCount"], 2
+        )
+        self.assertEqual(
+            flattened["futureAvailabilityExcludedSupportCount"], 3
+        )
+        self.assertEqual(
+            flattened["unknownAvailabilityExcludedResistanceCount"], 4
+        )
+        self.assertEqual(
+            flattened["futureAvailabilityExcludedResistanceCount"], 5
+        )
+        self.assertEqual(
+            flattened["kernelDirectionalConfidence"], "MEDIUM"
+        )
+        self.assertEqual(
+            flattened["kernelSupportLifecycleStage"], "NEW_ROLE_RETESTED"
+        )
+        self.assertEqual(
+            flattened["kernelRoleResolutionState"], "PENDING_VALIDATION"
+        )
+        self.assertEqual(flattened["kernelContestationState"], "NORMAL")
+        self.assertEqual(
+            flattened["kernelDirectionalSemanticManifestHash"],
+            KERNEL_DIRECTIONAL_SEMANTIC_MANIFEST_HASH,
         )
         self.assertEqual(
             flattened["hR5SuppressedHistoricalRToSSupportCount"], 1
@@ -2887,6 +3239,7 @@ class CacheExportDeterminismTest(unittest.TestCase):
                 research_config=DEFAULT_RESEARCH_CONFIG,
             )
         self.assertEqual(first["research1h"], second["research1h"])
+        self.assertEqual(first["research15m"], second["research15m"])
         self.assertEqual(first["4h"], rows["4h"])
         acquisition = first["researchAcquisitionByTimeframe"]
         self.assertEqual(acquisition["1h"]["requestedStartMs"], 0)
@@ -2895,7 +3248,9 @@ class CacheExportDeterminismTest(unittest.TestCase):
         self.assertEqual(acquisition["4h"]["status"], "AVAILABLE")
         self.assertEqual(calls.count("1h"), 3)
         self.assertEqual(calls.count("4h"), 1)
-        self.assertEqual(calls.count("15m"), 2)
+        # Two immutable production acquisitions plus one cached extended 15m
+        # research acquisition shared by both calls.
+        self.assertEqual(calls.count("15m"), 3)
 
     def test_stage36_validation_tables_use_explicit_denominators(self):
         def record(signal_id, state, role_class, mfe, mae):
@@ -3089,6 +3444,7 @@ class CacheExportDeterminismTest(unittest.TestCase):
             macro_structure_memory_enabled=False,
             role_lifecycle_research_enabled=True,
             shadow_directional_v2_enabled=True,
+            historical_level_registry_enabled=False,
         )
         with patch("main.get_json", side_effect=fetch):
             result = main.get_market_structure_backtest_history(

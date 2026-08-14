@@ -1,0 +1,64 @@
+{
+  "manifestId": "MARKET_STRUCTURE_MEMORY_ROLE_SEMANTICS_REFREEZE_V1",
+  "manifestVersion": "1.0",
+  "status": "FROZEN",
+  "decisionImpact": "SHADOW_ONLY",
+  "productionConsumersAllowed": false,
+  "supersedesForCurrentResearch": {
+    "manifestFile": "MARKET_STRUCTURE_RESEARCH_V0_FREEZE_MANIFEST.json",
+    "manifestVersion": "1.0",
+    "manifestFileSha256": "b7594fa98e41133ccebebf87cfb60220d1f969219d062d76a524a4ef90a68c0f",
+    "sourceCommit": "c9aff03045b52c12a9c5969899288fab4cc47980"
+  },
+  "versions": {
+    "marketStructureResearchVersion": "1.1-shadow",
+    "marketStructureEngineVersion": "1.5.9",
+    "marketStructureSchemaVersion": "1.16",
+    "marketStructureProjectionVersion": "2.7-shadow",
+    "roleLifecycleKernelVersion": "1.0.0-observe",
+    "roleEpisodeOriginVersion": "1.0-observe",
+    "geometricSupportSelectorVersion": "SIGNED_DOWNSIDE_SUPPORT_V3_PARAMETRIC_COUNT",
+    "kernelDirectionalVersion": "1.0",
+    "historicalLevelRegistryVersion": "1.0",
+    "downsideTargetAwareStructureVersion": "1.2-research"
+  },
+  "semanticManifestHashes": {
+    "marketStructureResearch": "f118bad2592aeb4e954615cbddc5926f1079ed4e3209ca8eb9a03f7070f7f3ad",
+    "roleLifecycleKernel": "5424a6c9b741b3aa89523637aa0f15cc8ec6f1d1e2ab230f6fcca0f1a179deb6",
+    "roleEpisodeOrigin": "0681acc67b9c3c7f462105d4f960117dc300b422fc35015a65ec014ad8fe0892",
+    "geometricSupportSelector": "c3f89e25959a176c74f07b7b72c28933b6c4e10338bf7afe87a1e979336ce304",
+    "kernelDirectional": "4d9626ebf601567b6df6ff1c3d57b4d15a568bb8a732a1a66fc95f41761b0e87",
+    "historicalLevelRegistry": "ade718462db0e67fe4f9ad6ffb3863a9ad67f0bf23b377e1320eebb1934e39bd"
+  },
+  "directionalCompatibilityContract": {
+    "directionalSupports": "directionalState == SUPPORT",
+    "directionalResistances": "directionalState == RESISTANCE",
+    "legacyDirectionalEligibility": "directionalState == currentRole AND geometryEligible",
+    "activeRoleAndGeometricAndKernelViewsAreAdditive": true
+  },
+  "memoryScope": {
+    "historicalRegistryTimeframes": ["1h"],
+    "historicalRegistryLookbackDays1h": 180,
+    "recentLocalLookbackDays15m": 30,
+    "extendedHistoricalRegistry15mImplemented": false
+  },
+  "frozenArtifacts": {
+    "MARKET_STRUCTURE_MEMORY_RESEARCH_V0_HYPOTHESES.json": "a74c6f2734910ef045fb937080a547a987114bf75442a2aa60403f5024906cee",
+    "LIQUIDITY_STAGE4_REPLAY_AUDIT.json": "d84423b70e1e49affe2f56ec8d6e8b157f375c7f6a1d0166a0fa020f6d238744",
+    "fixtures/market_structure_manual_smoke_v1.json": "59c025d40301debf13798ea7168650ad79735e985b09918f37a8e0b53742843a",
+    "fixtures/market_structure_production_baseline_v2.json": "6e33208687bbcc423b36f3b2d5eef06589dc6ab53509e9d9d7d26df75432b5e6",
+    "fixtures/market_structure_replay_golden_v2.json": "1b8290292f23823a3f840d6121d2b51d40d2ad2d1a6c29092de8ec89282c06f9",
+    "fixtures/post_entry_stage0_baseline_v1_2.json": "d96b679842a52ba5f697b8b2d33d3955e5f3c327938de61fd2d59266d1264b7b",
+    "fixtures/post_entry_stage2_scanner_candidate_prod_v2.json": "523a203fa2c7b5237ead35d5846afbe86b450f50750481c105a60135ca704c46"
+  },
+  "acceptance": {
+    "productionDifferenceCount": 0,
+    "futureLeakageCount": 0,
+    "determinismDifferenceCount": 0,
+    "productionHashLifecycleCount": 6,
+    "shortReplayLifecycleCount": 20,
+    "postEntryStage0SemanticHash": "302b8c2990eb688f1287f50547f4b92c3f1ef56d117fbadb95204e1e17445827",
+    "postEntryStage2FixtureSemanticHash": "7296cd8544b559c9039de919215bd7f2925da31c54b895ca2a0e2a8693d4fb93",
+    "manualSmokeFixtureStatus": "FROZEN_CAUSAL_REPLAY"
+  }
+}

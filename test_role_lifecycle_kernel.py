@@ -6,9 +6,15 @@ import json
 import unittest
 
 from market_structure.role_lifecycle_kernel import (
+    GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST,
+    GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH,
+    GEOMETRIC_SUPPORT_SELECTOR_VERSION,
     ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST,
     ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
     ROLE_LIFECYCLE_STAGES,
+    ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST,
+    ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH,
+    ROLE_EPISODE_ORIGIN_VERSION,
     RoleLifecycleKernel,
     directional_state_resolves_to_role,
     evaluate_role_lifecycle,
@@ -311,6 +317,39 @@ class RoleLifecycleStageTest(unittest.TestCase):
         # is resolution evidence, not an unlisted implicit stage condition.
         self.assertEqual(result["roleLifecycleStage"], "FRESH_UNPROVEN")
         self.assertEqual(result["roleResolutionState"], "PENDING_VALIDATION")
+        self.assertEqual(result["roleEpisodeOrigin"], "RECLAIM")
+        self.assertEqual(
+            result["roleEpisodeOriginEvidence"],
+            "EXPLICIT_CAUSAL_RECLAIM_EVENT",
+        )
+        self.assertTrue(result["historicalRoleEpisode"])
+
+    def test_episode_origin_separates_fresh_flip_and_continuation(self):
+        fresh = evaluate_role_lifecycle(
+            _zone(), analysis_time_ms=1_000, entry_price=100.0
+        )
+        self.assertEqual(fresh["roleEpisodeOrigin"], "FRESH_ORIGIN")
+        self.assertFalse(fresh["historicalRoleEpisode"])
+
+        flipped = evaluate_role_lifecycle(
+            _new_support_zone(), analysis_time_ms=1_000, entry_price=100.0
+        )
+        self.assertEqual(flipped["roleEpisodeOrigin"], "ROLE_FLIP")
+        self.assertTrue(flipped["historicalRoleEpisode"])
+
+        continuation_zone = _zone()
+        continuation_zone["structuralEvents"] = [
+            _event("SUPPORT_TOUCH_STARTED", 200),
+            _event("SUPPORT_TOUCH_STARTED", 300),
+        ]
+        continuation = evaluate_role_lifecycle(
+            continuation_zone, analysis_time_ms=1_000, entry_price=100.0
+        )
+        self.assertEqual(
+            continuation["roleLifecycleStage"], "ESTABLISHED_CURRENT_ROLE"
+        )
+        self.assertEqual(continuation["roleEpisodeOrigin"], "CONTINUATION")
+        self.assertFalse(continuation["historicalRoleEpisode"])
 
     def test_same_timestamp_break_reclaim_order_is_explicit_and_deterministic(self):
         zone = _zone(
@@ -385,7 +424,7 @@ class SignedSupportSelectorTest(unittest.TestCase):
         selector = result["selector"]
         self.assertEqual(selector["selectedSupportId"], "failed-1h")
         self.assertEqual(selector["alternateNearestSupportId"], "confirmed-15m")
-        self.assertEqual(selector["supportCandidateCountWithin3Pct"], 2)
+        self.assertEqual(selector["candidateCount"], 2)
         self.assertTrue(selector["supportContextConflict"])
         self.assertEqual(selector["nearestSupport1hId"], "failed-1h")
         self.assertEqual(selector["nearestSupport15mId"], "confirmed-15m")
@@ -415,6 +454,72 @@ class SignedSupportSelectorTest(unittest.TestCase):
         self.assertEqual(selector["selectedSupport"]["distancePct"], 0.0)
         self.assertTrue(selector["selectedSupport"]["insideZone"])
 
+    def test_candidate_count_tracks_parametric_max_distance(self):
+        near = _zone(zone_id="near", low=99.6, high=99.7)
+        within_five = _zone(zone_id="within-five", low=95.0, high=95.2)
+        outside_five = _zone(zone_id="outside-five", low=94.0, high=94.2)
+        snapshot = self._snapshot([near, within_five, outside_five], [])
+
+        within_three = evaluate_snapshot_role_lifecycle(
+            snapshot,
+            analysis_time_ms=1_000,
+            entry_price=100.0,
+            max_distance_pct=3.0,
+        )["selector"]
+        within_five_selector = evaluate_snapshot_role_lifecycle(
+            snapshot,
+            analysis_time_ms=1_000,
+            entry_price=100.0,
+            max_distance_pct=5.0,
+        )["selector"]
+
+        self.assertEqual(within_three["candidateCount"], 1)
+        self.assertEqual(within_five_selector["candidateCount"], 2)
+        self.assertEqual(within_five_selector["maxDistancePct"], 5.0)
+        self.assertNotIn(
+            "supportCandidateCountWithin3Pct", within_five_selector
+        )
+
+    def test_same_fresh_stage_reclaim_conflict_is_visible_by_episode_origin(self):
+        fresh = _zone(
+            zone_id="fresh", timeframe="15m", low=99.6, high=99.7
+        )
+        reclaimed = _zone(
+            zone_id="reclaimed",
+            timeframe="1h",
+            state="RECLAIMED_SUPPORT",
+            active_role="SUPPORT",
+            directional_state="UNRESOLVED",
+            low=99.7,
+            high=99.8,
+        )
+        reclaimed["structuralEvents"] = [
+            _event("SUPPORT_TOUCH_STARTED", 200),
+            _event("SUPPORT_BREAK", 300),
+            _event("SUPPORT_RECLAIM", 400),
+        ]
+        result = evaluate_snapshot_role_lifecycle(
+            self._snapshot([fresh], [reclaimed]),
+            analysis_time_ms=1_000,
+            entry_price=100.0,
+        )
+        selector = result["selector"]
+        self.assertEqual(
+            selector["selectedSupport"]["roleLifecycleStage"],
+            "FRESH_UNPROVEN",
+        )
+        self.assertEqual(
+            selector["alternateNearestSupport"]["roleLifecycleStage"],
+            "FRESH_UNPROVEN",
+        )
+        self.assertTrue(selector["supportContextConflict"])
+        self.assertIn(
+            "roleEpisodeOrigin", selector["supportContextConflictFields"]
+        )
+        self.assertIn(
+            "historicalRoleEpisode", selector["supportContextConflictFields"]
+        )
+
     def test_future_zone_availability_is_not_selectable(self):
         future = _zone(zone_id="future", low=99.9, high=100.0)
         future["firstConfirmedAtMs"] = 2_000
@@ -425,6 +530,108 @@ class SignedSupportSelectorTest(unittest.TestCase):
             entry_price=100.0,
         )
         self.assertEqual(result["selector"]["selectedSupportId"], "current")
+        self.assertEqual(
+            result["selector"]["futureAvailabilityExcludedZoneIds"],
+            ["future"],
+        )
+
+    def test_unknown_availability_is_fail_closed_and_audited(self):
+        unknown = _zone(zone_id="unknown", low=99.9, high=100.0)
+        unknown.pop("firstConfirmedAtMs")
+        current = _zone(zone_id="current", low=99.7, high=99.8)
+        result = evaluate_snapshot_role_lifecycle(
+            self._snapshot([unknown, current], []),
+            analysis_time_ms=1_000,
+            entry_price=100.0,
+        )
+        unknown_level = next(
+            item for item in result["levels"] if item["zoneId"] == "unknown"
+        )
+        self.assertFalse(unknown_level["availabilityTimestampKnown"])
+        self.assertFalse(unknown_level["availableAtAnalysis"])
+        self.assertEqual(
+            unknown_level["availabilityExclusionReason"],
+            "UNKNOWN_AVAILABLE_AT_TIMESTAMP",
+        )
+        selector = result["selector"]
+        self.assertEqual(selector["selectedSupportId"], "current")
+        self.assertEqual(selector["unknownAvailabilityExcludedCount"], 1)
+        self.assertEqual(
+            selector["unknownAvailabilityExcludedZoneIds"], ["unknown"]
+        )
+        self.assertEqual(
+            selector["availabilityPredicate"],
+            "availableAtAnalysis is true",
+        )
+        context = build_role_lifecycle_context(
+            self._snapshot([unknown, current], []),
+            analysis_time_ms=1_000,
+            entry_price=100.0,
+            suppressed_max_distance_pct=3.0,
+            shared_kernel_result=result,
+        )
+        self.assertEqual(
+            context["nearestGeometricSupport"]["zoneId"], "current"
+        )
+        self.assertEqual(
+            context["geometricSupportAvailability"]
+            ["unknownAvailabilityExcludedZoneIds"],
+            ["unknown"],
+        )
+
+    def test_resistance_availability_is_fail_closed_and_audited_symmetrically(self):
+        def resistance(zone_id: str, confirmed_at_ms: int):
+            return _zone(
+                zone_id=zone_id,
+                timeframe="1h",
+                origin_kind="HIGH",
+                state="ACTIVE_RESISTANCE",
+                active_role="RESISTANCE",
+                directional_state="RESISTANCE",
+                low=100.2,
+                high=100.3,
+                first_confirmed_at_ms=confirmed_at_ms,
+            )
+
+        unknown = resistance("unknown-resistance", 100)
+        unknown.pop("firstConfirmedAtMs")
+        future = resistance("future-resistance", 2_000)
+        current = resistance("current-resistance", 100)
+        snapshot = self._snapshot([], [unknown, future, current])
+        result = evaluate_snapshot_role_lifecycle(
+            snapshot, analysis_time_ms=1_000, entry_price=100.0
+        )
+        context = build_role_lifecycle_context(
+            snapshot,
+            analysis_time_ms=1_000,
+            entry_price=100.0,
+            suppressed_max_distance_pct=3.0,
+            shared_kernel_result=result,
+        )
+
+        self.assertEqual(
+            context["nearestGeometricResistance"]["zoneId"],
+            "current-resistance",
+        )
+        availability = context["geometricResistanceAvailability"]
+        self.assertEqual(
+            set(availability),
+            set(context["geometricSupportAvailability"]),
+        )
+        self.assertEqual(
+            availability["unknownAvailabilityExcludedCount"], 1
+        )
+        self.assertEqual(
+            availability["unknownAvailabilityExcludedZoneIds"],
+            ["unknown-resistance"],
+        )
+        self.assertEqual(
+            availability["futureAvailabilityExcludedCount"], 1
+        )
+        self.assertEqual(
+            availability["futureAvailabilityExcludedZoneIds"],
+            ["future-resistance"],
+        )
 
     def test_reachability_contract_lists_every_stage(self):
         result = evaluate_snapshot_role_lifecycle(
@@ -479,6 +686,51 @@ class RoleLifecycleManifestTest(unittest.TestCase):
             result["semanticManifestHash"],
             ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
         )
+
+    def test_additive_episode_and_selector_manifests_do_not_mutate_stage_freeze(self):
+        self.assertFalse(
+            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST[
+                "baseLifecycleStageMutation"
+            ]
+        )
+        self.assertEqual(
+            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST[
+                "baseLifecycleManifestHash"
+            ],
+            ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
+        )
+        self.assertEqual(
+            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST["version"],
+            ROLE_EPISODE_ORIGIN_VERSION,
+        )
+        self.assertEqual(
+            GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST[
+                "availabilityPredicate"
+            ],
+            "availableAtAnalysis is true",
+        )
+        self.assertEqual(
+            GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST["version"],
+            GEOMETRIC_SUPPORT_SELECTOR_VERSION,
+        )
+        for manifest, expected_hash in (
+            (
+                ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST,
+                ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH,
+            ),
+            (
+                GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST,
+                GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH,
+            ),
+        ):
+            payload = json.dumps(
+                manifest,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
+            self.assertEqual(hashlib.sha256(payload).hexdigest(), expected_hash)
 
 
 class ResearchAdapterParityTest(unittest.TestCase):

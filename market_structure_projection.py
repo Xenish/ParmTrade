@@ -14,7 +14,10 @@ from collections.abc import Mapping
 from typing import Any
 
 
-MARKET_STRUCTURE_PROJECTION_VERSION = "2.6-shadow"
+# V2.7 is the re-frozen projection identity paired with Market Structure
+# engine 1.5.9/schema 1.16.  Canonical entity storage and legacy directional
+# selector semantics are unchanged.
+MARKET_STRUCTURE_PROJECTION_VERSION = "2.7-shadow"
 MARKET_STRUCTURE_ROLLING_HISTORY_SCOPE = "ROLLING_WINDOW"
 MARKET_STRUCTURE_FULL_HISTORY_SCOPE = "FIXED_WARMUP_FULL_HISTORY"
 # Backward-compatible name used by the original rolling integration.

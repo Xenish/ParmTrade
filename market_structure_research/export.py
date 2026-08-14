@@ -31,6 +31,14 @@ MARKET_STRUCTURE_MEMORY_RESEARCH_COLUMNS = (
     "macroResistanceEvidenceStatusTp3",
     "macroResistanceAbsenceInterpretableTp3",
     "macroResistanceCountTp3", "macroResistanceCountObservedTp3",
+    "historicalLevelRegistryStatus", "historicalLevelRegistryVersion",
+    "historicalLevelRegistryHistoryCandleCount1h",
+    "historicalLevelRegistryLevelCount1h",
+    "historicalLevelRegistryMergedLevelCount1h",
+    "historicalLevelRegistryHistoricalOnlyLevelCount1h",
+    "historicalLevelRegistryCacheHit",
+    "historicalLevelRegistryCoverageClassification",
+    "historicalLevelRegistryAbsenceInterpretable",
     "nearestMacroResistancePrice", "nearestMacroResistanceAgeDays",
     "nearestMacroResistanceLastInteractionAgeDays",
     "nearestMacroResistanceObservedPrice",
@@ -52,6 +60,8 @@ MARKET_STRUCTURE_MEMORY_RESEARCH_COLUMNS = (
     "nearestGeometricSupportLegacyEligible", "nearestGeometricSupportLegacyRejectReason",
     "nearestGeometricSupportLegacySuppressed",
     "nearestGeometricSupportHistoricalImportance",
+    "nearestGeometricSupportLevelSource",
+    "nearestGeometricSupportHistoricalRegistryVersion",
     "nearestGeometricSupportCurrentRole", "nearestGeometricSupportPreviousRole",
     "nearestGeometricSupportRoleTransitionType",
     "nearestGeometricSupportHistoricalInteractionBeforeCurrentRole",
@@ -63,6 +73,21 @@ MARKET_STRUCTURE_MEMORY_RESEARCH_COLUMNS = (
     "roleFlipCount", "touchCountSinceCurrentRole", "reactionCountSinceCurrentRole",
     "roleLifecycleClass", "directionalEligibleLegacy",
     "directionalEligibleShadowV2", "directionalConfidenceShadow",
+    "roleLifecycleStage", "roleResolutionState", "contestationState",
+    "kernelRoleTransitionType",
+    "roleEpisodeOrigin", "roleEpisodeOriginEvidence",
+    "historicalRoleEpisode", "roleEpisodeOriginVersion",
+    "roleEpisodeOriginSemanticManifestHash",
+    "nearestGeometricSupportAvailabilityTimestampKnown",
+    "nearestGeometricSupportAvailableAtAnalysis",
+    "nearestGeometricSupportAvailabilityExclusionReason",
+    "unknownAvailabilityExcludedSupportCount",
+    "futureAvailabilityExcludedSupportCount",
+    "unknownAvailabilityExcludedResistanceCount",
+    "futureAvailabilityExcludedResistanceCount",
+    "kernelDirectionalEligible", "kernelDirectionalConfidence",
+    "kernelSupportLifecycleStage", "kernelRoleResolutionState",
+    "kernelContestationState", "kernelDirectionalSemanticManifestHash",
 )
 
 
@@ -94,6 +119,12 @@ def flatten_market_structure_research_row(item: Mapping[str, Any]) -> dict[str, 
     historical = _mapping(research.get("historicalPriceCoverage"))
     historical_tp3 = _mapping(_mapping(historical.get("targets")).get("tp3"))
     macro = _mapping(research.get("macroStructureMemory"))
+    historical_registry = _mapping(
+        research.get("historicalLevelRegistry")
+    )
+    historical_registry_merge = _mapping(
+        historical_registry.get("merge")
+    )
     macro_tp3 = _mapping(
         _mapping(_mapping(macro.get("targetContext")).get("targets")).get("tp3")
     )
@@ -105,6 +136,12 @@ def flatten_market_structure_research_row(item: Mapping[str, Any]) -> dict[str, 
         )
     )
     role = _mapping(research.get("roleLifecycleContext"))
+    support_availability = _mapping(
+        role.get("geometricSupportAvailability")
+    )
+    resistance_availability = _mapping(
+        role.get("geometricResistanceAvailability")
+    )
     hypothesis_eligibility = _mapping(
         _mapping(research.get("frozenHypothesisEligibility")).get("hypotheses")
     )
@@ -272,6 +309,31 @@ def flatten_market_structure_research_row(item: Mapping[str, Any]) -> dict[str, 
             "macroResistanceCountObserved",
             macro_tp3.get("macroResistanceCount"),
         ),
+        "historicalLevelRegistryStatus": historical_registry.get("status"),
+        "historicalLevelRegistryVersion": historical_registry.get(
+            "registryVersion"
+        ),
+        "historicalLevelRegistryHistoryCandleCount1h": (
+            historical_registry.get("historyCandleCount1h")
+        ),
+        "historicalLevelRegistryLevelCount1h": historical_registry.get(
+            "levelCount1h"
+        ),
+        "historicalLevelRegistryMergedLevelCount1h": (
+            historical_registry_merge.get("mergedLevelCount1h")
+        ),
+        "historicalLevelRegistryHistoricalOnlyLevelCount1h": len(
+            historical_registry_merge.get("historicalOnlyZoneIds", [])
+        ),
+        "historicalLevelRegistryCacheHit": historical_registry.get(
+            "cacheHit"
+        ),
+        "historicalLevelRegistryCoverageClassification": (
+            historical_registry.get("coverageClassification")
+        ),
+        "historicalLevelRegistryAbsenceInterpretable": (
+            historical_registry.get("absenceInterpretable")
+        ),
         "nearestMacroResistancePrice": nearest_macro.get("center"),
         "nearestMacroResistanceAgeDays": nearest_macro.get("ageDays"),
         "nearestMacroResistanceLastInteractionAgeDays": nearest_macro.get("lastInteractionAgeDays"),
@@ -331,6 +393,12 @@ def flatten_market_structure_research_row(item: Mapping[str, Any]) -> dict[str, 
         "nearestGeometricSupportHistoricalImportance": geometric.get(
             "historicalImportance"
         ),
+        "nearestGeometricSupportLevelSource": geometric.get(
+            "researchLevelSource"
+        ),
+        "nearestGeometricSupportHistoricalRegistryVersion": geometric.get(
+            "historicalRegistryVersion"
+        ),
         "nearestGeometricSupportCurrentRole": geometric.get("currentRole"),
         "nearestGeometricSupportPreviousRole": geometric.get("previousRole"),
         "nearestGeometricSupportRoleTransitionType": geometric.get(
@@ -368,6 +436,64 @@ def flatten_market_structure_research_row(item: Mapping[str, Any]) -> dict[str, 
         "directionalEligibleLegacy": geometric.get("directionalEligibleLegacy"),
         "directionalEligibleShadowV2": geometric.get("directionalEligibleShadowV2"),
         "directionalConfidenceShadow": geometric.get("directionalConfidenceShadow"),
+        "roleLifecycleStage": geometric.get("roleLifecycleStage"),
+        "roleResolutionState": geometric.get("roleResolutionState"),
+        "contestationState": geometric.get("contestationState"),
+        "kernelRoleTransitionType": geometric.get(
+            "kernelRoleTransitionType"
+        ),
+        "roleEpisodeOrigin": geometric.get("roleEpisodeOrigin"),
+        "roleEpisodeOriginEvidence": geometric.get(
+            "roleEpisodeOriginEvidence"
+        ),
+        "historicalRoleEpisode": geometric.get("historicalRoleEpisode"),
+        "roleEpisodeOriginVersion": geometric.get(
+            "roleEpisodeOriginVersion"
+        ),
+        "roleEpisodeOriginSemanticManifestHash": geometric.get(
+            "roleEpisodeOriginSemanticManifestHash"
+        ),
+        "nearestGeometricSupportAvailabilityTimestampKnown": geometric.get(
+            "availabilityTimestampKnown"
+        ),
+        "nearestGeometricSupportAvailableAtAnalysis": geometric.get(
+            "availableAtAnalysis"
+        ),
+        "nearestGeometricSupportAvailabilityExclusionReason": geometric.get(
+            "availabilityExclusionReason"
+        ),
+        "unknownAvailabilityExcludedSupportCount": support_availability.get(
+            "unknownAvailabilityExcludedCount"
+        ),
+        "futureAvailabilityExcludedSupportCount": support_availability.get(
+            "futureAvailabilityExcludedCount"
+        ),
+        "unknownAvailabilityExcludedResistanceCount": (
+            resistance_availability.get(
+                "unknownAvailabilityExcludedCount"
+            )
+        ),
+        "futureAvailabilityExcludedResistanceCount": (
+            resistance_availability.get(
+                "futureAvailabilityExcludedCount"
+            )
+        ),
+        "kernelDirectionalEligible": geometric.get("kernelDirectionalEligible"),
+        "kernelDirectionalConfidence": geometric.get(
+            "kernelDirectionalConfidence"
+        ),
+        "kernelSupportLifecycleStage": geometric.get(
+            "kernelSupportLifecycleStage"
+        ),
+        "kernelRoleResolutionState": geometric.get(
+            "kernelRoleResolutionState"
+        ),
+        "kernelContestationState": geometric.get(
+            "kernelContestationState"
+        ),
+        "kernelDirectionalSemanticManifestHash": geometric.get(
+            "kernelDirectionalSemanticManifestHash"
+        ),
     }
 
 

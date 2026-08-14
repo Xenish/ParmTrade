@@ -1,0 +1,75 @@
+{
+  "fixtureVersion": "market-structure-replay-golden-v2",
+  "engineVersion": "1.5.9",
+  "schemaVersion": "1.16",
+  "projectionVersion": "2.7-shadow",
+  "researchVersion": "1.1-shadow",
+  "symbol": "KOMAUSDT",
+  "source": "validation_data/KOMAUSDT_2026-07-27_2026-08-10",
+  "replayIndices": [
+    700,
+    725,
+    750,
+    775,
+    800,
+    825,
+    850,
+    875,
+    900,
+    925,
+    950,
+    975,
+    1000,
+    1025,
+    1050,
+    1075,
+    1100,
+    1125,
+    1150,
+    1175
+  ],
+  "expected": {
+    "pointCount": 20,
+    "productionDifferenceCount": 0,
+    "futureLeakageCount": 0,
+    "coverageStates": {
+      "MAPPED_LOCAL": 15,
+      "NO_LOCAL_LEVEL_BUT_MACRO_EXISTS": 5
+    },
+    "suppressedLevelObservationCount": 38,
+    "macroReferenceObservationCount": 820,
+    "legacyRoleClasses": {
+      "ESTABLISHED_CURRENT_ROLE": 138,
+      "FAILED_CURRENT_ROLE": 307,
+      "FRESH_UNPROVEN": 234,
+      "HEAVILY_CONTESTED": 38,
+      "HISTORICAL_LEVEL_NEW_ROLE_CONFIRMED": 104,
+      "HISTORICAL_LEVEL_NEW_ROLE_RETESTED": 16,
+      "HISTORICAL_LEVEL_NEW_ROLE_UNCONFIRMED": 229
+    },
+    "kernelLifecycleStages": {
+      "ESTABLISHED_CURRENT_ROLE": 65,
+      "FAILED_CURRENT_ROLE": 307,
+      "FRESH_UNPROVEN": 234,
+      "NEW_ROLE_CONFIRMED": 168,
+      "NEW_ROLE_RETESTED": 24,
+      "NEW_ROLE_UNCONFIRMED": 268
+    },
+    "roleEpisodeOrigins": {
+      "CONTINUATION": 172,
+      "FRESH_ORIGIN": 177,
+      "RECLAIM": 261,
+      "ROLE_FLIP": 456
+    },
+    "kernelDirectionalEligibleObservationCount": 316,
+    "registryMergedLevelObservationCount": 636,
+    "registryHistoricalOnlyLevelObservationCount": 197,
+    "nearestRegistrySupportObservationCount": 0,
+    "availabilityExclusions": {
+      "supportUnknown": 0,
+      "supportFuture": 0,
+      "resistanceUnknown": 0,
+      "resistanceFuture": 0
+    }
+  }
+}

@@ -45,7 +45,7 @@ class MarketStructureIntegrationTest(unittest.TestCase):
         )
         config = scanner.build_model_config()["marketStructure"]
         self.assertEqual(config["decisionImpact"], "SHADOW_ONLY")
-        self.assertEqual(config["projectionVersion"], "2.6-shadow")
+        self.assertEqual(config["projectionVersion"], "2.7-shadow")
         self.assertEqual(config["requiredHistoryBars"], {"15m": 192, "1h": 168})
 
     def test_shadow_builder_uses_frozen_history_and_returns_available(self):
@@ -63,8 +63,8 @@ class MarketStructureIntegrationTest(unittest.TestCase):
         self.assertEqual(shadow["marketStructureQualityReasons"], [])
         self.assertIsNone(shadow["marketStructureError"])
         structure = shadow["marketStructure"]
-        self.assertEqual(structure["engineVersion"], "1.5.8")
-        self.assertEqual(structure["schemaVersion"], "1.15")
+        self.assertEqual(structure["engineVersion"], "1.5.9")
+        self.assertEqual(structure["schemaVersion"], "1.16")
         self.assertNotIn("marketStructure", structure)
         self.assertEqual(
             structure["integrationProjection"]["version"],

@@ -10,7 +10,10 @@ from post_entry_research.collector import (
     validate_post_entry_feature_record,
 )
 from post_entry_research.downside_target_aware_structure import (
+    DOWNSIDE_SUPPORT_SELECTOR_MAX_DISTANCE_PCT,
     DOWNSIDE_TARGET_LABELS,
+    LEGACY_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION,
+    PRE_TARGET_SCOPED_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION,
     build_downside_target_aware_structure,
     validate_downside_target_aware_structure,
 )
@@ -27,6 +30,7 @@ def _support(zone_id, low, high, *, timeframe="15m", importance="HIGH"):
         "validatedLow": low - 0.05,
         "validatedHigh": high + 0.05,
         "state": "RECLAIMED_SUPPORT",
+        "activeRole": "SUPPORT",
         "directionalState": "SUPPORT",
         "currentPriceContext": "ROLE_INTACT",
         "structuralImportance": importance,
@@ -35,6 +39,7 @@ def _support(zone_id, low, high, *, timeframe="15m", importance="HIGH"):
         "reactionCount": 3,
         "successfulReactionCount": 2,
         "roleFlipCount": 1,
+        "firstConfirmedAtMs": ENTRY - 10_000,
         "timeframe": timeframe,
     }
 
@@ -189,10 +194,32 @@ class DownsideTargetAwareContractTest(unittest.TestCase):
         self.assertAlmostEqual(pool["distanceAtr"], 0.7)
         self.assertEqual(pool["lastReclaimAtMs"], ENTRY - 1_000)
 
-    def test_no_cross_timeframe_merge_and_taken_pool_is_retained(self):
+    def test_nearest_selector_stays_at_three_while_corridor_reaches_target(self):
         target = self.value["targets"]["minus5pct"]
         self.assertEqual(target["support"]["count15m"], 3)
         self.assertEqual(target["support"]["count1h"], 1)
+        self.assertNotIn(
+            "S-5", self.value["supportSelector"]["candidateZoneIdsInOrder"]
+        )
+        self.assertEqual(
+            self.value["supportSelector"]["maxDistancePct"],
+            DOWNSIDE_SUPPORT_SELECTOR_MAX_DISTANCE_PCT,
+        )
+        self.assertEqual(
+            target["supportCorridorSelector"]["maxDistancePct"], 5.0
+        )
+        self.assertEqual(
+            target["supportCorridorSelector"]["candidateZoneIdsInOrder"],
+            ["S-ENTRY", "S-1", "S-2", "S-5"],
+        )
+        self.assertEqual(
+            [
+                self.value["targets"][label]["supportCorridorSelector"]
+                ["maxDistancePct"]
+                for label in DOWNSIDE_TARGET_LABELS
+            ],
+            [1.0, 2.0, 3.0, 5.0],
+        )
         taken = next(
             item for item in target["sellSideLiquidity"]["levels"]
             if item["liquidityPoolId"] == "L-5"
@@ -205,7 +232,9 @@ class DownsideTargetAwareContractTest(unittest.TestCase):
             sr = shadow["marketStructure"]["timeframes"][timeframe][
                 "supportResistance"
             ]
-            sr["semantic"]["directionalSupports"] = []
+            for zone in sr["zones"]:
+                zone["activeRole"] = "RESISTANCE"
+                zone["state"] = "ACTIVE_RESISTANCE"
             shadow["marketStructure"]["timeframes"][timeframe]["imbalance"][
                 "actionableFvgs"
             ] = []
@@ -216,6 +245,82 @@ class DownsideTargetAwareContractTest(unittest.TestCase):
         self.assertEqual(first["type"], "SELL_SIDE_LIQUIDITY")
         self.assertEqual(first["state"], "RECLAIMED")
         self.assertIsNone(first["structuralRelevance"])
+
+    def test_canonical_selector_ignores_legacy_list_and_keeps_pending_roles(self):
+        shadow = downside_shadow()
+        sr = shadow["marketStructure"]["timeframes"]["15m"][
+            "supportResistance"
+        ]
+        sr["semantic"]["directionalSupports"] = []
+        sr["zones"][0]["directionalState"] = "CONTESTED"
+        sr["zones"][1]["directionalState"] = "UNRESOLVED"
+
+        projected = build_downside_target_aware_structure(
+            shadow, entry_price=100.0, direction="LONG"
+        )
+
+        self.assertEqual(
+            projected["supportSelector"]["candidateZoneIdsInOrder"],
+            ["S-ENTRY", "S-1", "S-2"],
+        )
+        self.assertEqual(
+            [
+                item["zoneId"]
+                for item in projected["targets"]["minus1pct"]["support"]["levels"]
+            ],
+            ["S-ENTRY", "S-1"],
+        )
+
+    def test_future_support_is_excluded_by_selector_availability(self):
+        shadow = downside_shadow()
+        sr = shadow["marketStructure"]["timeframes"]["15m"][
+            "supportResistance"
+        ]
+        sr["zones"][0]["firstConfirmedAtMs"] = ENTRY + 1
+
+        projected = build_downside_target_aware_structure(
+            shadow, entry_price=100.0, direction="LONG"
+        )
+
+        self.assertNotIn(
+            "S-ENTRY", projected["supportSelector"]["candidateZoneIdsInOrder"]
+        )
+        self.assertEqual(
+            [
+                item["zoneId"]
+                for item in projected["targets"]["minus1pct"]["support"]["levels"]
+            ],
+            ["S-1"],
+        )
+
+    def test_legacy_one_point_zero_record_remains_readable(self):
+        legacy = copy.deepcopy(self.value)
+        legacy["version"] = LEGACY_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION
+        legacy.pop("supportSelector")
+        for target in legacy["targets"].values():
+            target.pop("supportCorridorSelector")
+        validate_downside_target_aware_structure(
+            legacy, entry_price=100.0, direction="LONG"
+        )
+
+    def test_one_point_one_global_selector_record_remains_readable(self):
+        previous = copy.deepcopy(self.value)
+        previous["version"] = (
+            PRE_TARGET_SCOPED_DOWNSIDE_TARGET_AWARE_STRUCTURE_VERSION
+        )
+        for target in previous["targets"].values():
+            target.pop("supportCorridorSelector")
+        minus5 = previous["targets"]["minus5pct"]
+        minus5["support"]["levels"] = [
+            item for item in minus5["support"]["levels"]
+            if item["zoneId"] != "S-5"
+        ]
+        minus5["support"]["count1h"] -= 1
+        minus5["support"]["totalCount"] -= 1
+        minus5["rawDownsideStructureCount"] -= 1
+        validate_downside_target_aware_structure(
+            previous, entry_price=100.0, direction="LONG"
+        )
 
     def test_validator_rejects_count_geometry_first_and_cross_target_tampering(self):
         mutations = []
@@ -242,6 +347,20 @@ class DownsideTargetAwareContractTest(unittest.TestCase):
         family["totalCount"] -= 1
         lost_level["targets"]["minus2pct"]["rawDownsideStructureCount"] -= 1
         mutations.append(lost_level)
+
+        wrong_selector = copy.deepcopy(self.value)
+        wrong_selector["supportSelector"]["candidateZoneIdsInOrder"] = ["S-2"]
+        mutations.append(wrong_selector)
+
+        wrong_selected = copy.deepcopy(self.value)
+        wrong_selected["supportSelector"]["selectedSupportId"] = "S-2"
+        mutations.append(wrong_selected)
+
+        wrong_corridor = copy.deepcopy(self.value)
+        wrong_corridor["targets"]["minus5pct"]["supportCorridorSelector"][
+            "candidateZoneIdsInOrder"
+        ].remove("S-5")
+        mutations.append(wrong_corridor)
 
         for mutated in mutations:
             with self.subTest(), self.assertRaises((TypeError, ValueError)):

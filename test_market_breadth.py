@@ -1,14 +1,30 @@
+import copy
+import csv
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import market_breadth
+from genesis import (
+    GENESIS_OUTPUT_FIELDS,
+    GENESIS_REQUIRED_FEATURES,
+    classify_genesis,
+)
+from long_entry_policy import evaluate_prod4
 
 from market_breadth import (
+    FRESH_RECOVERY_SHADOW_FIELDS,
     FIFTEEN_MINUTES_MS, build_hypothesis_summary, build_market_context_summary,
-    build_market_panel, build_market_timeline, candidate_cross_section_features,
+    build_fresh_recovery_shadow, build_genesis_shadow, build_market_panel,
+    build_market_timeline,
+    candidate_cross_section_features,
     candidate_panel_acceleration_features, contract_windows_from_registry,
     eligible_contracts, enrich_candidates, momentum_features_from_observation_window,
-    enrich_lifecycle_pre_entry_context, fetch_symbol_history, symbol_point_metrics,
+    enrich_lifecycle_pre_entry_context, fetch_symbol_history,
+    fresh_recovery_manifest_fields, genesis_manifest_fields, run_analysis,
+    symbol_point_metrics,
     update_historical_universe_registry,
 )
 
@@ -34,6 +50,533 @@ class MarketBreadthTests(unittest.TestCase):
                 if params["startTime"] <= int(row[0]) <= params["endTime"]
             ]
             return rows[:params["limit"]]
+
+    @staticmethod
+    def fresh_candles(point, *, lows=None):
+        lows = lows or [10.0, 9.9, 9.8, 9.7, 9.6, 9.4, 9.5, 9.6]
+        closes = [10.5, 10.4, 10.3, 10.2, 10.1, 9.5, 9.7, 9.8]
+        return [{
+            "openTime": point - (len(lows) - index) * FIFTEEN_MINUTES_MS,
+            "closeTime": point - (len(lows) - index - 1) * FIFTEEN_MINUTES_MS - 1,
+            "low": low,
+            "close": closes[index],
+        } for index, low in enumerate(lows)]
+
+    @staticmethod
+    def complete_genesis_candidate(signal_id="S1", *, flagged=False):
+        point = 10 * FIFTEEN_MINUTES_MS
+        return {
+            "variantLifecycleId": signal_id,
+            "signalTimeMs": point,
+            "symbol": f"{signal_id}USDT",
+            "candidateReturn1h": 3.5,
+            "rvolDelta30m": 1.0,
+            "oiDelta30m": 1.0,
+            "takerBuyShareDelta30m": 1.0,
+            "recent30Return": 3.0,
+            "prior30Return": 1.5,
+            "nonOverlapping30mAccelerationPctPoints": 1.5,
+            "recoveryFromRecentLowPct": 4.0,
+            "rolling1hMomentumDelta30mPctPoints": -0.5,
+            "signalPrice": 9.8,
+            "atr14_1h": 1.0,
+            market_breadth._FRESH_RECOVERY_CANDLES_KEY: (
+                MarketBreadthTests.fresh_candles(point)
+            ),
+            "prod4Evaluation": {
+                "fourFilterFlag": flagged,
+                "desiredDecision": "REJECT" if flagged else "PASS",
+            },
+            "longEligibility": {
+                "desiredDecision": "REJECT" if flagged else "PASS",
+            },
+        }
+
+    def enrich_genesis_candidates(self, candidates):
+        point = 10 * FIFTEEN_MINUTES_MS
+        return enrich_candidates(candidates, [{
+            "effectiveTimeMs": point,
+            "medianRvol15m": 1.5,
+            "marketRvolUniverseCount": 10,
+            "marketRvolValidCount": 10,
+        }])
+
+    def test_every_candidate_has_complete_shadow_or_explicit_partial_reason(self):
+        complete = self.complete_genesis_candidate()
+        partial = {
+            "variantLifecycleId": "PARTIAL",
+            "signalTimeMs": complete["signalTimeMs"],
+            "symbol": "PARTIALUSDT",
+        }
+        enriched = self.enrich_genesis_candidates([complete, partial])
+        self.assertEqual(len(enriched), 2)
+        self.assertEqual(enriched[0]["genesisDataQuality"], "COMPLETE")
+        self.assertIsNotNone(enriched[0]["genesisState"])
+        self.assertEqual(enriched[1]["genesisDataQuality"], "PARTIAL")
+        self.assertIsNone(enriched[1]["genesisState"])
+        self.assertTrue(enriched[1]["genesisMissingFeatures"])
+        self.assertIn(
+            "PARTIAL_REQUIRED_FEATURES_MISSING",
+            enriched[1]["genesisReasonCodes"],
+        )
+        for row in enriched:
+            self.assertTrue(set(GENESIS_OUTPUT_FIELDS).issubset(row))
+            self.assertIn("rolling1hMomentumDelta30mPctPoints", row)
+            self.assertIn("nonOverlapping30mAccelerationPctPoints", row)
+            self.assertLessEqual(row["featureCutoffTimeMs"], row["signalTimeMs"])
+            self.assertEqual(row["decisionTimeMs"], row["signalTimeMs"])
+
+    def test_prod4_flagged_and_pass_candidates_both_receive_genesis(self):
+        flagged = self.complete_genesis_candidate("FLAGGED", flagged=True)
+        passed = self.complete_genesis_candidate("PASSED", flagged=False)
+        decision_contracts = [
+            copy.deepcopy(flagged["prod4Evaluation"]),
+            copy.deepcopy(passed["prod4Evaluation"]),
+            copy.deepcopy(flagged["longEligibility"]),
+            copy.deepcopy(passed["longEligibility"]),
+        ]
+        enriched = self.enrich_genesis_candidates([flagged, passed])
+        self.assertEqual([row["genesisDataQuality"] for row in enriched], [
+            "COMPLETE", "COMPLETE",
+        ])
+        self.assertEqual(enriched[0]["prod4Evaluation"]["desiredDecision"], "REJECT")
+        self.assertEqual(enriched[1]["prod4Evaluation"]["desiredDecision"], "PASS")
+        self.assertIsNotNone(enriched[0]["genesisState"])
+        self.assertIsNotNone(enriched[1]["genesisState"])
+        self.assertEqual(enriched[0]["prod4Evaluation"], decision_contracts[0])
+        self.assertEqual(enriched[1]["prod4Evaluation"], decision_contracts[1])
+        self.assertEqual(enriched[0]["longEligibility"], decision_contracts[2])
+        self.assertEqual(enriched[1]["longEligibility"], decision_contracts[3])
+
+    def test_genesis_classifier_receives_only_frozen_causal_projection(self):
+        candidate = self.complete_genesis_candidate()
+        candidate.update({
+            "mfe4hPct": 999.0,
+            "mfe1Hit": True,
+            "mae4hPct": -999.0,
+            "tpHit": True,
+            "slHit": False,
+            "futureReturn": 999.0,
+        })
+        with patch(
+            "market_breadth.classify_genesis", wraps=classify_genesis
+        ) as classifier:
+            enriched = self.enrich_genesis_candidates([candidate])[0]
+        classifier.assert_called_once()
+        classifier_input = classifier.call_args.args[0]
+        self.assertEqual(tuple(classifier_input), GENESIS_REQUIRED_FEATURES)
+        self.assertEqual(set(classifier_input), set(GENESIS_REQUIRED_FEATURES))
+        self.assertNotIn("mfe4hPct", classifier_input)
+        self.assertNotIn("mae4hPct", classifier_input)
+        self.assertNotIn("futureReturn", classifier_input)
+        self.assertEqual(enriched["genesisDataQuality"], "COMPLETE")
+
+    def test_genesis_shadow_rejects_future_feature_cutoff(self):
+        candidate = self.complete_genesis_candidate()
+        candidate["featureCutoffTimeMs"] = candidate["signalTimeMs"] + 1
+        candidate["decisionTimeMs"] = candidate["signalTimeMs"]
+        with self.assertRaisesRegex(ValueError, "cutoff"):
+            build_genesis_shadow(candidate)
+
+    def test_manifest_genesis_counts_are_complete_and_deterministic(self):
+        complete = self.complete_genesis_candidate()
+        partial = {
+            "variantLifecycleId": "PARTIAL",
+            "signalTimeMs": complete["signalTimeMs"],
+            "symbol": "PARTIALUSDT",
+        }
+        candidates = self.enrich_genesis_candidates([complete, partial])
+        fields = genesis_manifest_fields(candidates)
+        self.assertEqual(fields["genesisClassifierVersion"], "GENESIS_V1")
+        self.assertEqual(fields["genesisCompleteCount"], 1)
+        self.assertEqual(fields["genesisPartialCount"], 1)
+        self.assertEqual(fields["genesisUnclassifiedCount"], 1)
+        self.assertEqual(sum(fields["genesisStateCounts"].values()), 1)
+        self.assertEqual(
+            list(fields["genesisStateCounts"]),
+            sorted(fields["genesisStateCounts"]),
+        )
+
+    def test_every_candidate_has_fresh_shadow_or_explicit_unavailable_reason(self):
+        complete = self.complete_genesis_candidate()
+        missing = self.complete_genesis_candidate("MISSING")
+        missing[market_breadth._FRESH_RECOVERY_CANDLES_KEY] = []
+        enriched = self.enrich_genesis_candidates([complete, missing])
+        self.assertEqual(enriched[0]["freshRecoveryDataQuality"], "COMPLETE")
+        self.assertIsInstance(enriched[0]["freshGeometry"], bool)
+        self.assertEqual(enriched[1]["freshRecoveryDataQuality"], "UNAVAILABLE")
+        self.assertIsNone(enriched[1]["freshGeometry"])
+        self.assertEqual(
+            enriched[1]["freshRecoveryMissingReason"],
+            "INSUFFICIENT_CANDLE_HISTORY",
+        )
+        for row in enriched:
+            self.assertTrue(set(FRESH_RECOVERY_SHADOW_FIELDS).issubset(row))
+            self.assertNotIn(market_breadth._FRESH_RECOVERY_CANDLES_KEY, row)
+            self.assertLessEqual(row["featureCutoffTimeMs"], row["decisionTimeMs"])
+            self.assertLessEqual(row["decisionTimeMs"], row["signalTimeMs"])
+
+    def test_prod4_flagged_and_pass_candidates_both_receive_fresh_shadow(self):
+        flagged = self.complete_genesis_candidate("FLAGGED", flagged=True)
+        passed = self.complete_genesis_candidate("PASSED", flagged=False)
+        before = [(copy.deepcopy(row["prod4Evaluation"]),
+                   copy.deepcopy(row["longEligibility"]))
+                  for row in (flagged, passed)]
+        enriched = self.enrich_genesis_candidates([flagged, passed])
+        self.assertEqual(
+            [row["freshRecoveryDataQuality"] for row in enriched],
+            ["COMPLETE", "COMPLETE"],
+        )
+        self.assertEqual(enriched[0]["prod4Evaluation"], before[0][0])
+        self.assertEqual(enriched[1]["prod4Evaluation"], before[1][0])
+        self.assertEqual(enriched[0]["longEligibility"], before[0][1])
+        self.assertEqual(enriched[1]["longEligibility"], before[1][1])
+
+    def test_complete_fresh_observation_can_have_geometry_false(self):
+        candidate = self.complete_genesis_candidate()
+        candidate["signalPrice"] = 10.2
+        enriched = self.enrich_genesis_candidates([candidate])[0]
+        self.assertTrue(enriched["searchFresh_pattern"])
+        self.assertEqual(enriched["freshRecoveryDataQuality"], "COMPLETE")
+        self.assertFalse(enriched["freshGeometry"])
+        self.assertIsNone(enriched["freshRecoveryMissingReason"])
+
+    def test_missing_fresh_pivot_is_unavailable_and_geometry_null(self):
+        candidate = self.complete_genesis_candidate()
+        point = candidate["signalTimeMs"]
+        candidate[market_breadth._FRESH_RECOVERY_CANDLES_KEY] = self.fresh_candles(
+            point, lows=[10.0, 9.9, 9.8, 9.7, 9.6, 9.5, 9.4, 9.3]
+        )
+        enriched = self.enrich_genesis_candidates([candidate])[0]
+        self.assertFalse(enriched["searchFresh_pattern"])
+        self.assertIsNone(enriched["searchFresh_idx"])
+        self.assertIsNone(enriched["freshGeometry"])
+        self.assertEqual(enriched["freshRecoveryDataQuality"], "UNAVAILABLE")
+        self.assertEqual(
+            enriched["freshRecoveryMissingReason"],
+            "SEARCH_FRESH_PIVOT_NOT_FOUND",
+        )
+
+    def test_fresh_classifier_receives_only_causal_frozen_candle_projection(self):
+        candidate = self.complete_genesis_candidate()
+        point = candidate["signalTimeMs"]
+        for candle_row in candidate[market_breadth._FRESH_RECOVERY_CANDLES_KEY]:
+            candle_row.update({"mfe4hPct": 999.0, "outcome": "WIN"})
+        candidate.update({"mfe4hPct": 999.0, "mae4hPct": -999.0, "tpHit": True})
+        future_candle = {
+            "openTime": point,
+            "closeTime": point + FIFTEEN_MINUTES_MS - 1,
+            "low": 1.0,
+            "close": 1.0,
+            "outcome": "FUTURE",
+        }
+        baseline = self.enrich_genesis_candidates([copy.deepcopy(candidate)])[0]
+        candidate[market_breadth._FRESH_RECOVERY_CANDLES_KEY].append(future_candle)
+        with patch(
+            "market_breadth.reconstruct_fresh_structural_recovery",
+            wraps=market_breadth.reconstruct_fresh_structural_recovery,
+        ) as classifier:
+            with_future = self.enrich_genesis_candidates([candidate])[0]
+        classifier.assert_called_once()
+        classifier_candles = classifier.call_args.args[0]
+        self.assertTrue(classifier_candles)
+        self.assertTrue(all(
+            set(row) == {"openTime", "closeTime", "low", "close"}
+            and row["closeTime"] < point
+            for row in classifier_candles
+        ))
+        for field in FRESH_RECOVERY_SHADOW_FIELDS:
+            self.assertEqual(with_future[field], baseline[field])
+
+    def test_fresh_shadow_enforces_cutoff_decision_signal_order(self):
+        candidate = self.complete_genesis_candidate()
+        point = candidate["signalTimeMs"]
+        candidate.update({"featureCutoffTimeMs": point + 1, "decisionTimeMs": point})
+        with self.assertRaisesRegex(ValueError, "cutoff"):
+            build_fresh_recovery_shadow(candidate)
+        candidate.update({"featureCutoffTimeMs": point, "decisionTimeMs": point + 1})
+        with self.assertRaisesRegex(ValueError, "decision time"):
+            build_fresh_recovery_shadow(candidate)
+
+    def test_manifest_fresh_counts_cover_baseline_population(self):
+        complete_true = self.complete_genesis_candidate("TRUE")
+        complete_false = self.complete_genesis_candidate("FALSE")
+        complete_false["signalPrice"] = 10.2
+        unavailable = self.complete_genesis_candidate("NULL")
+        unavailable[market_breadth._FRESH_RECOVERY_CANDLES_KEY] = []
+        candidates = self.enrich_genesis_candidates([
+            complete_true, complete_false, unavailable,
+        ])
+        fields = fresh_recovery_manifest_fields(candidates)
+        self.assertEqual(fields["freshRecoveryVersion"], "FRESH_SR_V1")
+        self.assertEqual(fields["freshRecoveryCompleteCount"], 2)
+        self.assertEqual(fields["freshRecoveryUnavailableCount"], 1)
+        self.assertEqual(fields["freshGeometryTrueCount"], 1)
+        self.assertEqual(fields["freshGeometryFalseCount"], 1)
+        self.assertEqual(fields["freshGeometryNullCount"], 1)
+        self.assertEqual(
+            fields["freshRecoveryCompleteCount"]
+            + fields["freshRecoveryUnavailableCount"],
+            len(candidates),
+        )
+
+    def test_fresh_shadow_on_off_has_no_production_decision_difference(self):
+        candidate = self.complete_genesis_candidate("ISOLATION", flagged=True)
+        timeline = [{
+            "effectiveTimeMs": candidate["signalTimeMs"],
+            "medianRvol15m": 1.5,
+            "marketRvolUniverseCount": 10,
+            "marketRvolValidCount": 10,
+        }]
+        enabled = enrich_candidates([copy.deepcopy(candidate)], timeline)[0]
+        disabled = enrich_candidates(
+            [copy.deepcopy(candidate)], timeline,
+            fresh_recovery_shadow_enabled=False,
+        )[0]
+        production_fields = ("prod4Evaluation", "longEligibility")
+        self.assertEqual(
+            {field: enabled[field] for field in production_fields},
+            {field: disabled[field] for field in production_fields},
+        )
+        self.assertIn("freshRecoveryVersion", enabled)
+        self.assertNotIn("freshRecoveryVersion", disabled)
+
+    def test_baseline_loader_preserves_prod4_sidecars_for_join_free_export(self):
+        candidate = self.complete_genesis_candidate("LOADED", flagged=True)
+        with tempfile.TemporaryDirectory() as temporary:
+            lifecycle_path = Path(temporary) / "lifecycle_history.json"
+            lifecycle_path.write_text(json.dumps({"signals": [{
+                "signalId": candidate["variantLifecycleId"],
+                "symbol": candidate["symbol"],
+                "signalTimeMs": candidate["signalTimeMs"],
+                "signalPrice": candidate["signalPrice"],
+                "initialSnapshot": {
+                    "atr14_1h": candidate["atr14_1h"],
+                    "breakoutObservationWindow": candidate[
+                        market_breadth._FRESH_RECOVERY_CANDLES_KEY
+                    ],
+                    "prod4FeatureContext": {"contract": "frozen"},
+                    "prod4Evaluation": candidate["prod4Evaluation"],
+                    "longEligibility": candidate["longEligibility"],
+                },
+            }]}))
+            loaded = market_breadth.load_baseline_candidates(
+                Path(temporary), lifecycle_path
+            )[0]
+        self.assertEqual(loaded["prod4Evaluation"], candidate["prod4Evaluation"])
+        self.assertEqual(loaded["longEligibility"], candidate["longEligibility"])
+        self.assertEqual(loaded["prod4FeatureContext"], {"contract": "frozen"})
+        self.assertEqual(
+            loaded[market_breadth._FRESH_RECOVERY_CANDLES_KEY],
+            candidate[market_breadth._FRESH_RECOVERY_CANDLES_KEY],
+        )
+
+    def test_fresh_shadow_full_block_a_population_parity_and_flagged_coverage(self):
+        fixture_root = Path(__file__).parent / "fixtures"
+        causal_payload = json.loads((
+            fixture_root / "fresh_sr_v1" / "fresh_sr_v1_blockA_causal_220.json"
+        ).read_text())
+        prod_payload = json.loads((
+            fixture_root / "prod4_historical_preentry_v1.json"
+        ).read_text())
+        prod_rows = {}
+        for values in prod_payload["rows"]:
+            features = dict(zip(prod_payload["columnOrder"], values))
+            if features["blockId"] != "A":
+                continue
+            features["rolling1hMomentumDelta30mPctPoints"] = (
+                features["momentum1hNowPct"]
+                - features["momentum1h30mAgoPct"]
+            )
+            prod_rows[features["lifecycleId"]] = features
+
+        candidates = []
+        expected_production = {}
+        for source in causal_payload["rows"]:
+            evaluation = evaluate_prod4(prod_rows[source["lifecycleId"]])
+            expected_production[source["lifecycleId"]] = copy.deepcopy(evaluation)
+            candidates.append({
+                "variantLifecycleId": source["lifecycleId"],
+                "symbol": source["symbol"],
+                "signalTimeMs": source["signalTimeMs"],
+                "signalPrice": source["signalPrice"],
+                "atr14_1h": source["atr14_1h"],
+                market_breadth._FRESH_RECOVERY_CANDLES_KEY: source["candles15m"],
+                "prod4Evaluation": evaluation,
+                "longEligibility": {
+                    "desiredDecision": (
+                        "REJECT" if evaluation["fourFilterFlag"] else "PASS"
+                    ),
+                },
+            })
+        timeline = [
+            {"effectiveTimeMs": point}
+            for point in sorted({row["signalTimeMs"] for row in candidates})
+        ]
+        enriched = enrich_candidates(candidates, timeline)
+
+        with (
+            fixture_root / "fresh_sr_v1" / "fresh_sr_v1_blockA_golden_220.csv"
+        ).open(newline="") as handle:
+            golden = {row["lifecycleId"]: row for row in csv.DictReader(handle)}
+        self.assertEqual(len(enriched), 220)
+        flagged_count = 0
+        combinations = set()
+        float_fields = (
+            "searchFresh_age", "searchFresh_low", "searchFresh_recoveryPct",
+            "searchFresh_depthAtr", "searchFresh_recoveryFraction",
+            "searchFresh_prePeak",
+        )
+        for row in enriched:
+            lifecycle_id = row["variantLifecycleId"]
+            expected = golden[lifecycle_id]
+            expected_pattern = expected["searchFresh_pattern"] == "True"
+            expected_index = (
+                None if expected["searchFresh_idx"] == ""
+                else int(float(expected["searchFresh_idx"]))
+            )
+            self.assertEqual(row["searchFresh_pattern"], expected_pattern)
+            self.assertEqual(row["searchFresh_idx"], expected_index)
+            self.assertEqual(row["prod4Evaluation"], expected_production[lifecycle_id])
+            flagged = row["prod4Evaluation"]["fourFilterFlag"]
+            flagged_count += int(flagged)
+            combinations.add((flagged, row["freshGeometry"]))
+            for field in float_fields:
+                expected_value = expected[field]
+                if expected_value == "":
+                    self.assertIsNone(row[field])
+                else:
+                    self.assertAlmostEqual(
+                        row[field], float(expected_value), delta=1e-12
+                    )
+            expected_prior_low = expected["searchFresh_priorlow"]
+            if expected_prior_low == "":
+                self.assertIsNone(row["searchFresh_priorLow"])
+                self.assertEqual(row["freshRecoveryDataQuality"], "UNAVAILABLE")
+                self.assertIsNotNone(row["freshRecoveryMissingReason"])
+                self.assertIsNone(row["freshGeometry"])
+            else:
+                self.assertAlmostEqual(
+                    row["searchFresh_priorLow"],
+                    float(expected_prior_low),
+                    delta=1e-12,
+                )
+                self.assertEqual(row["freshRecoveryDataQuality"], "COMPLETE")
+                expected_geometry = (
+                    expected_pattern
+                    and float(expected["searchFresh_age"]) <= 120.0
+                    and float(expected["searchFresh_recoveryPct"]) <= 6.0
+                )
+                self.assertIs(row["freshGeometry"], expected_geometry)
+            self.assertLessEqual(row["featureCutoffTimeMs"], row["decisionTimeMs"])
+            self.assertLessEqual(row["decisionTimeMs"], row["signalTimeMs"])
+        self.assertEqual(flagged_count, 36)
+        self.assertTrue({
+            (False, False), (False, True), (True, False), (True, True),
+        }.issubset(combinations))
+
+    def test_candidate_genesis_fields_persist_flat_to_jsonl_and_csv(self):
+        candidate = self.enrich_genesis_candidates([
+            self.complete_genesis_candidate()
+        ])[0]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            jsonl_path = root / "candidate_context_features.jsonl"
+            csv_path = root / "candidate_context_features.csv"
+            market_breadth._write_jsonl(jsonl_path, [candidate])
+            market_breadth._write_csv(csv_path, [candidate])
+            jsonl_row = json.loads(jsonl_path.read_text().splitlines()[0])
+            csv_header = csv_path.read_text().splitlines()[0].split(",")
+        for field in (
+            *GENESIS_OUTPUT_FIELDS,
+            "rolling1hMomentumDelta30mPctPoints",
+            "nonOverlapping30mAccelerationPctPoints",
+            *FRESH_RECOVERY_SHADOW_FIELDS,
+        ):
+            self.assertIn(field, jsonl_row)
+            self.assertIn(field, csv_header)
+
+    def test_run_analysis_persists_manifest_flat_rows_and_nested_shadow(self):
+        candidate = self.enrich_genesis_candidates([
+            self.complete_genesis_candidate()
+        ])[0]
+
+        class CatalogOnlyReader:
+            def __init__(self):
+                self.calls = []
+
+            def get(self, path, params=None, *, base_url=None):
+                self.calls.append((path, base_url))
+                return {"symbols": []}
+
+        reader = CatalogOnlyReader()
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "run_metadata.json").write_text(json.dumps({
+                "effectiveFromUtc": "1970-01-01T02:30:00+00:00",
+                "effectiveToUtc": "1970-01-01T02:30:00+00:00",
+                "stepMinutes": 15,
+                "datasetId": "GENESIS_TEST",
+                "datasetRole": "DEVELOPMENT",
+            }))
+            (run_dir / "lifecycle_history.json").write_text(json.dumps({
+                "signals": [{
+                    "signalId": "S1",
+                    "signalTimeMs": candidate["signalTimeMs"],
+                    "initialSnapshot": {"score": 77},
+                }],
+            }))
+            with patch("market_breadth.BinanceReader", return_value=reader), patch(
+                "market_breadth.load_baseline_candidates",
+                return_value=[self.complete_genesis_candidate()],
+            ), patch(
+                "market_breadth.enrich_candidates", return_value=[candidate]
+            ):
+                result = run_analysis(run_dir, workers=1)
+
+            output_dir = run_dir / "research_market_context"
+            manifest = json.loads((output_dir / "manifest.json").read_text())
+            flat = json.loads(
+                (output_dir / "candidate_context_features.jsonl")
+                .read_text().splitlines()[0]
+            )
+            lifecycle = json.loads(
+                (output_dir / "lifecycle_history_pre_entry_context.json").read_text()
+            )
+
+        self.assertEqual(result["manifest"], manifest)
+        self.assertEqual(manifest["genesisClassifierVersion"], "GENESIS_V1")
+        self.assertEqual(manifest["genesisCompleteCount"], 1)
+        self.assertEqual(manifest["genesisPartialCount"], 0)
+        self.assertEqual(manifest["genesisUnclassifiedCount"], 0)
+        self.assertEqual(sum(manifest["genesisStateCounts"].values()), 1)
+        self.assertEqual(manifest["baselineMomentumEventCount"], 1)
+        self.assertEqual(manifest["freshRecoveryVersion"], "FRESH_SR_V1")
+        self.assertEqual(manifest["freshRecoveryCompleteCount"], 1)
+        self.assertEqual(manifest["freshRecoveryUnavailableCount"], 0)
+        self.assertEqual(manifest["freshGeometryTrueCount"], 1)
+        self.assertEqual(manifest["freshGeometryFalseCount"], 0)
+        self.assertEqual(manifest["freshGeometryNullCount"], 0)
+        self.assertTrue(set(GENESIS_OUTPUT_FIELDS).issubset(flat))
+        shadow = lifecycle["signals"][0]["initialSnapshot"]["genesisShadow"]
+        self.assertEqual(shadow["genesisState"], flat["genesisState"])
+        self.assertLessEqual(shadow["featureCutoffTimeMs"], candidate["signalTimeMs"])
+        self.assertEqual(shadow["decisionTimeMs"], candidate["signalTimeMs"])
+        fresh_shadow = lifecycle["signals"][0]["initialSnapshot"][
+            "freshStructuralRecoveryShadow"
+        ]
+        self.assertEqual(fresh_shadow["freshRecoveryVersion"], "FRESH_SR_V1")
+        self.assertEqual(fresh_shadow["freshGeometry"], flat["freshGeometry"])
+        self.assertEqual(
+            fresh_shadow["searchFresh_priorLow"], flat["searchFresh_priorLow"]
+        )
+        self.assertLessEqual(
+            fresh_shadow["featureCutoffTimeMs"], candidate["signalTimeMs"]
+        )
+        self.assertEqual(
+            [path for path, _base_url in reader.calls],
+            ["/fapi/v1/exchangeInfo", "/api/v3/exchangeInfo"],
+        )
 
     def test_contract_filter_matches_scanner_historical_policy(self):
         info = {"symbols": [
@@ -167,6 +710,10 @@ class MarketBreadthTests(unittest.TestCase):
             result["acceleration30"],
             (104 / 102 - 1) * 100 - (102 / 100 - 1) * 100,
         )
+        self.assertEqual(
+            result["acceleration30"],
+            result["nonOverlapping30mAccelerationPctPoints"],
+        )
 
     def test_momentum_rejects_missing_internal_candle(self):
         signal = 10 * FIFTEEN_MINUTES_MS
@@ -178,6 +725,11 @@ class MarketBreadthTests(unittest.TestCase):
         result = momentum_features_from_observation_window(observations, signal)
         self.assertEqual(result["momentumDataQuality"], "UNAVAILABLE")
         self.assertIsNone(result["acceleration30"])
+        self.assertIsNone(result["nonOverlapping30mAccelerationPctPoints"])
+        self.assertEqual(
+            result["acceleration30"],
+            result["nonOverlapping30mAccelerationPctPoints"],
+        )
 
     def test_point_metrics_do_not_carry_stale_price_or_oi_to_cutoff(self):
         point = 30 * FIFTEEN_MINUTES_MS
@@ -313,6 +865,7 @@ class MarketBreadthTests(unittest.TestCase):
             {"signalTimeMs": point, "symbol": "AUSDT", "signalPrice": 100.0,
              "atr14_1h": 5.0}, panel
         )
+        self.assertNotIn("momentumDelta30m", result)
         self.assertAlmostEqual(result["absOiReturn15m"], 0.75)
         self.assertEqual(result["oiDirection"], "CONTRACTION")
         self.assertTrue(result["spotDataAvailable"])
@@ -320,7 +873,7 @@ class MarketBreadthTests(unittest.TestCase):
         self.assertEqual(result["spotFuturesRvolSpreadDelta15"], 0.75)
         self.assertEqual(result["spotConfirmation"], "SPOT_CONFIRMING")
         self.assertEqual(result["momentum1h30mAgo"], 8.0)
-        self.assertEqual(result["momentumDelta30m"], -2.0)
+        self.assertEqual(result["rolling1hMomentumDelta30mPctPoints"], -2.0)
         self.assertEqual(result["oiDelta15m"], 1.0)
         self.assertEqual(result["oiDelta30m"], 2.0)
         self.assertEqual(result["rvolDelta15m"], 1.0)
@@ -386,22 +939,48 @@ class MarketBreadthTests(unittest.TestCase):
 
     def test_pre_entry_context_binds_to_lifecycle_snapshot(self):
         lifecycle = {"signals": [{
-            "signalId": "S1", "initialSnapshot": {"relativeVolume15m": 2.0},
+            "signalId": "S1",
+            "signalTimeMs": 10 * FIFTEEN_MINUTES_MS,
+            "initialSnapshot": {"relativeVolume15m": 2.0},
         }]}
-        candidates = [{
-            "variantLifecycleId": "S1",
-            "preEntryContext": {
-                "preEntryContextVersion": "1.0",
-                "absOiReturn15m": 1.2,
-                "spotContextState": "SPOT_UNKNOWN",
-            },
-        }]
+        candidates = self.enrich_genesis_candidates([
+            self.complete_genesis_candidate("S1")
+        ])
+        candidates[0]["preEntryContext"].update({
+            "absOiReturn15m": 1.2,
+            "spotContextState": "SPOT_UNKNOWN",
+        })
         enriched, count = enrich_lifecycle_pre_entry_context(lifecycle, candidates)
         snapshot = enriched["signals"][0]["initialSnapshot"]
         self.assertEqual(count, 1)
         self.assertEqual(snapshot["absOiReturn15m"], 1.2)
         self.assertEqual(snapshot["preEntryContext"]["spotContextState"], "SPOT_UNKNOWN")
+        shadow = snapshot["genesisShadow"]
+        self.assertEqual(shadow["genesisClassifierVersion"], "GENESIS_V1")
+        self.assertEqual(shadow["genesisDataQuality"], "COMPLETE")
+        self.assertIsNotNone(shadow["genesisState"])
+        self.assertEqual(shadow["acceleration30"], 1.5)
+        self.assertEqual(
+            shadow["acceleration30"],
+            shadow["nonOverlapping30mAccelerationPctPoints"],
+        )
+        self.assertLessEqual(
+            shadow["featureCutoffTimeMs"],
+            lifecycle["signals"][0]["signalTimeMs"],
+        )
+        self.assertEqual(shadow["decisionTimeMs"], candidates[0]["signalTimeMs"])
+        fresh_shadow = snapshot["freshStructuralRecoveryShadow"]
+        self.assertEqual(fresh_shadow["freshRecoveryVersion"], "FRESH_SR_V1")
+        self.assertEqual(fresh_shadow["freshRecoveryDataQuality"], "COMPLETE")
+        self.assertTrue(fresh_shadow["freshGeometry"])
+        self.assertIn("searchFresh_priorLow", fresh_shadow)
+        self.assertNotIn("searchFresh_priorlow", fresh_shadow)
         self.assertNotIn("preEntryContext", lifecycle["signals"][0]["initialSnapshot"])
+        self.assertNotIn("genesisShadow", lifecycle["signals"][0]["initialSnapshot"])
+        self.assertNotIn(
+            "freshStructuralRecoveryShadow",
+            lifecycle["signals"][0]["initialSnapshot"],
+        )
 
     def test_missing_spot_is_unknown_and_does_not_drop_candidate(self):
         point = 10 * FIFTEEN_MINUTES_MS

@@ -20,7 +20,7 @@ from .collector import FEATURE_PATH_FILENAME, validate_post_entry_feature_record
 MINUTE_MS = 60_000
 INTERVAL_15M_MS = 15 * MINUTE_MS
 V02_RULE_VERSION = "0.2-shadow"
-V02_SCHEMA_VERSION = "1.0"
+V02_SCHEMA_VERSION = "1.1"
 V02_ENGINE_VERSION = "character-reversal-entry-v0.2-shadow"
 V02_PATH_FILENAME = "post_entry_reversal_v02_path.jsonl"
 
@@ -161,7 +161,7 @@ def _observation(row: Mapping, state: _LifecycleState) -> dict[str, object]:
         "currentReturnPct": current_return,
         "givebackPctPoints": giveback,
         "givebackFraction": fraction,
-        "momentumDelta30m": delta("priceChange1hPct"),
+        "rolling1hMomentumDelta30mPctPoints": delta("priceChange1hPct"),
         "normalizedMoveDelta30m": delta("normalizedMove1h"),
         "oiDelta30m": delta("openInterestChange1hPct"),
         "rvolDelta30m": delta("relativeVolume15m"),
@@ -218,8 +218,10 @@ def _transition(state: _LifecycleState, observation: Mapping) -> tuple[list[str]
             and float(observation["rvolDelta30m"]) <= -0.50,
         ))
         if (
-            observation["momentumDelta30m"] is not None
-            and float(observation["momentumDelta30m"]) <= -1.50
+            observation["rolling1hMomentumDelta30mPctPoints"] is not None
+            and float(
+                observation["rolling1hMomentumDelta30mPctPoints"]
+            ) <= -1.50
             and auxiliary_damage >= 1
         ):
             state.episode_time_ms = now
@@ -353,7 +355,9 @@ def build_v02_reversal_path(feature_rows: Iterable[Mapping]) -> list[dict[str, o
                 "currentReturnPct": observation["currentReturnPct"],
                 "givebackPctPoints": observation["givebackPctPoints"],
                 "givebackFraction": observation["givebackFraction"],
-                "momentumDelta30m": observation["momentumDelta30m"],
+                "rolling1hMomentumDelta30mPctPoints": observation[
+                    "rolling1hMomentumDelta30mPctPoints"
+                ],
                 "normalizedMoveDelta30m": observation["normalizedMoveDelta30m"],
                 "oiDelta30m": observation["oiDelta30m"],
                 "rvolDelta30m": observation["rvolDelta30m"],

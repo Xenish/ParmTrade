@@ -27,7 +27,7 @@ LONG_LIVE_STORE_SCHEMA_VERSION = "long-entry-live-store-v1.0.0"
 
 
 def long_live_store_identity(
-    *, enforcement_enabled: bool = True,
+    *, enforcement_enabled: bool = False,
 ) -> dict[str, Any]:
     """Return the strict identity shared by live LONG state/history stores."""
 
@@ -44,7 +44,7 @@ def long_live_store_identity(
 
 
 def new_long_live_store(
-    store_kind: str, *, enforcement_enabled: bool = True,
+    store_kind: str, *, enforcement_enabled: bool = False,
 ) -> dict[str, Any]:
     """Create an empty, fully identified live LONG store payload."""
 
@@ -63,7 +63,7 @@ def new_long_live_store(
 
 def validate_long_live_store(
     payload: Mapping[str, Any], store_kind: str, *,
-    enforcement_enabled: bool = True,
+    enforcement_enabled: bool = False,
 ) -> None:
     """Reject missing/mixed live store identity before any mutation."""
 

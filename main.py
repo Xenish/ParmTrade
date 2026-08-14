@@ -26,8 +26,12 @@ from market_structure import (
     MarketStructureConfig, MarketStructureEngine,
 )
 from market_structure.role_lifecycle_kernel import (
+    GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH,
+    GEOMETRIC_SUPPORT_SELECTOR_VERSION,
     ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH,
     ROLE_LIFECYCLE_KERNEL_VERSION,
+    ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH,
+    ROLE_EPISODE_ORIGIN_VERSION,
     RoleLifecycleKernel,
 )
 from role_policy import (
@@ -56,6 +60,9 @@ from market_structure_projection import (
 )
 from market_structure_research import (
     HISTORICAL_CONTEXT_VERSION,
+    HISTORICAL_LEVEL_REGISTRY_CACHE,
+    HISTORICAL_LEVEL_REGISTRY_SEMANTIC_MANIFEST_HASH,
+    HISTORICAL_LEVEL_REGISTRY_VERSION,
     HYPOTHESIS_VALIDATION_COLUMNS,
     MACRO_VALIDATION_COLUMNS,
     MACRO_QUALIFICATION_VERSION,
@@ -70,6 +77,7 @@ from market_structure_research import (
     build_pending_market_structure_first_touch_rows,
     build_market_structure_research_context,
     build_market_structure_validation,
+    merge_recent_snapshot_with_historical_registry,
     validation_csv,
 )
 from market_structure_research.cache import HistoricalCandleCache
@@ -201,11 +209,11 @@ def _research_feature_flag(name):
 
 
 def _prod4_enforcement_flag():
-    """Default enabled; every explicit invalid value disables fail-open."""
+    """Default disabled; only an explicit true value enables LONG enforcement."""
 
     value = os.getenv("PROD4_LONG_ENTRY_ENABLED")
     if value is None:
-        return True
+        return False
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
@@ -225,12 +233,18 @@ MARKET_STRUCTURE_RESEARCH_CONFIG = MarketStructureResearchConfig(
     shadow_directional_v2_enabled=_research_feature_flag(
         "SHADOW_DIRECTIONAL_V2_ENABLED"
     ),
+    historical_level_registry_enabled=_research_feature_flag(
+        "HISTORICAL_LEVEL_REGISTRY_ENABLED"
+    ),
 )
 HISTORICAL_STRUCTURE_CONTEXT_ENABLED = (
     MARKET_STRUCTURE_RESEARCH_CONFIG.historical_structure_context_enabled
 )
 MACRO_STRUCTURE_MEMORY_ENABLED = (
     MARKET_STRUCTURE_RESEARCH_CONFIG.macro_structure_memory_enabled
+)
+HISTORICAL_LEVEL_REGISTRY_ENABLED = (
+    MARKET_STRUCTURE_RESEARCH_CONFIG.historical_level_registry_enabled
 )
 ROLE_LIFECYCLE_RESEARCH_ENABLED = (
     MARKET_STRUCTURE_RESEARCH_CONFIG.role_lifecycle_research_enabled
@@ -1152,7 +1166,10 @@ LEGACY_PARITY_ADDITIVE_RESULT_FIELD_ALLOWLIST = frozenset({
     "marketEpisodeSignalPrice",
     "marketEpisodeSignalTimeMs",
     "marketStructureRolePolicy",
-    "momentumDelta30m",
+    "momentum1h30mAgoPct",
+    "momentum1hNowPct",
+    "rolling1hMomentumDelta30mPctPoints",
+    "nonOverlapping30mAccelerationPctPoints",
     "priceChange45mPct",
     "prior30mPct",
     "prod4Evaluation",
@@ -1520,6 +1537,16 @@ def build_model_metadata():
         "roleLifecycleKernelSemanticManifestHash": (
             ROLE_LIFECYCLE_KERNEL_SEMANTIC_MANIFEST_HASH
         ),
+        "roleEpisodeOriginVersion": ROLE_EPISODE_ORIGIN_VERSION,
+        "roleEpisodeOriginSemanticManifestHash": (
+            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH
+        ),
+        "geometricSupportSelectorVersion": (
+            GEOMETRIC_SUPPORT_SELECTOR_VERSION
+        ),
+        "geometricSupportSelectorSemanticManifestHash": (
+            GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH
+        ),
         "rolePolicyVersion": ROLE_POLICY_VERSION,
         "rolePolicyMode": ROLE_POLICY_MODE,
         "rolePolicySemanticManifestHash": ROLE_POLICY_OBSERVE_MANIFEST_HASH,
@@ -1558,8 +1585,25 @@ def build_model_metadata():
             "SHADOW_DIRECTIONAL_V2_ENABLED": (
                 MARKET_STRUCTURE_RESEARCH_CONFIG.shadow_directional_v2_enabled
             ),
+            "HISTORICAL_LEVEL_REGISTRY_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.historical_level_registry_enabled
+            ),
         },
         "historicalContextVersion": HISTORICAL_CONTEXT_VERSION,
+        "historicalLevelRegistryVersion": HISTORICAL_LEVEL_REGISTRY_VERSION,
+        "historicalLevelRegistrySemanticManifestHash": (
+            HISTORICAL_LEVEL_REGISTRY_SEMANTIC_MANIFEST_HASH
+        ),
+        "roleEpisodeOriginVersion": ROLE_EPISODE_ORIGIN_VERSION,
+        "roleEpisodeOriginSemanticManifestHash": (
+            ROLE_EPISODE_ORIGIN_SEMANTIC_MANIFEST_HASH
+        ),
+        "geometricSupportSelectorVersion": (
+            GEOMETRIC_SUPPORT_SELECTOR_VERSION
+        ),
+        "geometricSupportSelectorSemanticManifestHash": (
+            GEOMETRIC_SUPPORT_SELECTOR_SEMANTIC_MANIFEST_HASH
+        ),
         "macroStructureMemoryVersion": MACRO_STRUCTURE_MEMORY_VERSION,
         "roleLifecycleVersion": ROLE_LIFECYCLE_VERSION,
         "recentStructureLookbackDays": (
@@ -1567,6 +1611,10 @@ def build_model_metadata():
         ),
         "macro1hMaxLookbackDays": (
             MARKET_STRUCTURE_RESEARCH_CONFIG.macro_1h_max_lookback_days
+        ),
+        "historicalLevelRegistry1hLookbackDays": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG
+            .historical_level_registry_1h_lookback_days
         ),
         "macro4hHistoryPolicy": (
             MARKET_STRUCTURE_RESEARCH_CONFIG.macro_4h_history_policy
@@ -4158,12 +4206,17 @@ def get_market_structure_backtest_history(
     candles_1h = get_market_structure_candle_range(
         symbol, "1h", start_time_ms, end_time_ms
     )
+    research_15m = list(candles_15m)
     research_1h = list(candles_1h)
     candles_4h = []
     research_acquisition_starts = None
     research_acquisition = None
     research_history_errors = {}
     if research_config.extended_history_enabled:
+        coverage_history_requested = bool(
+            research_config.historical_structure_context_enabled
+            or research_config.macro_structure_memory_enabled
+        )
         listing_start_ms = (
             None if listing_start_ms is None else int(listing_start_ms)
         )
@@ -4171,10 +4224,18 @@ def get_market_structure_backtest_history(
             end_time_ms,
             start_time_ms + MARKET_STRUCTURE_BACKTEST_WARMUP_DAYS * 86_400_000,
         )
+        policy_15m_start = max(
+            0,
+            earliest_analysis_ms
+            - research_config.recent_structure_lookback_days * 86_400_000,
+        )
         policy_1h_start = max(
             0,
             earliest_analysis_ms
-            - research_config.macro_1h_max_lookback_days * 86_400_000,
+            - research_config.extended_1h_lookback_days * 86_400_000,
+        )
+        research_15m_start = _market_structure_research_acquisition_start(
+            policy_15m_start, listing_start_ms, 15 * 60_000,
         )
         research_1h_start = _market_structure_research_acquisition_start(
             policy_1h_start, listing_start_ms, 60 * 60_000,
@@ -4184,21 +4245,15 @@ def get_market_structure_backtest_history(
                 0, listing_start_ms, 4 * 60 * 60_000,
             )
         )
-        research_acquisition_starts = {
-            "15m": start_time_ms,
-            "1h": research_1h_start,
-            "4h": research_4h_start,
-        }
-        research_acquisition = {
-            "15m": _market_structure_acquisition_record(
-                timeframe="15m", requested_start_ms=start_time_ms,
-                requested_end_ms=end_time_ms, candles=candles_15m,
-                status="AVAILABLE", source="LEGACY_PRODUCTION_RANGE",
-            ),
-        }
-        for timeframe, range_start in (
-            ("1h", research_1h_start), ("4h", research_4h_start)
-        ):
+        acquisition_ranges = []
+        if coverage_history_requested:
+            acquisition_ranges.append(("15m", research_15m_start))
+        acquisition_ranges.append(("1h", research_1h_start))
+        if coverage_history_requested:
+            acquisition_ranges.append(("4h", research_4h_start))
+        research_acquisition_starts = dict(acquisition_ranges)
+        research_acquisition = {}
+        for timeframe, range_start in acquisition_ranges:
             try:
                 loaded = (
                     MARKET_STRUCTURE_HISTORICAL_CANDLE_CACHE
@@ -4211,7 +4266,9 @@ def get_market_structure_backtest_history(
                         ),
                     )
                 )
-                if timeframe == "1h":
+                if timeframe == "15m":
+                    research_15m = loaded
+                elif timeframe == "1h":
                     research_1h = loaded
                 else:
                     candles_4h = loaded
@@ -4232,7 +4289,11 @@ def get_market_structure_backtest_history(
                     f"{type(error).__name__}: {error}"
                 )
                 research_history_errors[timeframe] = error_text
-                fallback = research_1h if timeframe == "1h" else []
+                fallback = (
+                    research_15m if timeframe == "15m"
+                    else research_1h if timeframe == "1h"
+                    else []
+                )
                 research_acquisition[timeframe] = (
                     _market_structure_acquisition_record(
                         timeframe=timeframe,
@@ -4241,11 +4302,11 @@ def get_market_structure_backtest_history(
                         candles=fallback,
                         status=(
                             "ERROR_WITH_LEGACY_FALLBACK"
-                            if timeframe == "1h" else "ERROR"
+                            if timeframe in {"15m", "1h"} else "ERROR"
                         ),
                         source=(
-                            "LEGACY_PRODUCTION_1H_FALLBACK"
-                            if timeframe == "1h" else "NO_FALLBACK"
+                            f"LEGACY_PRODUCTION_{timeframe.upper()}_FALLBACK"
+                            if timeframe in {"15m", "1h"} else "NO_FALLBACK"
                         ),
                         error=error_text,
                     )
@@ -4266,6 +4327,7 @@ def get_market_structure_backtest_history(
         "historyCoverageByTimeframeMs": coverage_by_timeframe,
         "15m": candles_15m,
         "1h": candles_1h,
+        "research15m": research_15m,
         "research1h": research_1h,
         "4h": candles_4h,
         "listingStartMs": listing_start_ms,
@@ -4464,12 +4526,137 @@ def build_market_structure_shadow_from_history(
             analysis_time_ms=int(cutoff_time_ms),
             reference_price=float(reference_price),
         ).to_dict()
+        research_input_errors = dict(
+            research_history_errors_by_timeframe or {}
+        )
+        research_preparation_errors = {}
+        try:
+            research_history_15m = list(
+                full_candles_15m
+                if research_candles_15m is None else research_candles_15m
+            )
+        except Exception as research_input_error:
+            research_history_15m = list(full_candles_15m)
+            research_input_errors["15m"] = (
+                f"{type(research_input_error).__name__}: "
+                f"{research_input_error}"
+            )
+            research_preparation_errors["15m"] = research_input_errors["15m"]
+        try:
+            research_candles_1h = list(
+                full_candles_1h
+                if macro_candles_1h is None else macro_candles_1h
+            )
+        except Exception as research_input_error:
+            research_candles_1h = list(full_candles_1h)
+            research_input_errors["1h"] = (
+                f"{type(research_input_error).__name__}: "
+                f"{research_input_error}"
+            )
+            research_preparation_errors["1h"] = research_input_errors["1h"]
+        try:
+            research_candles_4h = list(candles_4h or [])
+        except Exception as research_input_error:
+            research_candles_4h = []
+            research_input_errors["4h"] = (
+                f"{type(research_input_error).__name__}: "
+                f"{research_input_error}"
+            )
+            research_preparation_errors["4h"] = research_input_errors["4h"]
+
+        research_kernel_snapshot = native_snapshot
+        historical_level_registry_context = {
+            "registryVersion": HISTORICAL_LEVEL_REGISTRY_VERSION,
+            "status": "DISABLED",
+            "decisionImpact": "SHADOW_ONLY",
+            "productionConsumersAllowed": False,
+        }
+        if research_config.historical_level_registry_enabled:
+            registry_floor_ms = (
+                int(cutoff_time_ms)
+                - research_config.historical_level_registry_1h_lookback_days
+                * 86_400_000
+            )
+            try:
+                registry_candles_1h = [
+                    item for item in research_candles_1h
+                    if int(
+                        item.open_time_ms
+                        if hasattr(item, "open_time_ms") else item[0]
+                    )
+                    >= registry_floor_ms
+                ]
+                historical_registry = HISTORICAL_LEVEL_REGISTRY_CACHE.get_or_build(
+                    registry_candles_1h,
+                    analysis_time_ms=int(cutoff_time_ms),
+                    config=MARKET_STRUCTURE_CONFIG,
+                )
+                research_kernel_snapshot, registry_merge = (
+                    merge_recent_snapshot_with_historical_registry(
+                        native_snapshot, historical_registry
+                    )
+                )
+                historical_level_registry_context = {
+                    key: copy.deepcopy(value)
+                    for key, value in historical_registry.items()
+                    if key != "snapshot"
+                }
+                registry_history_start = historical_registry.get(
+                    "historyStartMs"
+                )
+                registry_listing_floor = (
+                    None
+                    if listing_start_ms is None
+                    else int(listing_start_ms)
+                    - int(listing_start_ms) % (60 * 60_000)
+                )
+                registry_full_policy_coverage = bool(
+                    isinstance(registry_history_start, int)
+                    and registry_history_start
+                    <= registry_floor_ms + 60 * 60_000
+                )
+                registry_listing_bounded_coverage = bool(
+                    isinstance(registry_history_start, int)
+                    and registry_listing_floor is not None
+                    and registry_listing_floor >= registry_floor_ms
+                    and registry_history_start <= registry_listing_floor
+                )
+                historical_level_registry_context.update({
+                    "requestedStartMs": registry_floor_ms,
+                    "coverageClassification": (
+                        "FULL_POLICY_LOOKBACK"
+                        if registry_full_policy_coverage else (
+                            "EXHAUSTIVE_FROM_LISTING"
+                            if registry_listing_bounded_coverage
+                            else "PARTIAL_LOOKBACK"
+                        )
+                    ),
+                    "requestedRangeComplete": registry_full_policy_coverage,
+                    "historyExhaustiveFromListing": (
+                        registry_listing_bounded_coverage
+                    ),
+                    "absenceInterpretable": bool(
+                        registry_full_policy_coverage
+                        or registry_listing_bounded_coverage
+                    ),
+                })
+                historical_level_registry_context["merge"] = registry_merge
+            except Exception as registry_error:
+                historical_level_registry_context = {
+                    "registryVersion": HISTORICAL_LEVEL_REGISTRY_VERSION,
+                    "status": "ERROR_NATIVE_FALLBACK",
+                    "error": (
+                        f"{type(registry_error).__name__}: {registry_error}"
+                    ),
+                    "decisionImpact": "SHADOW_ONLY",
+                    "productionConsumersAllowed": False,
+                }
         zone_timestamps_by_id = None
         timestamp_collection_error = None
         if timestamp_collection_requested:
             try:
                 zone_timestamps_by_id = build_explicit_zone_timestamp_sidecar(
-                    native_snapshot
+                    research_kernel_snapshot
                 )
             except Exception as timestamp_error:
                 timestamp_collection_error = (
@@ -4485,7 +4672,7 @@ def build_market_structure_shadow_from_history(
         role_kernel_error = None
         try:
             shared_role_kernel = RoleLifecycleKernel.evaluate_snapshot(
-                native_snapshot,
+                research_kernel_snapshot,
                 analysis_time_ms=int(cutoff_time_ms),
                 entry_price=float(reference_price),
                 max_distance_pct=3.0,
@@ -4495,9 +4682,29 @@ def build_market_structure_shadow_from_history(
             role_kernel_error = (
                 f"{type(kernel_error).__name__}: {kernel_error}"
             )
+        # The registry kernel is a research-only counterfactual.  Preserve the
+        # existing OBSERVE role-policy surface by evaluating it from the
+        # unmodified native snapshot and its own explicit timestamp sidecar.
+        policy_role_kernel = None
+        policy_kernel_error = None
+        try:
+            policy_zone_timestamps = build_explicit_zone_timestamp_sidecar(
+                native_snapshot
+            )
+            policy_role_kernel = RoleLifecycleKernel.evaluate_snapshot(
+                native_snapshot,
+                analysis_time_ms=int(cutoff_time_ms),
+                entry_price=float(reference_price),
+                max_distance_pct=3.0,
+                zone_timestamps_by_id=policy_zone_timestamps,
+            )
+        except Exception as kernel_error:
+            policy_kernel_error = (
+                f"{type(kernel_error).__name__}: {kernel_error}"
+            )
         role_policy_observation = build_role_policy_observation(
-            shared_role_kernel,
-            error=role_kernel_error or timestamp_collection_error,
+            policy_role_kernel,
+            error=policy_kernel_error,
         )
         snapshot = build_market_structure_projection(
             native_snapshot,
@@ -4537,18 +4744,9 @@ def build_market_structure_shadow_from_history(
         # Research is failure-isolated: no exception here may change the
         # already-computed production-compatible MarketStructure envelope.
         try:
-            research_history_15m = list(
-                full_candles_15m
-                if research_candles_15m is None else research_candles_15m
-            )
-            research_candles_1h = list(
-                full_candles_1h
-                if macro_candles_1h is None else macro_candles_1h
-            )
-            research_candles_4h = list(candles_4h or [])
             research = build_market_structure_research_context(
                 recent_shadow=contract,
-                native_recent_snapshot=native_snapshot,
+                native_recent_snapshot=research_kernel_snapshot,
                 candles_15m=research_history_15m,
                 candles_1h=candles_1h,
                 macro_candles_1h=research_candles_1h,
@@ -4563,13 +4761,21 @@ def build_market_structure_shadow_from_history(
                 ),
                 acquisition_by_timeframe=research_acquisition_by_timeframe,
                 acquisition_errors_by_timeframe=(
-                    research_history_errors_by_timeframe
+                    research_input_errors
                 ),
                 zone_timestamps_by_id=zone_timestamps_by_id,
                 shared_role_lifecycle_kernel_result=shared_role_kernel,
+                historical_level_registry_context=(
+                    historical_level_registry_context
+                ),
                 config=research_config,
             )
             if research is not None:
+                if research_preparation_errors:
+                    research["status"] = "ERROR"
+                    research["inputPreparationErrorsByTimeframe"] = (
+                        copy.deepcopy(research_preparation_errors)
+                    )
                 contract["marketStructureResearch"] = research
         except Exception as research_error:
             if research_config.any_enabled:
@@ -4613,10 +4819,14 @@ def build_market_structure_shadow(
         acquisition_by_timeframe = None
         acquisition_errors = {}
         if research_config.extended_history_enabled:
+            coverage_history_requested = bool(
+                research_config.historical_structure_context_enabled
+                or research_config.macro_structure_memory_enabled
+            )
             policy_start = max(
                 0,
                 int(cutoff_time_ms)
-                - research_config.macro_1h_max_lookback_days * 86_400_000,
+                - research_config.extended_1h_lookback_days * 86_400_000,
             )
             resolved_listing = (
                 None if listing_start_ms is None else int(listing_start_ms)
@@ -4639,17 +4849,15 @@ def build_market_structure_shadow(
                     0, resolved_listing, 4 * 60 * 60_000,
                 )
             )
-            acquisition_starts = {
-                "15m": research_15m_start,
-                "1h": research_1h_start,
-                "4h": research_4h_start,
-            }
+            acquisition_ranges = []
+            if coverage_history_requested:
+                acquisition_ranges.append(("15m", research_15m_start))
+            acquisition_ranges.append(("1h", research_1h_start))
+            if coverage_history_requested:
+                acquisition_ranges.append(("4h", research_4h_start))
+            acquisition_starts = dict(acquisition_ranges)
             acquisition_by_timeframe = {}
-            for timeframe, range_start in (
-                ("15m", research_15m_start),
-                ("1h", research_1h_start),
-                ("4h", research_4h_start),
-            ):
+            for timeframe, range_start in acquisition_ranges:
                 try:
                     loaded = (
                         MARKET_STRUCTURE_HISTORICAL_CANDLE_CACHE
@@ -5842,7 +6050,10 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
         result["prod4FeatureContext"] = copy.deepcopy(prod4_feature_context)
         for field in (
             "priceChange45mPct", "last30mPct", "prior30mPct",
-            "momentumDelta30m", "recoveryFromRecentLowAtr",
+            "nonOverlapping30mAccelerationPctPoints",
+            "momentum1hNowPct", "momentum1h30mAgoPct",
+            "rolling1hMomentumDelta30mPctPoints",
+            "recoveryFromRecentLowAtr",
             "spotToFuturesRvolRatio",
         ):
             result[field] = prod4_feature_context.get(field)
@@ -5884,6 +6095,12 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
                 candle for candle in market_structure_history.get("research1h", full_1h)
                 if int(candle[6]) < int(cutoff_time_ms)
             ]
+            research_15m = [
+                candle for candle in market_structure_history.get(
+                    "research15m", full_15m
+                )
+                if int(candle[6]) < int(cutoff_time_ms)
+            ]
             macro_4h = [
                 candle for candle in market_structure_history.get("4h", [])
                 if int(candle[6]) < int(cutoff_time_ms)
@@ -5893,6 +6110,7 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
                 build_market_structure_shadow_from_history,
                 full_15m, full_1h, cutoff_time_ms, latest_close,
                 history_scope=MARKET_STRUCTURE_FULL_HISTORY_SCOPE,
+                research_candles_15m=research_15m,
                 macro_candles_1h=macro_1h,
                 candles_4h=macro_4h,
                 listing_start_ms=market_structure_history.get("listingStartMs"),
@@ -6393,6 +6611,12 @@ def build_post_entry_point_in_time_observation(
             candle for candle in market_structure_history.get("research1h", ms_1h)
             if int(candle[6]) < analysis_time_ms
         ]
+        research_15m = [
+            candle for candle in market_structure_history.get(
+                "research15m", ms_15m
+            )
+            if int(candle[6]) < analysis_time_ms
+        ]
         research_4h = [
             candle for candle in market_structure_history.get("4h", [])
             if int(candle[6]) < analysis_time_ms
@@ -6400,6 +6624,7 @@ def build_post_entry_point_in_time_observation(
         ms_shadow = build_market_structure_shadow_from_history(
             ms_15m, ms_1h, analysis_time_ms, latest_close,
             history_scope=MARKET_STRUCTURE_FULL_HISTORY_SCOPE,
+            research_candles_15m=research_15m,
             macro_candles_1h=research_1h,
             candles_4h=research_4h,
             listing_start_ms=market_structure_history.get("listingStartMs"),
@@ -12119,8 +12344,15 @@ def write_historical_run_artifacts(run_directory, analysis_context, scanned_at, 
             "SHADOW_DIRECTIONAL_V2_ENABLED": (
                 MARKET_STRUCTURE_RESEARCH_CONFIG.shadow_directional_v2_enabled
             ),
+            "HISTORICAL_LEVEL_REGISTRY_ENABLED": (
+                MARKET_STRUCTURE_RESEARCH_CONFIG.historical_level_registry_enabled
+            ),
         },
         "historicalContextVersion": HISTORICAL_CONTEXT_VERSION,
+        "historicalLevelRegistryVersion": HISTORICAL_LEVEL_REGISTRY_VERSION,
+        "historicalLevelRegistrySemanticManifestHash": (
+            HISTORICAL_LEVEL_REGISTRY_SEMANTIC_MANIFEST_HASH
+        ),
         "macroStructureMemoryVersion": MACRO_STRUCTURE_MEMORY_VERSION,
         "roleLifecycleVersion": ROLE_LIFECYCLE_VERSION,
         "recentStructureLookbackDays": (
@@ -12128,6 +12360,10 @@ def write_historical_run_artifacts(run_directory, analysis_context, scanned_at, 
         ),
         "macro1hMaxLookbackDays": (
             MARKET_STRUCTURE_RESEARCH_CONFIG.macro_1h_max_lookback_days
+        ),
+        "historicalLevelRegistry1hLookbackDays": (
+            MARKET_STRUCTURE_RESEARCH_CONFIG
+            .historical_level_registry_1h_lookback_days
         ),
         "macro4hHistoryPolicy": MARKET_STRUCTURE_RESEARCH_CONFIG.macro_4h_history_policy,
         "historicalMinCoverageDays": (

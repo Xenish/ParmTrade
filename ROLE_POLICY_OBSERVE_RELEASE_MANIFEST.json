@@ -1,6 +1,6 @@
 {
   "manifestId": "ROLE_POLICY_OBSERVE_RELEASE_B",
-  "manifestVersion": "1.0.0",
+  "manifestVersion": "1.2.0",
   "status": "OBSERVE_READY_ENFORCE_BLOCKED",
   "releaseChain": {
     "releaseA": {
@@ -16,14 +16,37 @@
       "rolePolicyMode": "OBSERVE",
       "rolePolicyEnforcementAllowed": false
     },
+    "marketStructureResearchV1Refreeze": {
+      "name": "MARKET_STRUCTURE_MEMORY_ROLE_SEMANTICS_REFREEZE_V1",
+      "manifestFile": "MARKET_STRUCTURE_RESEARCH_V1_FREEZE_MANIFEST.json",
+      "manifestFileSha256": "0f4efb1b438461b37af28330749d94db778adcf382396625bd5dc42dc0652247",
+      "status": "FROZEN",
+      "decisionImpact": "SHADOW_ONLY",
+      "productionDifferenceCount": 0,
+      "futureLeakageCount": 0
+    },
     "nextRequiredStage": "UNTOUCHED_CLUSTERED_VALIDATION",
     "releaseC": "OUT_OF_SCOPE_SEPARATE_REVIEW"
+  },
+  "legacyConfigIdentityReconciliation": {
+    "status": "REFROZEN_AFTER_MARKET_STRUCTURE_RESEARCH_V1",
+    "hashProjectionMember": "marketStructure",
+    "previousLegacyConfigHash": "28738efdf14bebc5fca287fc02e2481bf672f10b4312c73941e0015fc3db1c2d",
+    "currentLegacyConfigHash": "420ae9c84a71f781fe6b6297d62f0bc4de9d2f47bd9899256288570d9689318b",
+    "changeReason": "AUDITED_MARKET_STRUCTURE_VERSION_AND_SCHEMA_REFREEZE",
+    "sourceFreezeManifest": "MARKET_STRUCTURE_RESEARCH_V1_FREEZE_MANIFEST.json",
+    "sourceFreezeManifestSha256": "0f4efb1b438461b37af28330749d94db778adcf382396625bd5dc42dc0652247",
+    "decisionImpact": "SHADOW_ONLY",
+    "productionDifferenceCount": 0,
+    "futureLeakageCount": 0,
+    "rolePolicyModeChanged": false,
+    "rolePolicyEnforcementChanged": false
   },
   "decisionImpact": {
     "prod4": {
       "consumerScope": "LONG_ENTRY_ONLY",
       "unionExpression": "Conservative OR M2 OR PathExtreme OR FastRelMismatch",
-      "defaultEnforcementEnabled": true,
+      "defaultEnforcementEnabled": false,
       "killSwitchEnvironmentVariable": "PROD4_LONG_ENTRY_ENABLED",
       "killSwitchDisabledBehavior": "PASS_THROUGH_LONG_ELIGIBILITY",
       "invalidKillSwitchValueBehavior": "DISABLED_FAIL_OPEN",
@@ -42,6 +65,55 @@
       "postEntrySuppression": false,
       "reverseShortSuppression": false
     }
+  },
+  "prod4HistoricalParityGate": {
+    "requiredBeforeEnforcement": true,
+    "status": "PASSED_FROZEN_374_LIFECYCLE_REGRESSION",
+    "sourceArtifactBundled": true,
+    "sourceArchiveRequiredAtTestTime": false,
+    "fixturePath": "fixtures/prod4_historical_preentry_v1.json",
+    "fixtureVersion": "prod4-historical-preentry-v1.0.0",
+    "fixtureSha256": "1ac161364fb786fe488c0b4a99ae51a281d957d1529ea42e4d2295cbecd35cc5",
+    "fixtureDataClass": "PRE_ENTRY_FEATURES_ONLY",
+    "fixtureContainsOutcomeFields": false,
+    "sourceBlocks": [
+      {
+        "blockId": "A",
+        "sourceArchiveFileName": "2026-07-19T21-00-00Z__2026-07-21T17-00-00Z__15m.zip",
+        "sourceArchiveSha256": "7d5e64307d56d2905c6ea3eba6b68cfcca9536e2a4b72a360c0107093476738d",
+        "lifecycleHistoryMember": "2026-07-19T21-00-00Z__2026-07-21T17-00-00Z__15m/lifecycle_history.json",
+        "lifecycleHistorySha256": "41e00274a6ba1d95388723e899854abdf3c1a3ce61e3696180fb6a02a052c525",
+        "candidateContextMember": "2026-07-19T21-00-00Z__2026-07-21T17-00-00Z__15m/research_market_context/candidate_context_features.jsonl",
+        "candidateContextSha256": "0b043faa4df1c483b52782911c8f0dc0b4e2f93516527c9ed2e7b3277c188364",
+        "rowCount": 220
+      },
+      {
+        "blockId": "B",
+        "sourceArchiveFileName": "2026-08-09T21-00-00Z__2026-08-11T17-00-00Z__15m.zip",
+        "sourceArchiveSha256": "2148843a7fb59c19cdc4ebd1a369a2853835fc1589562cca5bd4aaad5b66b1b3",
+        "lifecycleHistoryMember": "2026-08-09T21-00-00Z__2026-08-11T17-00-00Z__15m/lifecycle_history.json",
+        "lifecycleHistorySha256": "c378f235cc6a213fcc8fef507a424e894226cb1bdba8de0c9064a0950338df7d",
+        "candidateContextMember": "2026-08-09T21-00-00Z__2026-08-11T17-00-00Z__15m/research_market_context/candidate_context_features.jsonl",
+        "candidateContextSha256": "fe24c9c1a6d7fcb45cf30850dc38d538dcef5c955bf29d1643ae8d09f910df93",
+        "rowCount": 154
+      }
+    ],
+    "expectedOverall": {
+      "total": 374,
+      "P0": 18,
+      "P1": 32,
+      "Conservative": 49,
+      "M2": 28,
+      "PathExtreme": 6,
+      "FastRelMismatch": 7,
+      "fourFilterFlag": 67,
+      "pass": 307
+    },
+    "expectedBlocks": {
+      "A": {"total": 220, "reject": 36, "pass": 184, "PathExtreme": 3},
+      "B": {"total": 154, "reject": 31, "pass": 123, "PathExtreme": 3}
+    },
+    "syntheticRowsMaySatisfyGate": false
   },
   "observationClockContract": {
     "policyEventTime": "candidateObservationTimeMs",
@@ -66,19 +138,29 @@
     "activeAdmissionRejectOutcomeRequiresLifecycleClosure": false
   },
   "frozenIdentities": {
-    "legacyConfigHash": "28738efdf14bebc5fca287fc02e2481bf672f10b4312c73941e0015fc3db1c2d",
+    "legacyConfigHash": "420ae9c84a71f781fe6b6297d62f0bc4de9d2f47bd9899256288570d9689318b",
     "researchV0": {
       "researchVersion": "0.9-shadow",
       "semanticManifestHash": "f118bad2592aeb4e954615cbddc5926f1079ed4e3209ca8eb9a03f7070f7f3ad"
+    },
+    "marketStructureCurrent": {
+      "engineVersion": "1.5.9",
+      "schemaVersion": "1.16",
+      "projectionVersion": "2.7-shadow",
+      "integrationVersion": "2.7-shadow",
+      "researchVersion": "1.1-shadow",
+      "configHash": "ec482ba7fd3a4e55d7a147bc0b50439fd6ba43bda5d7e74d90001729a70d2208",
+      "decisionImpact": "SHADOW_ONLY",
+      "productionConsumersAllowed": false
     },
     "canonicalCandidate": {
       "candidateObservationVersion": "canonical-candidate-observation-v1.1.0",
       "marketEpisodeIdentityVersion": "CANONICAL_BASE_LIFECYCLE_SIGNAL_ID_TIME_PRICE_V2"
     },
     "prod4": {
-      "manifestVersion": "prod-4-long-entry-v1.1.0",
-      "manifestHash": "daf8b031274ee810eafb63778024a93f22e2d73697ba629887472c8354023695",
-      "enforcementSwitchVersion": "prod-4-enforcement-switch-v1.0.0",
+      "manifestVersion": "prod-4-long-entry-v1.3.0",
+      "manifestHash": "3d83605c82956b5ed3b5d0f0ef08a98d5f4c756326b25dff35df2411ecf3019b",
+      "enforcementSwitchVersion": "prod-4-enforcement-switch-v1.1.0",
       "filterIds": [
         "Conservative",
         "M2",

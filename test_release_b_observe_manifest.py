@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from collections import Counter
 import unittest
 
 import main
@@ -16,6 +17,8 @@ from long_entry_policy import (
     PROD_4_ENFORCEMENT_SWITCH_VERSION,
     PROD_4_FILTER_MANIFEST_HASH,
     PROD_4_FILTER_MANIFEST_VERSION,
+    compute_rolling_1h_momentum_delta_30m_pct_points,
+    evaluate_prod4,
     get_prod4_filter_manifest,
 )
 from market_structure.role_lifecycle_kernel import (
@@ -41,8 +44,14 @@ from role_policy.runtime import (
 
 BASE_DIR = Path(__file__).resolve().parent
 RELEASE_MANIFEST_PATH = BASE_DIR / "ROLE_POLICY_OBSERVE_RELEASE_MANIFEST.json"
+PROD4_HISTORICAL_FIXTURE_PATH = (
+    BASE_DIR / "fixtures" / "prod4_historical_preentry_v1.json"
+)
 RESEARCH_V0_MANIFEST_PATH = (
     BASE_DIR / "MARKET_STRUCTURE_RESEARCH_V0_FREEZE_MANIFEST.json"
+)
+RESEARCH_V1_MANIFEST_PATH = (
+    BASE_DIR / "MARKET_STRUCTURE_RESEARCH_V1_FREEZE_MANIFEST.json"
 )
 
 
@@ -54,6 +63,9 @@ class ReleaseBObserveManifestTest(unittest.TestCase):
         )
         cls.research_v0 = json.loads(
             RESEARCH_V0_MANIFEST_PATH.read_text(encoding="utf-8")
+        )
+        cls.research_v1 = json.loads(
+            RESEARCH_V1_MANIFEST_PATH.read_text(encoding="utf-8")
         )
 
     def test_release_chain_is_pinned_to_frozen_release_a(self):
@@ -81,9 +93,83 @@ class ReleaseBObserveManifestTest(unittest.TestCase):
         long_branch = identities["longBranch"]
         kernel = identities["roleLifecycleKernel"]
         policy = identities["rolePolicy"]
+        market_structure = identities["marketStructureCurrent"]
+        reconciliation = self.release["legacyConfigIdentityReconciliation"]
+        research_v1_refreeze = self.release["releaseChain"][
+            "marketStructureResearchV1Refreeze"
+        ]
 
         self.assertEqual(
             identities["legacyConfigHash"], main.build_config_hash()
+        )
+        self.assertEqual(self.release["manifestVersion"], "1.2.0")
+        self.assertEqual(
+            reconciliation["previousLegacyConfigHash"],
+            "28738efdf14bebc5fca287fc02e2481bf672f10b4312c73941e0015fc3db1c2d",
+        )
+        self.assertEqual(
+            reconciliation["currentLegacyConfigHash"],
+            identities["legacyConfigHash"],
+        )
+        self.assertEqual(reconciliation["hashProjectionMember"], "marketStructure")
+        self.assertEqual(reconciliation["decisionImpact"], "SHADOW_ONLY")
+        self.assertEqual(reconciliation["productionDifferenceCount"], 0)
+        self.assertEqual(reconciliation["futureLeakageCount"], 0)
+        self.assertFalse(reconciliation["rolePolicyModeChanged"])
+        self.assertFalse(reconciliation["rolePolicyEnforcementChanged"])
+        self.assertEqual(
+            hashlib.sha256(RESEARCH_V1_MANIFEST_PATH.read_bytes()).hexdigest(),
+            reconciliation["sourceFreezeManifestSha256"],
+        )
+        self.assertEqual(
+            research_v1_refreeze["manifestFileSha256"],
+            reconciliation["sourceFreezeManifestSha256"],
+        )
+        self.assertEqual(research_v1_refreeze["status"], "FROZEN")
+        self.assertEqual(research_v1_refreeze["decisionImpact"], "SHADOW_ONLY")
+        self.assertEqual(research_v1_refreeze["productionDifferenceCount"], 0)
+        self.assertEqual(research_v1_refreeze["futureLeakageCount"], 0)
+        self.assertEqual(
+            market_structure["engineVersion"],
+            main.MARKET_STRUCTURE_ENGINE_VERSION,
+        )
+        self.assertEqual(
+            market_structure["schemaVersion"],
+            main.MARKET_STRUCTURE_SCHEMA_VERSION,
+        )
+        self.assertEqual(
+            market_structure["projectionVersion"],
+            main.MARKET_STRUCTURE_PROJECTION_VERSION,
+        )
+        self.assertEqual(
+            market_structure["integrationVersion"],
+            main.MARKET_STRUCTURE_INTEGRATION_VERSION,
+        )
+        self.assertEqual(
+            market_structure["researchVersion"],
+            main.MARKET_STRUCTURE_RESEARCH_VERSION,
+        )
+        self.assertEqual(
+            market_structure["configHash"],
+            main.MARKET_STRUCTURE_CONFIG.config_hash(),
+        )
+        self.assertEqual(market_structure["decisionImpact"], "SHADOW_ONLY")
+        self.assertFalse(market_structure["productionConsumersAllowed"])
+        self.assertEqual(
+            self.research_v1["versions"]["marketStructureEngineVersion"],
+            market_structure["engineVersion"],
+        )
+        self.assertEqual(
+            self.research_v1["versions"]["marketStructureSchemaVersion"],
+            market_structure["schemaVersion"],
+        )
+        self.assertEqual(
+            self.research_v1["versions"]["marketStructureProjectionVersion"],
+            market_structure["projectionVersion"],
+        )
+        self.assertEqual(
+            self.research_v1["versions"]["marketStructureResearchVersion"],
+            market_structure["researchVersion"],
         )
         self.assertEqual(
             canonical["candidateObservationVersion"],
@@ -314,6 +400,10 @@ class ReleaseBObserveManifestTest(unittest.TestCase):
             prod4["unionExpression"],
             "Conservative OR M2 OR PathExtreme OR FastRelMismatch",
         )
+        self.assertFalse(prod4["defaultEnforcementEnabled"])
+        self.assertFalse(
+            get_prod4_filter_manifest()["enforcementSwitch"]["defaultEnabled"]
+        )
         self.assertFalse(prod4["canonicalCandidateDeletion"])
         self.assertFalse(prod4["postEntrySuppression"])
         self.assertFalse(prod4["reverseShortSuppression"])
@@ -323,6 +413,110 @@ class ReleaseBObserveManifestTest(unittest.TestCase):
         self.assertEqual(
             isolation["reverseShortFork"], "BEFORE_LONG_ENTRY_POLICIES"
         )
+
+    def test_prod4_historical_parity_gate_replays_frozen_source_fixture(self):
+        gate = self.release["prod4HistoricalParityGate"]
+        self.assertTrue(gate["requiredBeforeEnforcement"])
+        self.assertEqual(
+            gate["status"],
+            "PASSED_FROZEN_374_LIFECYCLE_REGRESSION",
+        )
+        self.assertTrue(gate["sourceArtifactBundled"])
+        self.assertFalse(gate["sourceArchiveRequiredAtTestTime"])
+        self.assertFalse(gate["fixtureContainsOutcomeFields"])
+        self.assertFalse(gate["syntheticRowsMaySatisfyGate"])
+        self.assertEqual(
+            gate["fixturePath"],
+            "fixtures/prod4_historical_preentry_v1.json",
+        )
+        self.assertEqual(
+            hashlib.sha256(PROD4_HISTORICAL_FIXTURE_PATH.read_bytes()).hexdigest(),
+            gate["fixtureSha256"],
+        )
+        fixture = json.loads(
+            PROD4_HISTORICAL_FIXTURE_PATH.read_text(encoding="utf-8")
+        )
+        self.assertEqual(fixture["fixtureVersion"], gate["fixtureVersion"])
+        self.assertEqual(fixture["dataClass"], gate["fixtureDataClass"])
+        self.assertEqual(fixture["sourceBlocks"], gate["sourceBlocks"])
+        expected_columns = [
+            "blockId",
+            "lifecycleId",
+            "symbol",
+            "signalTimeMs",
+            "relativeVolume15m",
+            "setupType",
+            "recoveryFromRecentLowAtr",
+            "openInterestChange1hPct",
+            "spotConfirmation",
+            "normalizedMove1h",
+            "priceChange1hPct",
+            "takerBuyShare1hPct",
+            "priceChange45mPct",
+            "momentum1hNowPct",
+            "momentum1h30mAgoPct",
+            "spotToFuturesRvolRatio",
+        ]
+        self.assertEqual(fixture["columnOrder"], expected_columns)
+        self.assertNotIn("momentumDelta30m", fixture["columnOrder"])
+        self.assertEqual(len(fixture["rows"]), 374)
+
+        overall = Counter()
+        blocks: dict[str, Counter] = {"A": Counter(), "B": Counter()}
+        lifecycle_ids: set[str] = set()
+        identity_fields = {"blockId", "lifecycleId", "symbol", "signalTimeMs"}
+        for values in fixture["rows"]:
+            self.assertEqual(len(values), len(expected_columns))
+            row = dict(zip(expected_columns, values))
+            lifecycle_id = row["lifecycleId"]
+            self.assertNotIn(lifecycle_id, lifecycle_ids)
+            lifecycle_ids.add(lifecycle_id)
+            block = blocks[row["blockId"]]
+            features = {
+                key: value for key, value in row.items() if key not in identity_fields
+            }
+            features["rolling1hMomentumDelta30mPctPoints"] = (
+                compute_rolling_1h_momentum_delta_30m_pct_points(
+                    features.pop("momentum1hNowPct"),
+                    features.pop("momentum1h30mAgoPct"),
+                )
+            )
+            evaluation = evaluate_prod4(features)
+            conservative = evaluation["filters"][0]
+            overall["total"] += 1
+            overall["P0"] += int(conservative["patterns"][0]["matched"])
+            overall["P1"] += int(conservative["patterns"][1]["matched"])
+            overall["fourFilterFlag"] += int(evaluation["fourFilterFlag"])
+            overall["pass"] += int(not evaluation["fourFilterFlag"])
+            block["total"] += 1
+            block["reject"] += int(evaluation["fourFilterFlag"])
+            block["pass"] += int(not evaluation["fourFilterFlag"])
+            for result in evaluation["filters"]:
+                if result["matched"]:
+                    overall[result["filterId"]] += 1
+                    if result["filterId"] == "PathExtreme":
+                        block["PathExtreme"] += 1
+
+        self.assertEqual(gate["expectedOverall"], {
+            "total": 374,
+            "P0": 18,
+            "P1": 32,
+            "Conservative": 49,
+            "M2": 28,
+            "PathExtreme": 6,
+            "FastRelMismatch": 7,
+            "fourFilterFlag": 67,
+            "pass": 307,
+        })
+        self.assertEqual(dict(overall), gate["expectedOverall"])
+        self.assertEqual(gate["expectedBlocks"]["A"], {
+            "total": 220, "reject": 36, "pass": 184, "PathExtreme": 3,
+        })
+        self.assertEqual(gate["expectedBlocks"]["B"], {
+            "total": 154, "reject": 31, "pass": 123, "PathExtreme": 3,
+        })
+        self.assertEqual(dict(blocks["A"]), gate["expectedBlocks"]["A"])
+        self.assertEqual(dict(blocks["B"]), gate["expectedBlocks"]["B"])
 
     def test_v0_parity_is_projection_preservation_with_additive_extension(self):
         parity = self.release["parityBoundary"]

@@ -132,12 +132,17 @@ AND spotConfirmation IN {NO_SPOT_PAIR, WEAK, ABSENT}
 
 ```text
 priceChange45mPct >= 4.0
-AND momentumDelta30m <= -1.0
+AND rolling1hMomentumDelta30mPctPoints <= -1.0
 
-momentumDelta30m = last30mPct - prior30mPct
+momentum1hNowPct = return(C[t], C[t-4])
+momentum1h30mAgoPct = return(C[t-2], C[t-6])
+rolling1hMomentumDelta30mPctPoints = momentum1hNowPct - momentum1h30mAgoPct
 ```
 
-`-1.0` is one percentage point. The two 30-minute windows are non-overlapping and use only fully closed causal candles.
+`-1.0` is one percentage point. The frozen PathExtreme metric uses seven
+contiguous, fully closed causal 15-minute candles. The separate research
+telemetry `nonOverlapping30mAccelerationPctPoints = last30mPct - prior30mPct`
+is retained but is not consumed by PathExtreme.
 
 ### 3.4 `FastRelMismatch`
 
@@ -170,13 +175,35 @@ No missing-data condition deletes a candidate or makes another filter true.
 
 `PROD4_LONG_ENTRY_ENABLED` is the independently versioned operational kill switch:
 
-- default: enabled;
+- default: disabled/fail-open;
 - enabled: a PROD-4 hit makes `longEligibility.eligible = false`;
 - disabled: desired hits are still observed, but effective LONG eligibility is fail-open/pass-through;
 - invalid switch value: disabled/fail-open;
 - neither state affects canonical retention, post-entry tracking, or reverse-short input.
 
 Desired and effective filter decisions are persisted separately, including `desiredRejectedBy`, `rejectedBy`, rejection reasons, and `longSuppressionContext`.
+
+### 3.7 Historical parity release gate
+
+The original two frozen backtest blocks have been reduced to the outcome-free
+pre-entry regression fixture
+`fixtures/prod4_historical_preentry_v1.json`. The fixture contains all 374
+lifecycle identities and only the production inputs required by PROD-4. Its
+source archive, lifecycle-history member, and candidate-context member hashes
+are pinned in `ROLE_POLICY_OBSERVE_RELEASE_MANIFEST.json`; the external ZIPs are
+not required when the automated gate runs.
+
+The gate replays the production evaluator and reproduces 67 reject and 307 pass
+overall, with `PathExtreme = 6`; Block A is 36/220 rejects with
+`PathExtreme = 3`, and Block B is 31/154 rejects with `PathExtreme = 3`.
+`rolling1hMomentumDelta30mPctPoints` is not stored as a trusted fixture output: the replay derives
+it through the same production helper from frozen `momentum1hNowPct` and
+`momentum1h30mAgoPct`. A future semantic change therefore changes the replay
+counts and breaks the release gate. Synthetic rows cannot satisfy the gate.
+
+The operational switch remains disabled/fail-open by default. Completing this
+bookkeeping gate does not itself enable PROD-4 or change any production runtime
+decision.
 
 ## 4. Independent LONG lifecycle
 

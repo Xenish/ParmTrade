@@ -429,7 +429,7 @@
             "marketPhaseVersion": "1.0.1-shadow",
             "marketStructure": null,
             "marketStructureError": "ValueError: 1h candle serisi contiguous/aligned değil: durationErrors=30, gapCount=29, epochAlignmentErrors=22",
-            "marketStructureIntegrationVersion": "2.6-shadow",
+            "marketStructureIntegrationVersion": "2.7-shadow",
             "marketStructureQualityReasons": [
               "MARKET_STRUCTURE_ANALYSIS_FAILED"
             ],
@@ -1162,7 +1162,7 @@
             "marketPhaseVersion": "1.0.1-shadow",
             "marketStructure": null,
             "marketStructureError": "ValueError: 1h candle serisi contiguous/aligned değil: durationErrors=30, gapCount=29, epochAlignmentErrors=22",
-            "marketStructureIntegrationVersion": "2.6-shadow",
+            "marketStructureIntegrationVersion": "2.7-shadow",
             "marketStructureQualityReasons": [
               "MARKET_STRUCTURE_ANALYSIS_FAILED"
             ],
@@ -1648,5 +1648,5 @@
   "fixtureVersion": "post-entry-stage2-scanner-candidate-prod-v2",
   "legacyFixture": "post_entry_stage2_scanner_parity_v1.json",
   "modelVersion": "1.4.0",
-  "semanticHash": "76afe3cf81be6ed743c81b23fb93ea10a5a9f74540cc0c8baae19aaaa5e4a8ea"
+  "semanticHash": "7296cd8544b559c9039de919215bd7f2925da31c54b895ca2a0e2a8693d4fb93"
 }

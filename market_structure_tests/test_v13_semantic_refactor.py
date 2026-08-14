@@ -976,8 +976,8 @@ class Stage3SystemRegressionTests(unittest.TestCase):
     def test_snapshot_serialization_and_unified_schema(self) -> None:
         snap = self.snapshot()
         json.dumps(snap, sort_keys=True)
-        self.assertEqual(snap["schemaVersion"], "1.15")
-        self.assertEqual(snap["engineVersion"], "1.5.8")
+        self.assertEqual(snap["schemaVersion"], "1.16")
+        self.assertEqual(snap["engineVersion"], "1.5.9")
         self.assertIn("marketStructure", snap)
         for timeframe in ("15m", "1h"):
             tf = snap["marketStructure"]["timeframes"][timeframe]

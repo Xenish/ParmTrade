@@ -30,7 +30,7 @@ def _base_features():
         "normalizedMove1h": 0.5,
         "priceChange1hPct": 2.0,
         "priceChange45mPct": 2.0,
-        "momentumDelta30m": 0.0,
+        "rolling1hMomentumDelta30mPctPoints": 0.0,
         "takerBuyShare1hPct": 60.0,
         "spotToFuturesRvolRatio": 1.5,
     }
@@ -82,9 +82,34 @@ class Prod4ManifestTests(unittest.TestCase):
             "fully closed", semantics["recoveryCausalAvailability"]
         )
 
+    def test_manifest_separates_frozen_momentum_from_nonoverlapping_acceleration(self):
+        manifest = get_prod4_filter_manifest()
+        semantics = manifest["featureSemantics"]
+        self.assertEqual(
+            semantics["nonOverlapping30mAccelerationPctPoints"],
+            "last30mPct - prior30mPct",
+        )
+        self.assertEqual(
+            semantics["rolling1hMomentumDelta30mPctPoints"],
+            "momentum1hNowPct - momentum1h30mAgoPct",
+        )
+        self.assertEqual(semantics["pathExtremeRequiredCandleCount"], 7)
+        self.assertIn(
+            "fully closed", semantics["pathExtremeCausalAvailability"]
+        )
+        path_extreme = next(
+            item for item in manifest["filters"]
+            if item["filterId"] == "PathExtreme"
+        )
+        self.assertEqual(
+            path_extreme["definitions"]["rolling1hMomentumDelta30mPctPoints"],
+            "momentum1hNowPct - momentum1h30mAgoPct",
+        )
+        self.assertNotIn("momentumDelta30m", json.dumps(manifest, sort_keys=True))
+
     def test_manifest_freezes_fail_open_enforcement_switch(self):
         switch = get_prod4_filter_manifest()["enforcementSwitch"]
-        self.assertTrue(switch["defaultEnabled"])
+        self.assertFalse(switch["defaultEnabled"])
         self.assertTrue(switch["desiredEvaluationAlwaysComputed"])
         self.assertEqual(
             switch["disabledEffectiveBehavior"],
@@ -138,9 +163,9 @@ class Prod4PredicateTests(unittest.TestCase):
 
     def test_path_extreme_uses_negative_one_percentage_point_inclusively(self):
         features = _base_features()
-        features.update(priceChange45mPct=4.0, momentumDelta30m=-1.0)
+        features.update(priceChange45mPct=4.0, rolling1hMomentumDelta30mPctPoints=-1.0)
         self.assertTrue(_filter(evaluate_prod4(features), "PathExtreme")["matched"])
-        features["momentumDelta30m"] = math.nextafter(-1.0, math.inf)
+        features["rolling1hMomentumDelta30mPctPoints"] = math.nextafter(-1.0, math.inf)
         self.assertFalse(_filter(evaluate_prod4(features), "PathExtreme")["matched"])
 
     def test_fast_rel_mismatch_exact_mixed_boundaries(self):
@@ -238,7 +263,7 @@ class Prod4PredicateTests(unittest.TestCase):
                 takerBuyShare1hPct=51.0,
                 spotConfirmation="ABSENT",
             ),
-            "PathExtreme": dict(priceChange45mPct=4.0, momentumDelta30m=-1.0),
+            "PathExtreme": dict(priceChange45mPct=4.0, rolling1hMomentumDelta30mPctPoints=-1.0),
             "FastRelMismatch": dict(
                 priceChange1hPct=6.5,
                 priceChange45mPct=4.5,
@@ -256,8 +281,8 @@ class Prod4PredicateTests(unittest.TestCase):
 
 
 class Prod4CausalFeatureTests(unittest.TestCase):
-    def test_exact_45m_and_nonoverlapping_30m_delta(self):
-        closes = [100.0, 102.0, 104.0, 105.0, 106.0]
+    def test_exact_45m_and_nonoverlapping_30m_acceleration(self):
+        closes = [98.0, 99.0, 100.0, 102.0, 104.0, 105.0, 106.0]
         rows = [
             [index * 900_000, 0, close + 1, close - 1, close, 0,
              (index + 1) * 900_000 - 1]
@@ -270,7 +295,58 @@ class Prod4CausalFeatureTests(unittest.TestCase):
         self.assertAlmostEqual(result["priceChange45mPct"], expected_45)
         self.assertAlmostEqual(result["last30mPct"], expected_last)
         self.assertAlmostEqual(result["prior30mPct"], expected_prior)
-        self.assertAlmostEqual(result["momentumDelta30m"], expected_last - expected_prior)
+        self.assertAlmostEqual(
+            result["nonOverlapping30mAccelerationPctPoints"],
+            expected_last - expected_prior,
+        )
+
+    def test_path_extreme_momentum_uses_rolling_1h_change(self):
+        closes = [100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 106.0]
+        rows = [
+            [index * 900_000, 0, close + 1, close - 1, close, 0,
+             (index + 1) * 900_000 - 1]
+            for index, close in enumerate(closes)
+        ]
+        result = derive_path_features_from_closed_15m(rows)
+        self.assertNotIn("momentumDelta30m", result)
+        momentum_now = ((106.0 / 102.0) - 1.0) * 100.0
+        momentum_30m_ago = ((104.0 / 100.0) - 1.0) * 100.0
+        expected = momentum_now - momentum_30m_ago
+        self.assertAlmostEqual(result["momentum1hNowPct"], momentum_now)
+        self.assertAlmostEqual(
+            result["momentum1h30mAgoPct"], momentum_30m_ago
+        )
+        self.assertAlmostEqual(result["rolling1hMomentumDelta30mPctPoints"], expected)
+        self.assertEqual(result["pathDataQualityStatus"], "COMPLETE")
+
+    def test_nonoverlapping_acceleration_never_populates_frozen_momentum(self):
+        closes = [100.0, 101.0, 102.0, 103.0, 104.0]
+        rows = [
+            [index * 900_000, 0, close + 1, close - 1, close, 0,
+             (index + 1) * 900_000 - 1]
+            for index, close in enumerate(closes)
+        ]
+        result = derive_path_features_from_closed_15m(rows)
+        self.assertIsNotNone(
+            result["nonOverlapping30mAccelerationPctPoints"]
+        )
+        self.assertIsNone(result["rolling1hMomentumDelta30mPctPoints"])
+        self.assertEqual(result["pathDataQualityStatus"], "PARTIAL")
+
+    def test_path_extreme_decision_uses_rolling_metric_not_nonoverlapping_metric(self):
+        closes = [100.0, 100.0, 100.0, 100.0, 110.0, 112.0, 115.0]
+        rows = [
+            [index * 900_000, 0, close + 1, close - 1, close, 0,
+             (index + 1) * 900_000 - 1]
+            for index, close in enumerate(closes)
+        ]
+        path = derive_path_features_from_closed_15m(rows)
+        self.assertLessEqual(
+            path["nonOverlapping30mAccelerationPctPoints"], -1.0
+        )
+        self.assertGreater(path["rolling1hMomentumDelta30mPctPoints"], -1.0)
+        evaluation = evaluate_prod4({**_base_features(), **path})
+        self.assertFalse(_filter(evaluation, "PathExtreme")["matched"])
 
     def test_future_closed_rows_are_excluded_at_analysis_time(self):
         rows = [
@@ -293,7 +369,7 @@ class Prod4CausalFeatureTests(unittest.TestCase):
             [[0, 0, 0, 0, 100], [1, 0, 0, 0, 101], [2, 0, 0, 0, 102]]
         )
         self.assertIsNone(result["priceChange45mPct"])
-        self.assertIsNone(result["momentumDelta30m"])
+        self.assertIsNone(result["rolling1hMomentumDelta30mPctPoints"])
 
     def test_old_invalid_row_does_not_poison_a_complete_required_tail(self):
         interval = 15 * 60_000
@@ -301,20 +377,22 @@ class Prod4CausalFeatureTests(unittest.TestCase):
         rows.extend([
             [index * interval, 100, 101, 99, close, 1,
              (index + 1) * interval - 1]
-            for index, close in enumerate((100, 101, 102, 103, 104), start=1)
+            for index, close in enumerate(
+                (100, 101, 102, 103, 104, 105, 106), start=1
+            )
         ])
         result = derive_path_features_from_closed_15m(rows)
         self.assertEqual(result["invalidCandleCount"], 1)
         self.assertEqual(result["pathDataQualityStatus"], "COMPLETE")
         self.assertIsNotNone(result["priceChange45mPct"])
-        self.assertIsNotNone(result["momentumDelta30m"])
+        self.assertIsNotNone(result["rolling1hMomentumDelta30mPctPoints"])
 
     def test_invalid_candle_inside_required_tail_fails_closed(self):
         interval = 15 * 60_000
         rows = [
             [index * interval, 100, 101, (0 if index == 3 else 99), 100 + index, 1,
              (index + 1) * interval - 1]
-            for index in range(5)
+            for index in range(7)
         ]
         result = derive_path_features_from_closed_15m(rows)
         self.assertEqual(result["pathDataQualityStatus"], "UNAVAILABLE")
@@ -406,20 +484,35 @@ class Prod4CausalFeatureTests(unittest.TestCase):
 
 
 class Prod4IsolationContractTests(unittest.TestCase):
-    def test_runtime_switch_defaults_enabled_and_invalid_value_fails_open(self):
+    def test_runtime_switch_defaults_disabled_and_invalid_value_fails_open(self):
         with patch.dict(os.environ, {}, clear=True):
-            self.assertTrue(main._prod4_enforcement_flag())
+            self.assertFalse(main._prod4_enforcement_flag())
         for value in ("0", "false", "off", "invalid"):
             with self.subTest(value=value), patch.dict(
                 os.environ, {"PROD4_LONG_ENTRY_ENABLED": value}, clear=True
             ):
                 self.assertFalse(main._prod4_enforcement_flag())
+        for value in ("1", "true", "yes", "on"):
+            with self.subTest(value=value), patch.dict(
+                os.environ, {"PROD4_LONG_ENTRY_ENABLED": value}, clear=True
+            ):
+                self.assertTrue(main._prod4_enforcement_flag())
+
+    def test_core_contract_also_defaults_to_disabled_fail_open(self):
+        features = _base_features()
+        features.update(priceChange45mPct=4.0, rolling1hMomentumDelta30mPctPoints=-1.0)
+        contract = build_prod4_candidate_contract(features)
+        self.assertEqual(contract["longEligibility"]["desiredDecision"], "REJECT")
+        self.assertEqual(contract["longEligibility"]["decision"], "PASS_THROUGH")
+        self.assertTrue(contract["longEligibility"]["eligible"])
 
     def test_long_reject_never_deletes_raw_post_entry_or_reverse_short(self):
         features = _base_features()
-        features.update(priceChange45mPct=4.0, momentumDelta30m=-1.0)
+        features.update(priceChange45mPct=4.0, rolling1hMomentumDelta30mPctPoints=-1.0)
         before = copy.deepcopy(features)
-        contract = build_prod4_candidate_contract(features)
+        contract = build_prod4_candidate_contract(
+            features, enforcement_enabled=True
+        )
         self.assertEqual(features, before)
         self.assertFalse(contract["longEligibility"]["eligible"])
         self.assertEqual(contract["longEligibility"]["decision"], "REJECT")
@@ -445,7 +538,7 @@ class Prod4IsolationContractTests(unittest.TestCase):
 
     def test_disabled_switch_keeps_desired_reject_audit_but_passes_through(self):
         features = _base_features()
-        features.update(priceChange45mPct=4.0, momentumDelta30m=-1.0)
+        features.update(priceChange45mPct=4.0, rolling1hMomentumDelta30mPctPoints=-1.0)
         enabled = build_prod4_candidate_contract(
             features, enforcement_enabled=True
         )

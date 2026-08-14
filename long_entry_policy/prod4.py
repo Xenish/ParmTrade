@@ -17,8 +17,8 @@ from types import MappingProxyType
 from typing import Any
 
 
-PROD_4_FILTER_MANIFEST_VERSION = "prod-4-long-entry-v1.1.0"
-PROD_4_ENFORCEMENT_SWITCH_VERSION = "prod-4-enforcement-switch-v1.0.0"
+PROD_4_FILTER_MANIFEST_VERSION = "prod-4-long-entry-v1.3.0"
+PROD_4_ENFORCEMENT_SWITCH_VERSION = "prod-4-enforcement-switch-v1.1.0"
 _WEAK_SPOT_CONFIRMATIONS = ("NO_SPOT_PAIR", "WEAK", "ABSENT")
 
 
@@ -49,7 +49,7 @@ _PROD_4_FILTER_MANIFEST_MUTABLE = {
     "enforcementSwitch": {
         "switchVersion": PROD_4_ENFORCEMENT_SWITCH_VERSION,
         "environmentVariable": "PROD4_LONG_ENTRY_ENABLED",
-        "defaultEnabled": True,
+        "defaultEnabled": False,
         "desiredEvaluationAlwaysComputed": True,
         "enabledEffectiveBehavior": "APPLY_DESIRED_LONG_ELIGIBILITY",
         "disabledEffectiveBehavior": "PASS_THROUGH_LONG_ELIGIBILITY",
@@ -73,8 +73,21 @@ _PROD_4_FILTER_MANIFEST_MUTABLE = {
         "priceChange45mPct": "((close_t / close_t_minus_3x15m) - 1) * 100",
         "last30mPct": "((close_t / close_t_minus_2x15m) - 1) * 100",
         "prior30mPct": "((close_t_minus_2x15m / close_t_minus_4x15m) - 1) * 100",
-        "momentumDelta30m": "last30mPct - prior30mPct",
-        "momentumDelta30mUnit": "percentage_points",
+        "nonOverlapping30mAccelerationPctPoints": "last30mPct - prior30mPct",
+        "momentum1hNowPct": (
+            "((close_t / close_t_minus_4x15m) - 1) * 100"
+        ),
+        "momentum1h30mAgoPct": (
+            "((close_t_minus_2x15m / close_t_minus_6x15m) - 1) * 100"
+        ),
+        "rolling1hMomentumDelta30mPctPoints": (
+            "momentum1hNowPct - momentum1h30mAgoPct"
+        ),
+        "pathExtremeRequiredCandleCount": 7,
+        "pathExtremeCausalAvailability": (
+            "all 7 candles valid, contiguous, fully closed, and tail ends "
+            "at signalCandleCloseTime"
+        ),
         "recentLow45m": (
             "min(low) of the latest 3 contiguous fully closed 15m candles "
             "ending at the signal candle"
@@ -167,14 +180,16 @@ _PROD_4_FILTER_MANIFEST_MUTABLE = {
             "predicates": [
                 {"field": "priceChange45mPct", "operator": ">=", "value": 4.0},
                 {
-                    "field": "momentumDelta30m",
+                    "field": "rolling1hMomentumDelta30mPctPoints",
                     "operator": "<=",
                     "value": -1.0,
                     "unit": "percentage_points",
                 },
             ],
             "definitions": {
-                "momentumDelta30m": "last30mPct - prior30mPct",
+                "rolling1hMomentumDelta30mPctPoints": (
+                    "momentum1hNowPct - momentum1h30mAgoPct"
+                ),
             },
         },
         {
@@ -255,6 +270,25 @@ def _percentage_return(current: float, previous: float) -> float | None:
     return ((current / previous) - 1.0) * 100.0
 
 
+def compute_rolling_1h_momentum_delta_30m_pct_points(
+    momentum_1h_now_pct: Any,
+    momentum_1h_30m_ago_pct: Any,
+) -> float | None:
+    """Return the frozen PathExtreme rolling-momentum delta.
+
+    Keeping this arithmetic in one production helper lets the historical
+    parity fixture replay the same semantic kernel as the candle-path
+    derivation.  It must never be replaced by the adjacent, non-overlapping
+    30-minute acceleration metric.
+    """
+
+    momentum_now = _finite_number(momentum_1h_now_pct)
+    momentum_30m_ago = _finite_number(momentum_1h_30m_ago_pct)
+    if momentum_now is None or momentum_30m_ago is None:
+        return None
+    return momentum_now - momentum_30m_ago
+
+
 FIFTEEN_MINUTES_MS = 15 * 60_000
 
 
@@ -306,9 +340,11 @@ def derive_path_features_from_closed_15m(
 ) -> dict[str, Any]:
     """Derive exact causal 15m path inputs used by PROD-4.
 
-    ``priceChange45mPct`` is ``C[t] / C[t-3] - 1``.  The momentum delta is a
-    percentage-point difference between adjacent non-overlapping 30-minute
-    returns: ``return(C[t], C[t-2]) - return(C[t-2], C[t-4])``.
+    ``priceChange45mPct`` is ``C[t] / C[t-3] - 1``.  The frozen PathExtreme
+    momentum delta is the change in rolling one-hour momentum over 30 minutes:
+    ``return(C[t], C[t-4]) - return(C[t-2], C[t-6])``.  The adjacent,
+    non-overlapping 30-minute acceleration remains available under its own
+    explicit telemetry field and is never used as the rolling one-hour metric.
 
     The caller must supply closed candles.  If ``analysis_time_ms`` is given,
     rows whose close time is later than that instant are excluded as an extra
@@ -377,7 +413,10 @@ def derive_path_features_from_closed_15m(
         "priceChange45mPct": None,
         "last30mPct": None,
         "prior30mPct": None,
-        "momentumDelta30m": None,
+        "nonOverlapping30mAccelerationPctPoints": None,
+        "momentum1hNowPct": None,
+        "momentum1h30mAgoPct": None,
+        "rolling1hMomentumDelta30mPctPoints": None,
         "recentLow45m": None,
         "recentLow45mDataQualityStatus": "UNAVAILABLE",
         "recentLow45mDataQualityReason": None,
@@ -414,9 +453,34 @@ def derive_path_features_from_closed_15m(
         output["last30mPct"] = last_30m
         output["prior30mPct"] = prior_30m
         if last_30m is not None and prior_30m is not None:
-            output["momentumDelta30m"] = last_30m - prior_30m
+            output["nonOverlapping30mAccelerationPctPoints"] = (
+                last_30m - prior_30m
+            )
+    if contiguous_tail(7):
+        momentum_1h_now = _percentage_return(closes[-1], closes[-5])
+        momentum_1h_30m_ago = _percentage_return(closes[-3], closes[-7])
+        output["momentum1hNowPct"] = momentum_1h_now
+        output["momentum1h30mAgoPct"] = momentum_1h_30m_ago
+        rolling_momentum_delta_30m = (
+            compute_rolling_1h_momentum_delta_30m_pct_points(
+                momentum_1h_now,
+                momentum_1h_30m_ago,
+            )
+        )
+        if rolling_momentum_delta_30m is not None:
+            output["rolling1hMomentumDelta30mPctPoints"] = (
+                rolling_momentum_delta_30m
+            )
             output["pathDataQualityStatus"] = "COMPLETE"
             output["pathDataQualityReason"] = None
+    elif output["priceChange45mPct"] is not None:
+        output["pathDataQualityReason"] = (
+            "INSUFFICIENT_CLOSED_15M_CANDLES"
+            if len(closes) < 7
+            else "INVALID_CANDLE_IN_REQUIRED_TAIL"
+            if invalid_count
+            else "MISSING_OR_GAPPED_CANDLE"
+        )
     return output
 
 
@@ -562,15 +626,22 @@ def _m2(features: Mapping[str, Any]) -> dict[str, Any]:
 
 def _path_extreme(features: Mapping[str, Any]) -> dict[str, Any]:
     price_45m, price_missing = _required_number(features, "priceChange45mPct")
-    momentum, momentum_missing = _required_number(features, "momentumDelta30m")
+    momentum, momentum_missing = _required_number(
+        features, "rolling1hMomentumDelta30mPctPoints"
+    )
     pattern = _pattern_result(
         "PathExtreme",
         {
             "priceChange45mPctGte4": bool(price_45m is not None and price_45m >= 4.0),
-            "momentumDelta30mLteNeg1pp": bool(momentum is not None and momentum <= -1.0),
+            "rolling1hMomentumDelta30mPctPointsLteNeg1pp": bool(
+                momentum is not None and momentum <= -1.0
+            ),
         },
         [item for item in (price_missing, momentum_missing) if item],
-        {"priceChange45mPct": price_45m, "momentumDelta30m": momentum},
+        {
+            "priceChange45mPct": price_45m,
+            "rolling1hMomentumDelta30mPctPoints": momentum,
+        },
     )
     return {
         "filterId": "PathExtreme",
@@ -662,7 +733,7 @@ def evaluate_prod4(features: Mapping[str, Any] | None) -> dict[str, Any]:
 def build_prod4_candidate_contract(
     features: Mapping[str, Any] | None,
     *,
-    enforcement_enabled: bool = True,
+    enforcement_enabled: bool = False,
 ) -> dict[str, Any]:
     """Return PROD-4 evidence plus isolated consumer contracts.
 

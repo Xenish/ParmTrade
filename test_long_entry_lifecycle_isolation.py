@@ -68,7 +68,7 @@ def _prod4_switch_candidate(*, enforcement_enabled):
     item = _canonical_scanner_candidate(eligible=True)
     item.update(build_prod4_candidate_contract({
         "priceChange45mPct": 4.0,
-        "momentumDelta30m": -1.0,
+        "rolling1hMomentumDelta30mPctPoints": -1.0,
     }, enforcement_enabled=enforcement_enabled))
     return item
 
@@ -364,7 +364,7 @@ class LongLifecycleIsolationTests(unittest.TestCase):
     def test_canonical_initial_snapshot_persists_long_suppression_sidecars(self):
         candidate = _candidate(eligible=False)
         candidate.update({
-            "prod4FeatureContext": {"momentumDelta30m": -1.5},
+            "prod4FeatureContext": {"rolling1hMomentumDelta30mPctPoints": -1.5},
             "prod4Evaluation": {
                 "consumerScope": "LONG_ENTRY_ONLY",
                 "fourFilterFlag": True,

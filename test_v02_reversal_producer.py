@@ -128,9 +128,10 @@ class V02ReversalProducerTest(unittest.TestCase):
         produced = build_v02_reversal_path(rows)
         partial = produced[2]["microReversalV02"]
         future = produced[4]["microReversalV02"]
+        self.assertNotIn("momentumDelta30m", future)
         self.assertEqual(partial["runningPeakPrice"], 104.0)
         self.assertEqual(partial["runningPeakObservedAtMs"], ENTRY + IV)
-        self.assertIsNone(future["momentumDelta30m"])
+        self.assertIsNone(future["rolling1hMomentumDelta30mPctPoints"])
         self.assertIsNone(future["normalizedMoveDelta30m"])
         self.assertIsNone(future["oiDelta30m"])
         self.assertIsNone(future["rvolDelta30m"])

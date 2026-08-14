@@ -229,7 +229,7 @@ class LiquidityStage3IntegrationTest(unittest.TestCase):
         )
         self.assertNotEqual(old, new)
         self.assertIn(":1.10:", new)
-        self.assertIn(":1.15:", self.raw["marketStructureRef"])
+        self.assertIn(":1.16:", self.raw["marketStructureRef"])
 
     def test_int_liq_11b_previous_liquidity_summary_remains_readable(self):
         summary = copy.deepcopy(self.raw["data"]["summary"])

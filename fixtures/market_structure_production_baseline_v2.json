@@ -1,0 +1,58 @@
+{
+  "fixtureVersion": "market-structure-production-baseline-v2",
+  "decisionSurfaceVersion": "strict-directional-role-memory-refreeze-v1",
+  "engineVersion": "1.5.9",
+  "schemaVersion": "1.16",
+  "projectionVersion": "2.7-shadow",
+  "researchVersion": "1.1-shadow",
+  "symbol": "KOMAUSDT",
+  "source": "validation_data/KOMAUSDT_2026-07-27_2026-08-10",
+  "hashCanonicalization": "json(sort_keys=true,separators=(comma,colon),utf8)",
+  "hashFields": [
+    "analysisTimeMs",
+    "entryPrice",
+    "engineVersion",
+    "schemaVersion",
+    "projectionVersion",
+    "timeframes",
+    "targetAware"
+  ],
+  "rows": [
+    {
+      "candleIndex": 700,
+      "analysisTimeMs": 1785741300000,
+      "entryPrice": 0.015792,
+      "sha256": "6356c8fc7c057b414e040dc3e34f1fad259385336dad4f7a4a5f98292390e0d3"
+    },
+    {
+      "candleIndex": 800,
+      "analysisTimeMs": 1785831300000,
+      "entryPrice": 0.014759,
+      "sha256": "e689c2351dbe0d3d7151870a40a769baf2e5fa09b5c8f988784c757695d1b12f"
+    },
+    {
+      "candleIndex": 900,
+      "analysisTimeMs": 1785921300000,
+      "entryPrice": 0.012403,
+      "sha256": "dc543352e4c74feb6527731fed77b81c90874ae468f9ddba7377892d7e689cf9"
+    },
+    {
+      "candleIndex": 1000,
+      "analysisTimeMs": 1786011300000,
+      "entryPrice": 0.012698,
+      "sha256": "8806302ef5bcfe597ca03386284506a722ae4601576a18e25f5ea9847d0bce9b"
+    },
+    {
+      "candleIndex": 1100,
+      "analysisTimeMs": 1786101300000,
+      "entryPrice": 0.012756,
+      "sha256": "518013c2a2690ff895742ac1c5ddef8184819fb07de141d689044d91c60439b0"
+    },
+    {
+      "candleIndex": 1200,
+      "analysisTimeMs": 1786191300000,
+      "entryPrice": 0.013673,
+      "sha256": "8eda66bf65e1a1151ab969b5d1cd8353b8538b6d1f8103aa1afd161b82811e2a"
+    }
+  ]
+}

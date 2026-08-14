@@ -18,6 +18,7 @@ import statistics
 import tempfile
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -25,6 +26,17 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import requests
+
+from genesis import (
+    GENESIS_CLASSIFIER_VERSION,
+    GENESIS_OUTPUT_FIELDS,
+    GENESIS_REQUIRED_FEATURES,
+    classify_genesis,
+)
+from structural_recovery import (
+    FRESH_RECOVERY_VERSION,
+    reconstruct_fresh_structural_recovery,
+)
 
 
 FUTURES_BASE_URL = "https://fapi.binance.com"
@@ -40,6 +52,31 @@ EXCLUDED_SYMBOLS = frozenset({"GAIBUSDT"})
 ANALYSIS_VERSION = "2.4"
 CACHE_SCHEMA_VERSION = "2.0"
 FETCH_PAGE_LIMIT = 500
+
+GENESIS_SHADOW_FIELDS = (
+    *GENESIS_OUTPUT_FIELDS,
+    "rolling1hMomentumDelta30mPctPoints",
+    "nonOverlapping30mAccelerationPctPoints",
+    "featureCutoffTimeMs",
+    "decisionTimeMs",
+)
+_FRESH_RECOVERY_CANDLES_KEY = "_freshRecoveryCandles15m"
+FRESH_RECOVERY_SHADOW_FIELDS = (
+    "freshRecoveryVersion",
+    "featureCutoffTimeMs",
+    "searchFresh_pattern",
+    "searchFresh_idx",
+    "searchFresh_age",
+    "searchFresh_low",
+    "searchFresh_priorLow",
+    "searchFresh_recoveryPct",
+    "searchFresh_depthAtr",
+    "searchFresh_recoveryFraction",
+    "searchFresh_prePeak",
+    "freshGeometry",
+    "freshRecoveryDataQuality",
+    "freshRecoveryMissingReason",
+)
 
 
 def _finite(value: Any) -> float | None:
@@ -147,12 +184,20 @@ def load_baseline_candidates(
             "candidateNormalizedMove1h": _finite(snapshot.get("normalizedMove1h")),
             "signalPrice": _finite(signal.get("signalPrice")),
             "atr14_1h": _finite(snapshot.get("atr14_1h")),
+            _FRESH_RECOVERY_CANDLES_KEY: list(
+                snapshot.get("breakoutObservationWindow") or []
+            ),
             "mfe4hPct": mfe,
             "mfe1Hit": None if mfe is None else mfe >= 1.0,
         }
         record.update(momentum_features_from_observation_window(
             snapshot.get("breakoutObservationWindow") or [], int(signal["signalTimeMs"])
         ))
+        # Preserve the existing shadow/eligibility sidecars on the same research
+        # row. Fresh SR never reads or mutates these production-owned contracts.
+        for field in ("prod4FeatureContext", "prod4Evaluation", "longEligibility"):
+            if field in snapshot:
+                record[field] = snapshot.get(field)
         records.append(record)
     return records
 
@@ -208,9 +253,13 @@ def momentum_features_from_observation_window(
     )
     output["recent30Return"] = recent30
     output["prior30Return"] = prior30
-    output["acceleration30"] = (
+    non_overlapping_30m_acceleration = (
         recent30 - prior30 if recent30 is not None and prior30 is not None else None
     )
+    output["nonOverlapping30mAccelerationPctPoints"] = (
+        non_overlapping_30m_acceleration
+    )
+    output["acceleration30"] = non_overlapping_30m_acceleration
     return output
 
 
@@ -1033,6 +1082,7 @@ def build_market_timeline(
 def enrich_candidates(
     candidates: list[dict[str, Any]], timeline: list[dict[str, Any]],
     panel: list[dict[str, Any]] | None = None,
+    *, fresh_recovery_shadow_enabled: bool = True,
 ) -> list[dict[str, Any]]:
     by_time = {row["effectiveTimeMs"]: row for row in timeline}
     result = []
@@ -1076,8 +1126,213 @@ def enrich_candidates(
                 row["candidatePriceChange1hPct"] = row.get("candidateReturn1h")
             row["candidateExcessReturn1hPctPoints"] = row.get("excessReturn1h")
         row["preEntryContext"] = build_pre_entry_context(row)
+        row["featureCutoffTimeMs"] = row["preEntryContext"]["featureCutoffTimeMs"]
+        row["decisionTimeMs"] = row.get("signalTimeMs")
+        genesis_shadow = build_genesis_shadow(row)
+        row.update({field: genesis_shadow[field] for field in GENESIS_OUTPUT_FIELDS})
+        row["rolling1hMomentumDelta30mPctPoints"] = genesis_shadow[
+            "rolling1hMomentumDelta30mPctPoints"
+        ]
+        row["nonOverlapping30mAccelerationPctPoints"] = genesis_shadow[
+            "nonOverlapping30mAccelerationPctPoints"
+        ]
+        if fresh_recovery_shadow_enabled:
+            fresh_shadow = build_fresh_recovery_shadow(row)
+            row.update(fresh_shadow)
+        # Raw candle history is an internal causal input, never an artifact field.
+        row.pop(_FRESH_RECOVERY_CANDLES_KEY, None)
         result.append(row)
     return result
+
+
+def build_genesis_shadow(row: dict[str, Any]) -> dict[str, Any]:
+    """Build an additive GENESIS_V1 shadow from causal pre-entry fields only."""
+
+    signal_time_ms = row.get("signalTimeMs")
+    if isinstance(signal_time_ms, bool) or not isinstance(signal_time_ms, int):
+        raise TypeError("Genesis shadow signalTimeMs must be an integer")
+    feature_cutoff_time_ms = row.get("featureCutoffTimeMs", signal_time_ms)
+    if (
+        isinstance(feature_cutoff_time_ms, bool)
+        or not isinstance(feature_cutoff_time_ms, int)
+    ):
+        raise TypeError("Genesis shadow featureCutoffTimeMs must be an integer")
+    if feature_cutoff_time_ms > signal_time_ms:
+        raise ValueError("Genesis feature cutoff cannot be after signal time")
+    decision_time_ms = row.get("decisionTimeMs", signal_time_ms)
+    if isinstance(decision_time_ms, bool) or not isinstance(decision_time_ms, int):
+        raise TypeError("Genesis shadow decisionTimeMs must be an integer")
+
+    # This explicit projection is the causal firewall.  Candidate rows may also
+    # contain outcome/research labels, but no key outside the frozen classifier
+    # input contract is passed through this boundary.
+    classifier_input = {
+        field: row.get(field) for field in GENESIS_REQUIRED_FEATURES
+    }
+    result = classify_genesis(classifier_input)
+    non_overlapping_acceleration = result["acceleration30"]
+    return {
+        **result,
+        "rolling1hMomentumDelta30mPctPoints": _finite(
+            row.get("rolling1hMomentumDelta30mPctPoints")
+        ),
+        "nonOverlapping30mAccelerationPctPoints": (
+            non_overlapping_acceleration
+        ),
+        "featureCutoffTimeMs": feature_cutoff_time_ms,
+        "decisionTimeMs": decision_time_ms,
+    }
+
+
+def build_fresh_recovery_shadow(row: dict[str, Any]) -> dict[str, Any]:
+    """Build an additive FRESH_SR_V1 shadow from causal pre-entry candles only."""
+
+    signal_time_ms = row.get("signalTimeMs")
+    if isinstance(signal_time_ms, bool) or not isinstance(signal_time_ms, int):
+        raise TypeError("Fresh recovery shadow signalTimeMs must be an integer")
+    decision_time_ms = row.get("decisionTimeMs", signal_time_ms)
+    if isinstance(decision_time_ms, bool) or not isinstance(decision_time_ms, int):
+        raise TypeError("Fresh recovery shadow decisionTimeMs must be an integer")
+    feature_cutoff_time_ms = row.get("featureCutoffTimeMs", decision_time_ms)
+    if (
+        isinstance(feature_cutoff_time_ms, bool)
+        or not isinstance(feature_cutoff_time_ms, int)
+    ):
+        raise TypeError("Fresh recovery shadow featureCutoffTimeMs must be an integer")
+    if feature_cutoff_time_ms > decision_time_ms:
+        raise ValueError("Fresh recovery feature cutoff cannot be after decision time")
+    if decision_time_ms > signal_time_ms:
+        raise ValueError("Fresh recovery decision time cannot be after signal time")
+
+    # Explicitly project only frozen candle inputs visible before the signal.
+    # Candidate rows and source candle dictionaries may contain research/outcome
+    # labels; none cross this boundary. Post-entry candles are ignored.
+    causal_candles: list[dict[str, Any]] = []
+    source_candles = row.get(_FRESH_RECOVERY_CANDLES_KEY)
+    if isinstance(source_candles, Sequence) and not isinstance(
+        source_candles, (str, bytes)
+    ):
+        for candle in source_candles:
+            if not isinstance(candle, Mapping):
+                causal_candles.append({
+                    "openTime": None,
+                    "closeTime": None,
+                    "low": None,
+                    "close": None,
+                })
+                continue
+            close_time = candle.get("closeTime")
+            if (
+                isinstance(close_time, bool)
+                or not isinstance(close_time, (int, float))
+                or not math.isfinite(float(close_time))
+            ):
+                causal_candles.append({
+                    "openTime": candle.get("openTime"),
+                    "closeTime": close_time,
+                    "low": candle.get("low"),
+                    "close": candle.get("close"),
+                })
+                continue
+            if int(close_time) >= signal_time_ms:
+                continue
+            causal_candles.append({
+                "openTime": candle.get("openTime"),
+                "closeTime": int(close_time),
+                "low": candle.get("low"),
+                "close": candle.get("close"),
+            })
+
+    reconstructed = reconstruct_fresh_structural_recovery(
+        causal_candles,
+        signal_price=row.get("signalPrice"),
+        atr14_1h=row.get("atr14_1h"),
+        signal_time_ms=signal_time_ms,
+    )
+    return {
+        "freshRecoveryVersion": reconstructed["freshRecoveryVersion"],
+        "featureCutoffTimeMs": feature_cutoff_time_ms,
+        "searchFresh_pattern": reconstructed["searchFresh_pattern"],
+        "searchFresh_idx": reconstructed["searchFresh_idx"],
+        "searchFresh_age": reconstructed["searchFresh_age"],
+        "searchFresh_low": reconstructed["searchFresh_low"],
+        "searchFresh_priorLow": reconstructed["searchFresh_priorlow"],
+        "searchFresh_recoveryPct": reconstructed["searchFresh_recoveryPct"],
+        "searchFresh_depthAtr": reconstructed["searchFresh_depthAtr"],
+        "searchFresh_recoveryFraction": reconstructed[
+            "searchFresh_recoveryFraction"
+        ],
+        "searchFresh_prePeak": reconstructed["searchFresh_prePeak"],
+        "freshGeometry": reconstructed["freshGeometry"],
+        "freshRecoveryDataQuality": reconstructed["freshRecoveryDataQuality"],
+        "freshRecoveryMissingReason": reconstructed[
+            "freshRecoveryMissingReason"
+        ],
+    }
+
+
+def genesis_manifest_fields(candidates: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return deterministic shadow-only manifest coverage counters."""
+
+    complete_count = sum(
+        row.get("genesisDataQuality") == "COMPLETE" for row in candidates
+    )
+    partial_count = sum(
+        row.get("genesisDataQuality") == "PARTIAL" for row in candidates
+    )
+    unclassified_count = sum(
+        row.get("genesisState") is None for row in candidates
+    )
+    state_counts: dict[str, int] = {}
+    for row in candidates:
+        state = row.get("genesisState")
+        if isinstance(state, str):
+            state_counts[state] = state_counts.get(state, 0) + 1
+    return {
+        "genesisClassifierVersion": GENESIS_CLASSIFIER_VERSION,
+        "genesisCompleteCount": complete_count,
+        "genesisPartialCount": partial_count,
+        "genesisUnclassifiedCount": unclassified_count,
+        "genesisStateCounts": dict(sorted(state_counts.items())),
+    }
+
+
+def fresh_recovery_manifest_fields(
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Return deterministic Fresh SR coverage counters and enforce invariants."""
+
+    complete_count = sum(
+        row.get("freshRecoveryDataQuality") == "COMPLETE" for row in candidates
+    )
+    unavailable_count = sum(
+        row.get("freshRecoveryDataQuality") == "UNAVAILABLE" for row in candidates
+    )
+    geometry_true_count = sum(
+        row.get("freshGeometry") is True for row in candidates
+    )
+    geometry_false_count = sum(
+        row.get("freshGeometry") is False for row in candidates
+    )
+    geometry_null_count = sum(
+        row.get("freshGeometry") is None for row in candidates
+    )
+    candidate_count = len(candidates)
+    if complete_count + unavailable_count != candidate_count:
+        raise ValueError("Fresh recovery quality counts do not cover all candidates")
+    if (
+        geometry_true_count + geometry_false_count + geometry_null_count
+        != candidate_count
+    ):
+        raise ValueError("Fresh geometry counts do not cover all candidates")
+    return {
+        "freshRecoveryVersion": FRESH_RECOVERY_VERSION,
+        "freshRecoveryCompleteCount": complete_count,
+        "freshRecoveryUnavailableCount": unavailable_count,
+        "freshGeometryTrueCount": geometry_true_count,
+        "freshGeometryFalseCount": geometry_false_count,
+        "freshGeometryNullCount": geometry_null_count,
+    }
 
 
 def build_pre_entry_context(row: dict[str, Any]) -> dict[str, Any]:
@@ -1109,8 +1364,11 @@ def build_pre_entry_context(row: dict[str, Any]) -> dict[str, Any]:
         if not spot_observation_available or spread_delta is None else
         "SPOT_CONFIRMING" if spread_delta > 0 else "SPOT_NOT_CONFIRMING"
     )
+    non_overlapping_30m_acceleration = _finite(
+        row.get("nonOverlapping30mAccelerationPctPoints")
+    )
     return {
-        "preEntryContextVersion": "1.0",
+        "preEntryContextVersion": "1.1",
         "featureCutoffTimeMs": row.get("signalTimeMs"),
         "oiNow": oi_now,
         "oi15mAgo": oi_15m_ago,
@@ -1140,7 +1398,10 @@ def build_pre_entry_context(row: dict[str, Any]) -> dict[str, Any]:
         "marketRvolCoveragePct": _finite(row.get("marketRvolCoveragePct")),
         "recent30Return": _finite(row.get("recent30Return")),
         "prior30Return": _finite(row.get("prior30Return")),
-        "acceleration30": _finite(row.get("acceleration30")),
+        "nonOverlapping30mAccelerationPctPoints": (
+            non_overlapping_30m_acceleration
+        ),
+        "acceleration30": non_overlapping_30m_acceleration,
     }
 
 
@@ -1150,17 +1411,26 @@ def enrich_lifecycle_pre_entry_context(
     """Return an additive lifecycle copy with H1-H3 bound to initialSnapshot."""
     enriched = json.loads(json.dumps(lifecycle_payload, ensure_ascii=False))
     by_signal_id = {
-        row.get("variantLifecycleId"): row.get("preEntryContext")
+        row.get("variantLifecycleId"): row
         for row in candidates if row.get("variantLifecycleId")
     }
     bound = 0
     for signal in enriched.get("signals", []):
-        context = by_signal_id.get(signal.get("signalId"))
+        candidate = by_signal_id.get(signal.get("signalId"))
+        if not isinstance(candidate, dict):
+            continue
+        context = candidate.get("preEntryContext")
         if not isinstance(context, dict):
             continue
         snapshot = signal.setdefault("initialSnapshot", {})
         snapshot["preEntryContext"] = context
         snapshot.update(context)
+        snapshot["genesisShadow"] = {
+            field: candidate.get(field) for field in GENESIS_SHADOW_FIELDS
+        }
+        snapshot["freshStructuralRecoveryShadow"] = {
+            field: candidate.get(field) for field in FRESH_RECOVERY_SHADOW_FIELDS
+        }
         bound += 1
     return enriched, bound
 
@@ -1265,7 +1535,7 @@ def candidate_panel_acceleration_features(
         output[field] = current.get(field)
     output["momentum1hNow"] = _finite(current.get("return1hPct"))
     output["momentum1h30mAgo"] = _finite(prior30.get("return1hPct"))
-    output["momentumDelta30m"] = (
+    output["rolling1hMomentumDelta30mPctPoints"] = (
         output["momentum1hNow"] - output["momentum1h30mAgo"]
         if output["momentum1hNow"] is not None
         and output["momentum1h30mAgo"] is not None else None
@@ -1664,8 +1934,11 @@ def build_data_quality_report(
         "candidateCoverage": coverage(candidates, (
             "priceChange1hPercentile", "rvolPercentile", "oiChange1hPercentile",
             "return1hRank", "rvolRank", "oiRank", "excessReturn1h",
-            "acceleration15", "acceleration30", "rvolDelta15", "rvolDelta30",
-            "momentum1h30mAgo", "momentumDelta30m", "oiDelta15m", "oiDelta30m",
+            "acceleration15", "acceleration30",
+            "nonOverlapping30mAccelerationPctPoints",
+            "rvolDelta15", "rvolDelta30",
+            "momentum1h30mAgo", "rolling1hMomentumDelta30mPctPoints",
+            "oiDelta15m", "oiDelta30m",
             "rvolDelta15m", "rvolDelta30m", "takerBuyShareDelta15m",
             "takerBuyShareDelta30m", "spotToFuturesRvolRatio",
             "recoveryFromRecentLowAtr", "stopDistanceAtr",
@@ -1825,14 +2098,17 @@ def run_analysis(
         "codeSourceHash": source_run_metadata.get("codeSourceHash"),
         "configHash": source_run_metadata.get("configHash"),
         "featureContractVersion": source_run_metadata.get("featureContractVersion"),
-        "preEntryContextVersion": "1.0",
+        "preEntryContextVersion": "1.1",
         "fromUtc": _iso_ms(start_ms),
         "toUtc": _iso_ms(end_ms),
         "stepMinutes": 15,
         "pointCount": len(points),
         "candidateSource": str(lifecycle_source),
         "candidateCount": len(candidates),
+        "baselineMomentumEventCount": len(candidates),
         "preEntryContextBoundLifecycleCount": bound_lifecycle_count,
+        **genesis_manifest_fields(candidates),
+        **fresh_recovery_manifest_fields(candidates),
         "cacheSchemaVersion": CACHE_SCHEMA_VERSION,
         "cacheRoot": str(cache_dir),
         "cacheSharingPolicy": (
@@ -1870,7 +2146,19 @@ def run_analysis(
             "minutesSinceRecentLow": (
                 "15m slot distance from candidate time; latest closed candle is zero"
             ),
-            "momentumDelta30m": "momentum1hNow - momentum1h30mAgo",
+            "rolling1hMomentumDelta30mPctPoints": (
+                "momentum1hNow - momentum1h30mAgo"
+            ),
+            "nonOverlapping30mAccelerationPctPoints": (
+                "recent30Return - prior30Return"
+            ),
+            "acceleration30": (
+                "alias of nonOverlapping30mAccelerationPctPoints"
+            ),
+            "freshGeometry": (
+                "searchFresh_pattern is true and searchFresh_age <= 120 and "
+                "searchFresh_recoveryPct <= 6.0"
+            ),
             "oiDelta30m": "oiChange1hPct(T) - oiChange1hPct(T-30m)",
             "rvolDelta30m": "rvol15m(T) - rvol15m(T-30m)",
             "takerBuyShareDelta30m": (

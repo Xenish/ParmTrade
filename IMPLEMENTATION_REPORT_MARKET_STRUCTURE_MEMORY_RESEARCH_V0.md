@@ -1,6 +1,6 @@
 # Market Structure Memory & Role Semantics Research V0
 
-## Outcome — corrective architecture 0.9
+## Outcome — corrective architecture 1.1 refreeze
 
 The implementation adds an additive `marketStructureResearch` surface. The
 existing Market Structure Engine, S/R selectors, FVG classifier,
@@ -30,6 +30,12 @@ layer from the engine's already-serialized pivot, zone and structural-event
 fields. Consequently `market_structure/engine.py`, the existing S/R state
 machine and the existing FVG path have a zero diff.
 
+The completed research surface is re-frozen as Market Structure engine
+`1.5.9`, schema `1.16`, projection `2.7-shadow` and research
+`1.1-shadow`. The version bump binds the audited strict legacy-directional
+contract and the additive lifecycle-memory surfaces; it does not broaden
+legacy directional selector membership.
+
 ## Implemented contracts
 
 - Four explicit research feature flags, disabled by default in production and
@@ -42,6 +48,12 @@ machine and the existing FVG path have a zero diff.
   lifecycle policy bounds. Live/single analysis also acquires the declared
   30-day research 15m window instead of treating the smaller production fetch
   limit as equivalent coverage.
+- A separate Historical Level Registry replays strictly closed 1h pivots and
+  S/R over the configured 180-day horizon, merges them only into the research
+  kernel and leaves the policy kernel on the native snapshot. This is
+  **180-day historical 1h structural memory**, not a general solution to the
+  30-day local-memory boundary: 15m S/R remains limited to the configured
+  30-day recent window and no extended 15m registry exists in this revision.
 - Unknown listing metadata causes 4h acquisition to request the longest
   available range from epoch. It remains positive-evidence-only unless the
   returned prefix can be proven exhaustive. A known, unaligned listing is
@@ -192,21 +204,30 @@ machine and the existing FVG path have a zero diff.
 
 ## Frozen production baseline
 
-`fixtures/market_structure_production_baseline_v1.json` freezes six causal KOMA
+`fixtures/market_structure_production_baseline_v2.json` freezes six causal KOMA
 lifecycles. Each digest covers:
 
 - nearest and complete directional S/R selector sets;
 - legacy active FVG and actionable imbalance selectors;
 - TP1/TP2/TP3/TP5 raw obstruction count and first opposing level.
+- engine, schema and projection identities paired with that decision surface.
 
 Research ON/OFF parity is also tested directly. Setup type, scores, candidate
 eligibility and the complete candidate payload are compared through the real
 scanner assembly path. Decision Engine and TP/SL fields remain an immutable
 production envelope when research data is attached.
 
+The version cascade is also re-frozen in the existing post-entry compatibility
+fixtures: Stage-0 semantic hash is
+`302b8c2990eb688f1287f50547f4b92c3f1ef56d117fbadb95204e1e17445827`
+and the Stage-2 current candidate fixture semantic hash is
+`7296cd8544b559c9039de919215bd7f2925da31c54b895ca2a0e2a8693d4fb93`.
+Their decision values are unchanged; the deltas are the approved Market
+Structure version/config identities.
+
 ## Short replay smoke
 
-Dataset: KOMAUSDT local 15m/1h validation history. With all four research
+Dataset: KOMAUSDT local 15m/1h validation history. With all five research
 flags enabled, twenty causal lifecycle points were replayed.
 
 - Production differences: `0`
@@ -214,9 +235,16 @@ flags enabled, twenty causal lifecycle points were replayed.
 - Suppressed level observations retained: `38`
 - Coverage state: `15 x MAPPED_LOCAL`,
   `5 x NO_LOCAL_LEVEL_BUT_MACRO_EXISTS`
-- Role observations: established `189`, failed `224`, fresh-unproven `193`,
-  heavily-contested `40`, historical-new-role-confirmed `68`,
-  historical-new-role-retested `14`, historical-new-role-unconfirmed `161`
+- Legacy role observations: established `138`, failed `307`, fresh-unproven
+  `234`, heavily-contested `38`, historical-new-role-confirmed `104`,
+  historical-new-role-retested `16`, historical-new-role-unconfirmed `229`.
+- Kernel stages: established `65`, failed `307`, fresh-unproven `234`,
+  new-role-confirmed `168`, new-role-retested `24`, new-role-unconfirmed `268`.
+- Role episode origins: continuation `172`, fresh-origin `177`, reclaim `261`,
+  role-flip `456`; kernel-directional eligible observations: `316`.
+- Historical Registry observations: `636` merged 1h levels, including `197`
+  historical-only levels. Availability exclusions were zero on both sides in
+  this replay.
 - Macro reference observations: `820`; all `820` came from a
   prefix-incomplete but internally/suffix-complete source and are retained as
   positive-only evidence. These are per-lifecycle observations, not unique
@@ -273,26 +301,32 @@ are now represented without synthetic classification inputs.
 
 ## Verification
 
-- Dedicated V0 regression/unit/export/freeze suite: `88/88` passed.
+- Dedicated memory/replay regression, export and dual-freeze suite: `92/92`
+  passed.
 - Main scanner suite: `307/307` passed.
 - Market Structure engine package suite: `110/110` passed.
 - Related feature-snapshot, target-aware, liquidity and Market Structure
   integration suite: `153/153` passed.
-- Six frozen causal lifecycles remain byte-stable on the production selector
-  surface with research enabled.
-- The production Market Structure engine source has zero diff; timestamp
-  provenance is built solely in the research package.
+- Six causal lifecycles are re-frozen in the V2 production fixture; their
+  hashes include engine/schema/projection identity as well as selector and
+  target-aware outputs.
+- S/R and FVG production mathematics remain unchanged; the engine/schema and
+  projection version files identify the new audited baseline. Timestamp
+  provenance remains built solely in the research package.
 - Repeatable twenty-point short replay: zero production differences and zero
   future leakage observations; the exact cohort/evidence counts above are
   asserted by the dedicated suite.
-- The machine-readable Release-A freeze manifest pins the research semantic
-  manifest, hypothesis manifest, manual smoke fixture and production baseline
-  fixture by SHA-256. Runtime hypothesis IDs are asserted to match that frozen
-  manifest exactly.
+- `MARKET_STRUCTURE_RESEARCH_V1_FREEZE_MANIFEST.json` pins every current
+  component identity, the hypothesis/manual-smoke artifacts, V2 production
+  hashes, the V2 exact replay golden and the rebaselined Stage-4 no-lookahead /
+  determinism audit, plus the downstream Stage-0/Stage-2 compatibility
+  fixtures by SHA-256. The original Release-A V0 manifest remains immutable
+  and separately verified.
 
 ## Deliberate V0 boundaries
 
-- Existing recent S/R lookback is not enlarged.
+- Existing 15m recent S/R lookback is not enlarged; extended structural memory
+  is 1h-only in this revision.
 - Macro references never enter nearest directional selectors or obstruction
   counts.
 - Macro FVG evidence remains explicitly disabled until its separate reliability

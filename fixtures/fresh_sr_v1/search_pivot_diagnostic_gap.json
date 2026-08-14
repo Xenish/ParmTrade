@@ -1,0 +1,21 @@
+{
+  "diagnostic": "searchPivot",
+  "status": "PARTIAL_BEHAVIORAL_RECONSTRUCTION",
+  "matchedRows": 172,
+  "totalRows": 184,
+  "doesNotAffectSearchFreshOrFreshGeometry": true,
+  "mismatches": [
+    {"lifecycleId": "PROMUSDT-1784494800000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "FARTCOINUSDT-1784506500000", "fields": ["searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "SIRENUSDT-1784514600000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "EVAAUSDT-1784525400000", "fields": ["searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "TIAUSDT-1784535300000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "CRVUSDT-1784541600000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "TOWNSUSDT-1784556000000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "ZBTUSDT-1784585700000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "LAUSDT-1784606400000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "YGGUSDT-1784610000000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "EPICUSDT-1784633400000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]},
+    {"lifecycleId": "GRAMUSDT-1784646000000", "fields": ["searchPivot_pattern", "searchPivot_idx", "searchPivot_age", "searchPivot_low", "searchPivot_depthAtr"]}
+  ]
+}
