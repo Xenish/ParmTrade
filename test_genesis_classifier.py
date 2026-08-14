@@ -1,4 +1,5 @@
 import copy
+import collections
 import json
 import math
 import unittest
@@ -11,9 +12,20 @@ from genesis import (
     classify_genesis,
 )
 from genesis.classifier import RECOVERY_BOUNDARY_EPSILON
+from genesis_reference_oracle import (
+    ORACLE_VERSION,
+    classify_canonical_genesis_v1,
+)
+from rebuild_genesis_v1_fixture import build_expected_fixture
 
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "genesis_v1_historical_parity.json"
+CAUSAL_FIXTURE_PATH = (
+    Path(__file__).parent / "fixtures" / "genesis_v1_causal_inputs.json"
+)
+SMOKE_FIXTURE_PATH = (
+    Path(__file__).parent / "fixtures" / "genesis_v1_smoke_22_causal_inputs.json"
+)
 
 
 def _base_features():
@@ -158,7 +170,7 @@ class GenesisStateTests(unittest.TestCase):
 
         front_loaded = _base_features()
         front_loaded.update(
-            recent30Return=4.0,
+            recent30Return=2.0,
             nonOverlapping30mAccelerationPctPoints=-1.0,
             recoveryFromRecentLowPct=8.0,
         )
@@ -195,6 +207,28 @@ class GenesisStateTests(unittest.TestCase):
                 self.assertEqual(result["genesisDataQuality"], "COMPLETE")
                 self.assertEqual(result["genesisMissingFeatures"], [])
                 self.assertTrue(result["genesisReasonCodes"][-1].startswith("STATE_"))
+
+    def test_underdeveloped_requires_every_canonical_predicate(self):
+        canonical = _base_features()
+        canonical["recent30Return"] = 2.0
+        self.assertEqual(
+            classify_genesis(canonical)["genesisState"],
+            "UNDERDEVELOPED_BUILD",
+        )
+        mutations = (
+            {"recent30Return": 3.0, "recoveryFromRecentLowPct": 2.0},
+            {"nonOverlapping30mAccelerationPctPoints": 0.5},
+            {"recoveryFromRecentLowPct": 7.0},
+            {"oiDelta30m": -1.0, "takerBuyShareDelta30m": -1.0},
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                features = copy.deepcopy(canonical)
+                features.update(mutation)
+                self.assertEqual(
+                    classify_genesis(features)["genesisState"],
+                    "MIXED_OTHER",
+                )
 
     def test_missing_feature_is_partial_and_never_counted_as_negative(self):
         features = _base_features()
@@ -260,9 +294,12 @@ class GenesisStateTests(unittest.TestCase):
 
 
 class GenesisHistoricalParityTests(unittest.TestCase):
-    def test_588_historical_rows_have_exact_component_and_state_parity(self):
+    def test_588_historical_rows_match_independent_canonical_oracle(self):
         fixture = json.loads(FIXTURE_PATH.read_text())
+        causal_fixture = json.loads(CAUSAL_FIXTURE_PATH.read_text())
         self.assertEqual(fixture["classifierVersion"], "GENESIS_V1")
+        self.assertEqual(fixture["oracleVersion"], ORACLE_VERSION)
+        self.assertFalse(fixture["oracleImportsProductionClassifier"])
         self.assertEqual(fixture["developmentRowCount"], 374)
         self.assertEqual(fixture["robustnessRowCount"], 214)
         self.assertEqual(fixture["combinedRowCount"], 588)
@@ -272,37 +309,106 @@ class GenesisHistoricalParityTests(unittest.TestCase):
             [220, 154, 214],
         )
 
-        columns = fixture["columnOrder"]
-        input_fields = list(GENESIS_REQUIRED_FEATURES)
+        expected_columns = fixture["columnOrder"]
+        causal_columns = causal_fixture["columnOrder"]
         matched = 0
-        for packed_row in fixture["rows"]:
-            row = dict(zip(columns, packed_row))
+        for causal_packed, expected_packed in zip(
+            causal_fixture["rows"], fixture["rows"]
+        ):
+            causal_row = dict(zip(causal_columns, causal_packed))
+            expected_row = dict(zip(expected_columns, expected_packed))
             features = {
-                field: (
-                    row["acceleration30"]
-                    if field == "nonOverlapping30mAccelerationPctPoints"
-                    else row[field]
-                )
-                for field in input_fields
+                field: causal_row[field] for field in GENESIS_REQUIRED_FEATURES
             }
+            oracle = classify_canonical_genesis_v1(features)
             actual = classify_genesis(features)
             with self.subTest(
-                dataset=row["datasetId"], lifecycle_id=row["lifecycleId"]
+                dataset=causal_row["datasetId"],
+                lifecycle_id=causal_row["lifecycleId"],
             ):
-                self.assertEqual(actual, {field: row[field] for field in GENESIS_OUTPUT_FIELDS})
+                self.assertEqual(
+                    tuple(causal_row[field] for field in (
+                        "datasetId", "lifecycleId", "symbol", "signalTimeMs"
+                    )),
+                    tuple(expected_row[field] for field in (
+                        "datasetId", "lifecycleId", "symbol", "signalTimeMs"
+                    )),
+                )
+                self.assertEqual(
+                    oracle,
+                    {field: expected_row[field] for field in GENESIS_OUTPUT_FIELDS},
+                )
+                self.assertEqual(actual, oracle)
             matched += 1
         self.assertEqual(matched, 588)
 
-    def test_historical_fixture_contains_only_causal_inputs_and_expected_classes(self):
-        fixture = json.loads(FIXTURE_PATH.read_text())
+    def test_causal_fixture_contains_no_expected_or_future_fields(self):
+        fixture = json.loads(CAUSAL_FIXTURE_PATH.read_text())
         allowed_columns = {
             "datasetId",
             "lifecycleId",
             "symbol",
             "signalTimeMs",
-            *GENESIS_OUTPUT_FIELDS,
+            *GENESIS_REQUIRED_FEATURES,
         }
         self.assertEqual(set(fixture["columnOrder"]), allowed_columns)
+        forbidden = {"genesisState", "mfe4hPct", "mae4hPct", "tpHit", "slHit"}
+        self.assertFalse(forbidden.intersection(fixture["columnOrder"]))
+
+    def test_golden_rebuild_is_deterministic_and_oracle_is_independent(self):
+        causal_fixture = json.loads(CAUSAL_FIXTURE_PATH.read_text())
+        expected_fixture = json.loads(FIXTURE_PATH.read_text())
+        self.assertEqual(build_expected_fixture(causal_fixture), expected_fixture)
+        oracle_source = (
+            Path(__file__).parent / "genesis_reference_oracle.py"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("from genesis", oracle_source)
+        self.assertNotIn("import genesis", oracle_source)
+
+    def test_canonical_historical_state_distribution_is_frozen(self):
+        fixture = json.loads(FIXTURE_PATH.read_text())
+        columns = fixture["columnOrder"]
+        rows = [dict(zip(columns, packed)) for packed in fixture["rows"]]
+        self.assertEqual(
+            collections.Counter(row["genesisState"] for row in rows),
+            {
+                "MIXED_OTHER": 172,
+                "HIGH_OVEREXTENDED": 101,
+                "HIGH_CLEAN_BUILD": 96,
+                "UNDERDEVELOPED_BUILD": 87,
+                "FRONT_LOADED_DECEL": 72,
+                "WEAK_MARKET_GENESIS": 60,
+            },
+        )
+        self.assertTrue(all(
+            row["phaseClass"] == "ACCELERATING"
+            for row in rows if row["genesisState"] == "UNDERDEVELOPED_BUILD"
+        ))
+
+    def test_stage6_smoke_is_22_of_22_with_expected_distribution(self):
+        fixture = json.loads(SMOKE_FIXTURE_PATH.read_text())
+        self.assertEqual(fixture["rowCount"], 22)
+        columns = fixture["columnOrder"]
+        states = []
+        for packed in fixture["rows"]:
+            row = dict(zip(columns, packed))
+            features = {
+                field: row[field] for field in GENESIS_REQUIRED_FEATURES
+            }
+            oracle = classify_canonical_genesis_v1(features)
+            actual = classify_genesis(features)
+            self.assertEqual(actual, oracle)
+            states.append(actual["genesisState"])
+        self.assertEqual(
+            collections.Counter(states),
+            {
+                "MIXED_OTHER": 10,
+                "HIGH_CLEAN_BUILD": 6,
+                "HIGH_OVEREXTENDED": 4,
+                "UNDERDEVELOPED_BUILD": 1,
+                "FRONT_LOADED_DECEL": 1,
+            },
+        )
 
 
 if __name__ == "__main__":

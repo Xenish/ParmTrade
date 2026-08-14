@@ -118,17 +118,29 @@ def _final_state(
 
     if market_class == "WEAK_MARKET":
         return "WEAK_MARKET_GENESIS", "STATE_WEAK_MARKET"
-    if impulse_class == "HIGH" and phase_class == "DECELERATING":
-        return "FRONT_LOADED_DECEL", "STATE_HIGH_IMPULSE_DECELERATING"
+    if phase_class == "DECELERATING":
+        return "FRONT_LOADED_DECEL", "STATE_DECELERATING_PHASE"
     if impulse_class == "HIGH" and recovery_class == "OVEREXTENDED":
         return "HIGH_OVEREXTENDED", "STATE_HIGH_IMPULSE_OVEREXTENDED"
     if (
         impulse_class == "HIGH"
+        and recovery_class == "MID"
         and participation_class in _BUILD_PARTICIPATION_CLASSES
     ):
-        return "HIGH_CLEAN_BUILD", "STATE_HIGH_IMPULSE_BUILD_PARTICIPATION"
-    if participation_class in _BUILD_PARTICIPATION_CLASSES:
-        return "UNDERDEVELOPED_BUILD", "STATE_BUILD_PARTICIPATION_NORMAL_IMPULSE"
+        return (
+            "HIGH_CLEAN_BUILD",
+            "STATE_HIGH_IMPULSE_MID_RECOVERY_BUILD_PARTICIPATION",
+        )
+    if (
+        impulse_class == "NORMAL"
+        and phase_class == "ACCELERATING"
+        and recovery_class in {"LOW", "MID"}
+        and participation_class in _BUILD_PARTICIPATION_CLASSES
+    ):
+        return (
+            "UNDERDEVELOPED_BUILD",
+            "STATE_NORMAL_IMPULSE_ACCELERATING_LOW_MID_RECOVERY_BUILD_PARTICIPATION",
+        )
     return "MIXED_OTHER", "STATE_MIXED_OTHER_FALLBACK"
 
 
