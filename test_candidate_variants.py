@@ -9,6 +9,11 @@ from unittest.mock import patch
 
 import candidate_variants as cv
 import main
+from artifact_catalog import open_artifact_text
+from market_structure_research.payload_store import (
+    ResearchPayloadStore,
+    artifact_storage_contract,
+)
 
 
 def point(minute):
@@ -534,6 +539,14 @@ class CandidateVariantEvaluationOnlyIntegrationTest(unittest.TestCase):
             "failedPointCount": 0,
             "benchmarkScope": main.BENCHMARK_SCAN_ONLY,
             "modelMetadata": model_metadata,
+            "artifactStorage": artifact_storage_contract(),
+            "runStorage": {
+                "schemaVersion": main.RUN_STORAGE_SCHEMA_VERSION,
+                "timelineJournal": main.TIMELINE_JOURNAL_FILENAME,
+                "lifecycleStorageSchemaVersion": (
+                    main.LIFECYCLE_STORAGE_SCHEMA_VERSION
+                ),
+            },
         }
         times = [
             datetime(2026, 8, 5, 16, 30, tzinfo=timezone.utc),
@@ -551,9 +564,30 @@ class CandidateVariantEvaluationOnlyIntegrationTest(unittest.TestCase):
             snapshot_outcome_version=model_metadata["snapshotOutcomeVersion"],
             model_metadata_ref=main.build_model_metadata_ref(model_metadata),
         )
+        payload_store = ResearchPayloadStore(
+            source, create=True, defer_manifest_materialization=True
+        )
+        payload_store.checkpoint_manifest(materialize=False)
+        journal = main.TimelineJournal(source, create=True)
+        for timeline_row in timeline:
+            journal.append({
+                key: copy.deepcopy(value)
+                for key, value in timeline_row.items()
+                if key not in {
+                    "views", "lifecycleResults", "longLifecycleResults",
+                    "candidateObservations", "lifecycleEvents",
+                    "retryAttemptHistory",
+                }
+            }, payload_store=payload_store)
+        payload_store.checkpoint_manifest(materialize=False)
         main.write_json_file(source / "run_metadata.json", metadata)
-        main.write_json_file(source / "lifecycle_history.json", history)
-        main.write_timeline_checkpoint(source, timeline)
+        main.write_compact_json_file(
+            source / "lifecycle_history.json", history,
+            payload_store=payload_store, normalize_lifecycles=True,
+        )
+        main.write_timeline_checkpoint(
+            source, timeline, payload_store=payload_store
+        )
         main.write_snapshot_outcome_checkpoint(
             source,
             snapshot_records,
@@ -571,11 +605,13 @@ class CandidateVariantEvaluationOnlyIntegrationTest(unittest.TestCase):
                 continuity_grace_steps=main.BATCH_CONTINUITY_GRACE_STEPS,
             )
             cv.mark_active_at_range_end(candidate_result)
-            cv.write_candidate_variant_artifacts(
+            main.write_compact_candidate_variant_artifacts(
                 source,
                 candidate_result,
                 common_filter_reference=model_metadata.get("configHash"),
+                payload_store=payload_store,
             )
+        payload_store.materialize_manifest(observed_point_count=len(timeline))
         return source, history, snapshot_records, candidate_result
 
     @staticmethod
@@ -700,10 +736,9 @@ class CandidateVariantEvaluationOnlyIntegrationTest(unittest.TestCase):
                 json.loads((outputs[0] / "lifecycle_outcomes.json").read_text()),
                 json.loads((outputs[1] / "lifecycle_outcomes.json").read_text()),
             )
-            self.assertEqual(
-                (outputs[0] / "snapshot_outcomes.jsonl").read_text(),
-                (outputs[1] / "snapshot_outcomes.jsonl").read_text(),
-            )
+            with open_artifact_text(outputs[0] / "snapshot_outcomes.jsonl") as first, \
+                 open_artifact_text(outputs[1] / "snapshot_outcomes.jsonl") as second:
+                self.assertEqual(first.read(), second.read())
 
     def test_evaluation_only_without_candidate_artifacts_keeps_old_behavior(self):
         with TemporaryDirectory() as directory:

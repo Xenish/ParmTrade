@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import math
@@ -12,6 +12,7 @@ from typing import Any, Mapping, Protocol
 ACTION_HOLD = "HOLD"
 ACTION_EXIT_LONG = "EXIT_LONG"
 ACTION_SET_LONG_STOP = "SET_LONG_STOP"
+ACTION_CANCEL_LONG_STOP = "CANCEL_LONG_STOP"
 ACTION_SET_LONG_TAKE_PROFIT = "SET_LONG_TAKE_PROFIT"
 ACTION_TAKE_PARTIAL_LONG = "TAKE_PARTIAL_LONG"
 ACTION_ENTER_SHORT = "ENTER_SHORT"
@@ -19,7 +20,7 @@ ACTION_EXIT_SHORT = "EXIT_SHORT"
 ACTION_SET_SHORT_STOP = "SET_SHORT_STOP"
 ACTION_SET_SHORT_TAKE_PROFIT = "SET_SHORT_TAKE_PROFIT"
 ACTION_TYPES = (
-    ACTION_HOLD, ACTION_EXIT_LONG, ACTION_SET_LONG_STOP,
+    ACTION_HOLD, ACTION_EXIT_LONG, ACTION_SET_LONG_STOP, ACTION_CANCEL_LONG_STOP,
     ACTION_SET_LONG_TAKE_PROFIT, ACTION_TAKE_PARTIAL_LONG,
     ACTION_ENTER_SHORT, ACTION_EXIT_SHORT, ACTION_SET_SHORT_STOP,
     ACTION_SET_SHORT_TAKE_PROFIT,
@@ -80,7 +81,9 @@ def _forbidden_policy_key(key: str) -> bool:
     if tokens and tokens[0] == "futures":
         return False
     forbidden_prefixes = (
-        "future", "remaininglong", "remainingshort", "finalpeak", "finaltrough",
+        # Generic future/Y families are forbidden regardless of capitalization.
+        "future", "remaining", "final", "posttouch", "pretouch", "peaklock", "eventual",
+        # Historical Stage6/evaluation families retained for compatibility.
         "shortmfe", "shortmae", "longexitlabel", "fliplabel",
         "shortopportunity", "flipopportunity",
     )
@@ -114,16 +117,20 @@ class PolicyObservation:
     minutes_since_entry: int
     stage4: Mapping[str, Any]
     stage5: Mapping[str, Any]
+    source_resolution: str = "15m"
+    feature_cutoff_time_ms: int | None = None
+    causal_payload: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    execution_state: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     @classmethod
-    def from_source_rows(cls, feature: Mapping, derived: Mapping) -> "PolicyObservation":
+    def from_source_rows(cls, feature: Mapping, derived: Mapping, *, execution_state: Mapping[str, Any] | None = None) -> "PolicyObservation":
         identity_fields = (
             "pathSnapshotId", "lifecycleId", "symbol", "sourceDirection",
             "entryTimeMs", "entryPrice", "analysisTimeMs", "minutesSinceEntry",
         )
-        for field in identity_fields:
-            if feature.get(field) != derived.get(field):
-                raise ValueError(f"PolicyObservation Stage4/5 identity mismatch: {field}")
+        for field_name in identity_fields:
+            if feature.get(field_name) != derived.get(field_name):
+                raise ValueError(f"PolicyObservation Stage4/5 identity mismatch: {field_name}")
         stage4 = {
             "latestClosed15mBar": deepcopy(feature.get("latestClosed15mBar")),
             "features": deepcopy(feature.get("features")),
@@ -145,9 +152,13 @@ class PolicyObservation:
             "dataQuality": derived.get("dataQuality"),
             "missingDerivedFeatures": deepcopy(derived.get("missingDerivedFeatures")),
         }
-        leakage = find_policy_observation_leakage({"stage4": stage4, "stage5": stage5})
+        execution = deepcopy(dict(execution_state or {}))
+        leakage = find_policy_observation_leakage({"stage4": stage4, "stage5": stage5, "executionState": execution})
         if leakage:
             raise ValueError("PolicyObservation future-label leakage: " + ", ".join(leakage))
+        cutoff = int(feature.get("featureCutoffTimeMs", feature["analysisTimeMs"]))
+        if cutoff > int(feature["analysisTimeMs"]):
+            raise ValueError("PolicyObservation featureCutoffTimeMs gelecekte olamaz.")
         return cls(
             path_snapshot_id=str(feature["pathSnapshotId"]),
             lifecycle_id=str(feature["lifecycleId"]),
@@ -157,8 +168,49 @@ class PolicyObservation:
             entry_price=_finite(feature["entryPrice"], "entryPrice", positive=True),
             analysis_time_ms=int(feature["analysisTimeMs"]),
             minutes_since_entry=int(feature["minutesSinceEntry"]),
-            stage4=_freeze(stage4), stage5=_freeze(stage5),
+            stage4=_freeze(stage4), stage5=_freeze(stage5), source_resolution="15m",
+            feature_cutoff_time_ms=cutoff,
+            causal_payload=_freeze({}), execution_state=_freeze(execution),
         )
+
+    @classmethod
+    def from_causal_payload(cls, payload: Mapping[str, Any], *, source_resolution: str,
+                            source_observation_id: str, execution_state: Mapping[str, Any] | None = None) -> "PolicyObservation":
+        if not isinstance(payload, Mapping):
+            raise TypeError("causal payload mapping olmalıdır.")
+        for key in ("lifecycleId", "symbol", "sourceDirection", "entryTimeMs", "entryPrice", "analysisTimeMs"):
+            if payload.get(key) is None:
+                raise ValueError(f"causal payload {key} zorunludur.")
+        if not isinstance(source_resolution, str) or not source_resolution.strip():
+            raise ValueError("source_resolution non-empty str olmalıdır.")
+        if not isinstance(source_observation_id, str) or not source_observation_id.strip():
+            raise ValueError("source_observation_id non-empty str olmalıdır.")
+        minutes = payload.get("minutesSinceEntry")
+        if minutes is None:
+            minutes = (int(payload["analysisTimeMs"]) - int(payload["entryTimeMs"])) // 60_000
+        execution = deepcopy(dict(execution_state or {}))
+        causal = deepcopy(dict(payload))
+        cutoff = int(payload.get("featureCutoffTimeMs", payload["analysisTimeMs"]))
+        if cutoff > int(payload["analysisTimeMs"]):
+            raise ValueError("causal payload featureCutoffTimeMs gelecekte olamaz.")
+        leakage = find_policy_observation_leakage({"causalPayload": causal, "executionState": execution})
+        if leakage:
+            raise ValueError("PolicyObservation future-label leakage: " + ", ".join(leakage))
+        return cls(
+            path_snapshot_id=source_observation_id, lifecycle_id=str(payload["lifecycleId"]),
+            symbol=str(payload["symbol"]), source_direction=str(payload["sourceDirection"]),
+            entry_time_ms=int(payload["entryTimeMs"]), entry_price=_finite(payload["entryPrice"], "entryPrice", positive=True),
+            analysis_time_ms=int(payload["analysisTimeMs"]), minutes_since_entry=int(minutes),
+            stage4=_freeze({}), stage5=_freeze({}), source_resolution=source_resolution,
+            feature_cutoff_time_ms=cutoff, causal_payload=_freeze(causal), execution_state=_freeze(execution),
+        )
+
+    def with_execution_state(self, execution_state: Mapping[str, Any]) -> "PolicyObservation":
+        execution = deepcopy(dict(execution_state))
+        leakage = find_policy_observation_leakage(execution)
+        if leakage:
+            raise ValueError("PolicyObservation execution-state leakage: " + ", ".join(leakage))
+        return replace(self, execution_state=_freeze(execution))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -170,8 +222,12 @@ class PolicyObservation:
             "entryPrice": self.entry_price,
             "analysisTimeMs": self.analysis_time_ms,
             "minutesSinceEntry": self.minutes_since_entry,
+            "sourceResolution": self.source_resolution,
+            "featureCutoffTimeMs": self.feature_cutoff_time_ms,
             "stage4": _thaw(self.stage4),
             "stage5": _thaw(self.stage5),
+            "causalPayload": _thaw(self.causal_payload),
+            "executionState": _thaw(self.execution_state),
         }
 
 
@@ -180,6 +236,7 @@ class PolicyAction:
     type: str
     price: float | None = None
     fraction: float | None = None
+    requested_order_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.type not in ACTION_TYPES:
@@ -189,6 +246,7 @@ class PolicyAction:
             ACTION_SET_SHORT_STOP, ACTION_SET_SHORT_TAKE_PROFIT,
         }
         needs_fraction = self.type == ACTION_TAKE_PARTIAL_LONG
+        needs_order_id = self.type == ACTION_CANCEL_LONG_STOP
         if needs_price:
             _finite(self.price, "action.price", positive=True)
         elif self.price is not None:
@@ -199,6 +257,23 @@ class PolicyAction:
                 raise ValueError("partial fraction <= 1 olmalıdır.")
         elif self.fraction is not None:
             raise ValueError(f"{self.type} fraction kabul etmez.")
+        if needs_order_id:
+            if not isinstance(self.requested_order_id, str) or not self.requested_order_id.strip():
+                raise ValueError("CANCEL_LONG_STOP requested_order_id non-empty str gerektirir.")
+        elif self.requested_order_id is not None:
+            raise ValueError(f"{self.type} requested_order_id kabul etmez.")
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, Any]) -> "PolicyAction":
+        if not isinstance(value, Mapping):
+            raise TypeError("PolicyAction payload mapping olmalıdır.")
+        allowed = {"type", "price", "fraction", "requestedOrderId"}
+        if set(value) - allowed:
+            raise ValueError("PolicyAction unknown field içeriyor.")
+        return cls(
+            type=value.get("type"), price=value.get("price"), fraction=value.get("fraction"),
+            requested_order_id=value.get("requestedOrderId"),
+        )
 
     def to_dict(self) -> dict[str, Any]:
         payload = {"type": self.type}
@@ -206,6 +281,8 @@ class PolicyAction:
             payload["price"] = float(self.price)
         if self.fraction is not None:
             payload["fraction"] = float(self.fraction)
+        if self.requested_order_id is not None:
+            payload["requestedOrderId"] = self.requested_order_id
         return payload
 
 
@@ -272,6 +349,10 @@ def validate_policy_decision_structure(decision: PolicyDecision) -> None:
         raise ValueError("HOLD başka action ile birlikte kullanılamaz.")
     if len([x for x in types if x == ACTION_SET_LONG_STOP]) > 1:
         raise ValueError("Aynı decision'da duplicate SET_LONG_STOP yasak.")
+    if len([x for x in types if x == ACTION_CANCEL_LONG_STOP]) > 1:
+        raise ValueError("Aynı decision'da duplicate CANCEL_LONG_STOP yasak.")
+    if ACTION_CANCEL_LONG_STOP in types and len(types) != 1:
+        raise ValueError("CANCEL_LONG_STOP Phase6 V1'de tek action olmalıdır.")
     if len([x for x in types if x == ACTION_SET_LONG_TAKE_PROFIT]) > 1:
         raise ValueError("Aynı decision'da duplicate SET_LONG_TAKE_PROFIT yasak.")
     if len([x for x in types if x == ACTION_SET_SHORT_STOP]) > 1:

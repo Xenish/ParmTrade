@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Callable, Mapping
 
+from artifact_catalog import artifact_exists, open_artifact_text, resolve_artifact_path
+
 WRITE_WRITTEN = "WRITTEN"
 WRITE_ALREADY_WRITTEN = "ALREADY_WRITTEN"
 
@@ -43,13 +45,16 @@ class _JsonlIdentityStore:
         self.validator = validator
         self._canonical_by_key: dict[str, str] = {}
         self._payload_by_key: dict[str, dict] = {}
+        self._sealed_read_only = False
         self._load_existing()
 
     def _load_existing(self) -> None:
-        if not self.path.exists():
+        if not artifact_exists(self.path):
             return
+        read_path = resolve_artifact_path(self.path, require_exists=True)
+        self._sealed_read_only = read_path != self.path
         try:
-            with self.path.open("r", encoding="utf-8") as handle:
+            with open_artifact_text(read_path, resolve=False) as handle:
                 for line_number, raw in enumerate(handle, 1):
                     if not raw.strip():
                         raise PostEntryArtifactCorruptionError(
@@ -121,6 +126,10 @@ class _JsonlIdentityStore:
         return len(self._canonical_by_key)
 
     def append_if_absent(self, payload: Mapping) -> str:
+        if self._sealed_read_only:
+            raise ArtifactIdentityConflict(
+                f"Sealed completed artifact read-only: {self.path.name}"
+            )
         if not isinstance(payload, Mapping):
             raise TypeError("artifact payload mapping olmalıdır.")
         self._validate(payload)
@@ -152,6 +161,10 @@ class _JsonlIdentityStore:
         replace, avoiding thousands of redundant fsync calls while retaining
         validation, duplicate detection and crash safety.
         """
+        if self._sealed_read_only:
+            raise ArtifactIdentityConflict(
+                f"Sealed completed artifact read-only: {self.path.name}"
+            )
         pending: list[tuple[str, str, dict]] = []
         canonical_by_seen = dict(self._canonical_by_key)
         for payload in payloads:
@@ -186,7 +199,7 @@ class _JsonlIdentityStore:
 
     def ensure_exists(self) -> None:
         """Create a durable empty JSONL artifact when zero rows are valid."""
-        if self.path.exists():
+        if self._sealed_read_only or artifact_exists(self.path):
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("ab") as handle:
@@ -196,16 +209,132 @@ class _JsonlIdentityStore:
     @property
     def size_bytes(self) -> int:
         try:
-            return self.path.stat().st_size
-        except FileNotFoundError:
+            return resolve_artifact_path(self.path, require_exists=True).stat().st_size
+        except (FileNotFoundError, RuntimeError):
             return 0
 
 
 class PostEntryFeatureArtifactStore(_JsonlIdentityStore):
-    def __init__(self, path: str | Path, *, validator=None) -> None:
-        super().__init__(path, key_field="pathSnapshotId", validator=validator)
+    def __init__(self, path: str | Path, *, validator=None, payload_store=None) -> None:
+        self.payload_store = payload_store
+        self.semantic_validator = validator
+
+        def storage_aware_validator(payload):
+            if self.payload_store is None:
+                if validator is not None:
+                    validator(payload)
+                return
+            self.payload_store.validate_references(payload)
+            if validator is not None:
+                validator(self.payload_store.hydrate_copy(payload))
+
+        super().__init__(
+            path,
+            key_field="pathSnapshotId",
+            validator=storage_aware_validator,
+        )
+
+    def _compact(self, payload: Mapping) -> dict:
+        if self.payload_store is None:
+            return copy.deepcopy(dict(payload))
+        return self.payload_store.compact_copy(payload)
+
+    def _hydrate(self, payload: Mapping) -> dict:
+        if self.payload_store is None:
+            return copy.deepcopy(dict(payload))
+        return self.payload_store.hydrate_copy(payload)
+
+    def append_if_absent(self, payload: Mapping) -> str:
+        if self.payload_store is not None and self.semantic_validator is not None:
+            self.semantic_validator(payload)
+        return super().append_if_absent(self._compact(payload))
+
+    def append_many(self, payloads) -> int:
+        compact = []
+        for payload in payloads:
+            if self.payload_store is not None and self.semantic_validator is not None:
+                self.semantic_validator(payload)
+            compact.append(self._compact(payload))
+        return super().append_many(compact)
+
+    def get(self, key: str) -> dict | None:
+        payload = super().get(key)
+        return None if payload is None else self._hydrate(payload)
+
+    def payloads_in_file_order(self) -> list[dict]:
+        return [self._hydrate(row) for row in super().payloads_in_file_order()]
+
+    def compact_payloads_in_file_order(self) -> list[dict]:
+        return super().payloads_in_file_order()
 
 
 class PostEntryMarketStructureArtifactStore(_JsonlIdentityStore):
-    def __init__(self, path: str | Path, *, validator=None) -> None:
-        super().__init__(path, key_field="marketStructureRef", validator=validator)
+    def __init__(self, path: str | Path, *, validator=None, payload_store=None) -> None:
+        self.payload_store = payload_store
+        self.semantic_validator = validator
+
+        def storage_aware_validator(payload):
+            if self.payload_store is None:
+                if validator is not None:
+                    validator(payload)
+                return
+            ref = payload.get("dataRef") if isinstance(payload, Mapping) else None
+            if ref is None or "data" in payload:
+                raise PostEntryArtifactCorruptionError(
+                    "Referanslı Stage-4 raw index yalnız dataRef taşımalıdır."
+                )
+            # Resume/preflight checks every referenced blob fail-closed but does
+            # not fill the hydration cache or retain the decoded object.
+            self.payload_store.validate_ref_integrity(ref)
+
+        super().__init__(
+            path,
+            key_field="marketStructureRef",
+            validator=storage_aware_validator,
+        )
+
+    def _compact(self, payload: Mapping) -> dict:
+        if self.payload_store is None:
+            return copy.deepcopy(dict(payload))
+        if "data" in payload and "dataRef" in payload:
+            raise ValueError("Stage-4 raw row data ve dataRef birlikte taşıyamaz.")
+        return self.payload_store.compact_stage4_raw_record(payload)
+
+    def _hydrate(self, payload: Mapping) -> dict:
+        if self.payload_store is None:
+            return copy.deepcopy(dict(payload))
+        return self.payload_store.hydrate_stage4_raw_record(payload)
+
+    def append_if_absent(self, payload: Mapping) -> str:
+        if self.payload_store is not None and self.semantic_validator is not None:
+            self.semantic_validator(payload)
+        return super().append_if_absent(self._compact(payload))
+
+    def append_many(self, payloads) -> int:
+        compact = []
+        for payload in payloads:
+            if self.payload_store is not None and self.semantic_validator is not None:
+                self.semantic_validator(payload)
+            compact.append(self._compact(payload))
+        return super().append_many(compact)
+
+    def get(self, key: str) -> dict | None:
+        payload = super().get(key)
+        if payload is None:
+            return None
+        hydrated = self._hydrate(payload)
+        if self.semantic_validator is not None:
+            self.semantic_validator(hydrated)
+        return hydrated
+
+    def payloads_in_file_order(self) -> list[dict]:
+        output = []
+        for row in super().payloads_in_file_order():
+            hydrated = self._hydrate(row)
+            if self.semantic_validator is not None:
+                self.semantic_validator(hydrated)
+            output.append(hydrated)
+        return output
+
+    def compact_payloads_in_file_order(self) -> list[dict]:
+        return super().payloads_in_file_order()

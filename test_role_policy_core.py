@@ -33,6 +33,7 @@ from role_policy.validation import (
     reject_cluster_validation,
 )
 from role_policy.runtime import (
+    ROLE_POLICY_OBSERVATION_SCHEMA_VERSION,
     ROLE_POLICY_EPISODE_SCHEMA_VERSION,
     ROLE_POLICY_OUTCOME_SCHEMA_VERSION,
     ROLE_POLICY_VALIDATION_SCHEMA_VERSION,
@@ -96,6 +97,10 @@ class ObservePolicyTest(unittest.TestCase):
         self.assertEqual(
             ROLE_POLICY_OBSERVE_MANIFEST["validation"]["schemaVersion"],
             ROLE_POLICY_VALIDATION_SCHEMA_VERSION,
+        )
+        self.assertEqual(
+            ROLE_POLICY_OBSERVATION_SCHEMA_VERSION,
+            "role-policy-observation-v1.1.0",
         )
         self.assertEqual(
             ROLE_POLICY_EPISODE_SCHEMA_VERSION, "role-policy-episode-v1.4.0"
@@ -1101,6 +1106,66 @@ class RuntimeIntegrationTest(unittest.TestCase):
                 "selectorOutcome": "SELECTED",
             },
         }
+
+    def test_runtime_path_event_persists_exact_selector_provenance(self):
+        candidate = self._candidate(
+            15 * MINUTE,
+            stage="ESTABLISHED_CURRENT_ROLE",
+            desired="PASS",
+            support="SUP-X",
+        )
+        policy = candidate["marketStructureRolePolicy"]
+        policy["selectedSupport"].update({
+            "zoneId": "SUP-X",
+            "timeframe": "1h",
+            "distancePct": 0.42,
+            "signedDistancePct": 0.42,
+            "insideZone": False,
+        })
+        policy.update({
+            "policyVersion": "role-policy-source-version",
+            "rolePolicySemanticManifestHash": "role-policy-source-hash",
+            "roleLifecycleKernelVersion": "kernel-source-version",
+            "roleLifecycleKernelSemanticManifestHash": "kernel-source-hash",
+            "selectorTelemetry": {
+                "candidateCount": 3,
+                "selectorVersion": "selector-source-version",
+                "selectorSemanticManifestHash": "selector-source-hash",
+            },
+        })
+        timeline = [{
+            "effectiveTimeUtc": "1970-01-01T00:15:00+00:00",
+            "status": "COMPLETED",
+            "candidateObservations": [candidate],
+        }]
+        episodes = rebuild_policy_episodes(timeline)
+        event = episodes[0]["counterfactualPolicyPathEvents"][0]
+        self.assertEqual(
+            ROLE_POLICY_OBSERVATION_SCHEMA_VERSION,
+            event["rolePolicyObservationSchemaVersion"],
+        )
+        self.assertEqual("SUP-X", event["selectedSupportId"])
+        self.assertEqual("1h", event["selectedTimeframe"])
+        self.assertEqual(0.42, event["selectedDistancePct"])
+        self.assertEqual(0.42, event["selectedSignedDistancePct"])
+        self.assertFalse(event["selectedInsideZone"])
+        self.assertEqual(3, event["candidateCount"])
+        self.assertEqual("SELECTED", event["selectorOutcome"])
+        self.assertEqual(
+            "selector-source-version", event["geometricSupportSelectorVersion"]
+        )
+        self.assertEqual(
+            "selector-source-hash",
+            event["geometricSupportSelectorSemanticManifestHash"],
+        )
+        self.assertEqual("kernel-source-version", event["roleLifecycleKernelVersion"])
+        self.assertEqual(
+            "kernel-source-hash", event["roleLifecycleKernelSemanticManifestHash"]
+        )
+        self.assertEqual("role-policy-source-version", event["rolePolicyVersion"])
+        self.assertEqual(
+            "role-policy-source-hash", event["rolePolicySemanticManifestHash"]
+        )
 
     def test_runtime_original_anchor_comes_from_canonical_history(self):
         timeline = [

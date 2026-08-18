@@ -7,8 +7,8 @@ from post_entry_research.derived_config import (
 
 class Stage5ConfigTest(unittest.TestCase):
     def test_versions(self):
-        self.assertEqual(POST_ENTRY_DERIVED_SCHEMA_VERSION,'1.3')
-        self.assertEqual(POST_ENTRY_DERIVED_ENGINE_VERSION,'1.3-shadow')
+        self.assertEqual(POST_ENTRY_DERIVED_SCHEMA_VERSION,'1.4')
+        self.assertEqual(POST_ENTRY_DERIVED_ENGINE_VERSION,'1.4-shadow')
     def test_default_config(self):
         self.assertEqual(DEFAULT_POST_ENTRY_DERIVED_CONFIG.to_dict(),{'intervalMinutes':15,'deltaWindowsMinutes':[15,30,60]})
     def test_hash_deterministic(self):

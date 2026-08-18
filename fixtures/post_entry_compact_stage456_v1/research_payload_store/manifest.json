@@ -1,0 +1,184 @@
+{
+  "blobIndex": {
+    "014c1e0a3f503fd45008d98cad9239ee46e84b4ac010b866991e21fe0db3e468": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "392fb584b1c96a3e034bb82d7d5ae5f25791f3d2ea2c8485cb73212df02f2daa": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "66b5ef8eded12f1525c02d16fa87fd28929830aa9415f9a54931b9076e3883a7": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "760a4ce180a8054a2f099a505906a1de64a333a1fa97ae15bbec2a57018e56f9": {
+      "compressedBytes": 685,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "76ca1dee31cd0b02d3ce1108b55f6594d77fe97dd8911e34551369c577083fd0": {
+      "compressedBytes": 687,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "787e20923bd04600d3356b6f9e8c52c1998e2d09cb45bf888e89309b75d9ebaa": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "8249d756b3c51e6ad4202b15a591cd0c7cf66b2790920c9642a1293c4512bb75": {
+      "compressedBytes": 688,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "8980688178bfd2f00d899b442ab5bef567b7ae43c5ad758cb0b11086ca928900": {
+      "compressedBytes": 687,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "aad87cdb7befee825955d77266aa2f56f40417f286b272c6338776b8afaa4542": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "b03997d3ed219a1f7f7a01187e4d46fef59cf02af02845a863570a2ba789e693": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "b6116b4bc616e352854ae7384007fe962f62694bb468782e6c58b31712c34d9d": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "c16464794eb1642858ec8a006baf9b1b9afcf04226d50b6917e7d0a279aa6309": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "c8e569eb61fdf5381ea05a3f2989a9434cffdc14471c9f45482512d93c263492": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "ec4f0f61c39b9634763cc64a4b1c51669938416eb59b770caac700e1501415a4": {
+      "compressedBytes": 687,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "eed2b8be9fa72b66cebeaea60646adf1f1e1656b385dcb53435790346f773be0": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    },
+    "f7c593cdb95e29f93eca42309867fe77ce93778ed05aabe2982e7a68bc6de1c6": {
+      "compressedBytes": 686,
+      "payloadKinds": [
+        "postEntryMarketStructureData"
+      ],
+      "rawBytes": 2358
+    }
+  },
+  "compressedBytesTotal": 10980,
+  "compressionRatio": 0.29103053435114506,
+  "dedupHitCount": 0,
+  "dedupRawBytesSaved": 0,
+  "lastManifestJournalEntrySha256": "d57db55e11355a6124fb87a0ad08080fdb49fe1995d19b4e641624e5e74e9bdf",
+  "lastManifestJournalSequence": 2,
+  "manifestVersion": "2.0",
+  "payloadKinds": {
+    "postEntryMarketStructureData": {
+      "compressedBytes": 10980,
+      "compressionRatio": 0.29103053435114506,
+      "rawBytes": 37728,
+      "uniqueBlobCount": 16
+    }
+  },
+  "rawBytesTotal": 37728,
+  "sizeProjection": {
+    "bytesPerObservedPoint": 19657.41176470588,
+    "observedPointCount": 17,
+    "observedRunBytes": 334176,
+    "projected385PointBytes": 7568104,
+    "projected385PointGiB": 0.007048346102237701,
+    "projected385Under1GiB": true
+  },
+  "storageContract": {
+    "canonicalJsonVersion": "canonical-json-v1",
+    "chunkedArtifactRefs": {
+      "preEntryMarketPanel": {
+        "grouping": "EFFECTIVE_TIME",
+        "payloadKind": "preEntryMarketPanelChunk",
+        "refField": "marketPanelChunkRef"
+      }
+    },
+    "codec": "zstd",
+    "codecVersionConstraint": ">=0.23,<1",
+    "compressionLevel": 6,
+    "externalizedFields": {
+      "downsideTargetAwareStructure": {
+        "payloadKind": "downsideTargetAwareStructure",
+        "refField": "downsideTargetAwareStructureRef"
+      },
+      "marketStructure": {
+        "payloadKind": "marketStructure",
+        "refField": "marketStructurePayloadRef"
+      },
+      "marketStructureResearch": {
+        "payloadKind": "marketStructureResearch",
+        "refField": "marketStructureResearchRef"
+      },
+      "targetAwareStructure": {
+        "payloadKind": "targetAwareStructure",
+        "refField": "targetAwareStructureRef"
+      }
+    },
+    "frameChecksum": true,
+    "frameContentSize": true,
+    "heavyPayloadMinimumRawBytes": 4096,
+    "legacyInlineSupported": false,
+    "manifestFile": "research_payload_store/manifest.json",
+    "manifestJournalFile": "research_payload_store/manifest_journal.jsonl",
+    "manifestJournalSchemaVersion": "2.0",
+    "manifestPersistence": "APPEND_ONLY_DELTA_WITH_BOUNDARY_MATERIALIZATION",
+    "mixedInlineAndReferenceAllowed": false,
+    "storageImplementationVersion": "2.0.0",
+    "storageSchemaVersion": "2.0",
+    "storeDirectory": "research_payload_store"
+  },
+  "uniqueBlobCount": 16
+}

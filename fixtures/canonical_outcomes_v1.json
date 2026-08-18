@@ -1,0 +1,396 @@
+{
+  "datasetId": "PHASE3-FIXTURE-V1",
+  "fiveMinuteBars": [
+    {
+      "close": 100.5,
+      "closeBoundaryMs": 9300000,
+      "high": 101.2,
+      "low": 99.6,
+      "open": 100.0,
+      "openTimeMs": 9000000
+    },
+    {
+      "close": 102.5,
+      "closeBoundaryMs": 9600000,
+      "high": 103.2,
+      "low": 99.0,
+      "open": 100.5,
+      "openTimeMs": 9300000
+    },
+    {
+      "close": 100.0,
+      "closeBoundaryMs": 9900000,
+      "high": 102.8,
+      "low": 96.5,
+      "open": 102.5,
+      "openTimeMs": 9600000
+    },
+    {
+      "close": 100.2,
+      "closeBoundaryMs": 10200000,
+      "high": 100.4,
+      "low": 99.8,
+      "open": 100.0,
+      "openTimeMs": 9900000
+    },
+    {
+      "close": 104.0,
+      "closeBoundaryMs": 10500000,
+      "high": 105.2,
+      "low": 99.7,
+      "open": 100.2,
+      "openTimeMs": 10200000
+    },
+    {
+      "close": 103.0,
+      "closeBoundaryMs": 10800000,
+      "high": 104.2,
+      "low": 102.0,
+      "open": 104.0,
+      "openTimeMs": 10500000
+    },
+    {
+      "close": 103.03,
+      "closeBoundaryMs": 11100000,
+      "high": 103.28,
+      "low": 102.75,
+      "open": 103.0,
+      "openTimeMs": 10800000
+    },
+    {
+      "close": 103.06,
+      "closeBoundaryMs": 11400000,
+      "high": 103.31,
+      "low": 102.78,
+      "open": 103.03,
+      "openTimeMs": 11100000
+    },
+    {
+      "close": 103.09,
+      "closeBoundaryMs": 11700000,
+      "high": 103.34,
+      "low": 102.81,
+      "open": 103.06,
+      "openTimeMs": 11400000
+    },
+    {
+      "close": 103.12,
+      "closeBoundaryMs": 12000000,
+      "high": 103.37,
+      "low": 102.84,
+      "open": 103.09,
+      "openTimeMs": 11700000
+    },
+    {
+      "close": 103.15,
+      "closeBoundaryMs": 12300000,
+      "high": 103.4,
+      "low": 102.87,
+      "open": 103.12,
+      "openTimeMs": 12000000
+    },
+    {
+      "close": 104.5,
+      "closeBoundaryMs": 12600000,
+      "high": 106.0,
+      "low": 103.0,
+      "open": 103.15,
+      "openTimeMs": 12300000
+    },
+    {
+      "close": 104.53,
+      "closeBoundaryMs": 12900000,
+      "high": 104.78,
+      "low": 104.25,
+      "open": 104.5,
+      "openTimeMs": 12600000
+    },
+    {
+      "close": 104.56,
+      "closeBoundaryMs": 13200000,
+      "high": 104.81,
+      "low": 104.28,
+      "open": 104.53,
+      "openTimeMs": 12900000
+    },
+    {
+      "close": 104.59,
+      "closeBoundaryMs": 13500000,
+      "high": 104.84,
+      "low": 104.31,
+      "open": 104.56,
+      "openTimeMs": 13200000
+    },
+    {
+      "close": 104.62,
+      "closeBoundaryMs": 13800000,
+      "high": 104.87,
+      "low": 104.34,
+      "open": 104.59,
+      "openTimeMs": 13500000
+    },
+    {
+      "close": 104.65,
+      "closeBoundaryMs": 14100000,
+      "high": 104.9,
+      "low": 104.37,
+      "open": 104.62,
+      "openTimeMs": 13800000
+    },
+    {
+      "close": 104.68,
+      "closeBoundaryMs": 14400000,
+      "high": 104.93,
+      "low": 104.4,
+      "open": 104.65,
+      "openTimeMs": 14100000
+    },
+    {
+      "close": 104.71000000000001,
+      "closeBoundaryMs": 14700000,
+      "high": 104.96000000000001,
+      "low": 104.43,
+      "open": 104.68,
+      "openTimeMs": 14400000
+    },
+    {
+      "close": 104.74000000000001,
+      "closeBoundaryMs": 15000000,
+      "high": 104.99000000000001,
+      "low": 104.46000000000001,
+      "open": 104.71000000000001,
+      "openTimeMs": 14700000
+    },
+    {
+      "close": 104.77000000000001,
+      "closeBoundaryMs": 15300000,
+      "high": 105.02000000000001,
+      "low": 104.49000000000001,
+      "open": 104.74000000000001,
+      "openTimeMs": 15000000
+    },
+    {
+      "close": 104.80000000000001,
+      "closeBoundaryMs": 15600000,
+      "high": 105.05000000000001,
+      "low": 104.52000000000001,
+      "open": 104.77000000000001,
+      "openTimeMs": 15300000
+    },
+    {
+      "close": 104.83000000000001,
+      "closeBoundaryMs": 15900000,
+      "high": 105.08000000000001,
+      "low": 104.55000000000001,
+      "open": 104.80000000000001,
+      "openTimeMs": 15600000
+    },
+    {
+      "close": 105.0,
+      "closeBoundaryMs": 16200000,
+      "high": 106.5,
+      "low": 104.0,
+      "open": 104.83000000000001,
+      "openTimeMs": 15900000
+    },
+    {
+      "close": 105.03,
+      "closeBoundaryMs": 16500000,
+      "high": 105.28,
+      "low": 104.75,
+      "open": 105.0,
+      "openTimeMs": 16200000
+    },
+    {
+      "close": 105.06,
+      "closeBoundaryMs": 16800000,
+      "high": 105.31,
+      "low": 104.78,
+      "open": 105.03,
+      "openTimeMs": 16500000
+    },
+    {
+      "close": 105.09,
+      "closeBoundaryMs": 17100000,
+      "high": 105.34,
+      "low": 104.81,
+      "open": 105.06,
+      "openTimeMs": 16800000
+    },
+    {
+      "close": 105.12,
+      "closeBoundaryMs": 17400000,
+      "high": 105.37,
+      "low": 104.84,
+      "open": 105.09,
+      "openTimeMs": 17100000
+    },
+    {
+      "close": 105.15,
+      "closeBoundaryMs": 17700000,
+      "high": 105.4,
+      "low": 104.87,
+      "open": 105.12,
+      "openTimeMs": 17400000
+    },
+    {
+      "close": 105.18,
+      "closeBoundaryMs": 18000000,
+      "high": 105.43,
+      "low": 104.9,
+      "open": 105.15,
+      "openTimeMs": 17700000
+    },
+    {
+      "close": 105.21000000000001,
+      "closeBoundaryMs": 18300000,
+      "high": 105.46000000000001,
+      "low": 104.93,
+      "open": 105.18,
+      "openTimeMs": 18000000
+    },
+    {
+      "close": 105.24000000000001,
+      "closeBoundaryMs": 18600000,
+      "high": 105.49000000000001,
+      "low": 104.96000000000001,
+      "open": 105.21000000000001,
+      "openTimeMs": 18300000
+    },
+    {
+      "close": 105.27000000000001,
+      "closeBoundaryMs": 18900000,
+      "high": 105.52000000000001,
+      "low": 104.99000000000001,
+      "open": 105.24000000000001,
+      "openTimeMs": 18600000
+    },
+    {
+      "close": 105.30000000000001,
+      "closeBoundaryMs": 19200000,
+      "high": 105.55000000000001,
+      "low": 105.02000000000001,
+      "open": 105.27000000000001,
+      "openTimeMs": 18900000
+    },
+    {
+      "close": 105.33000000000001,
+      "closeBoundaryMs": 19500000,
+      "high": 105.58000000000001,
+      "low": 105.05000000000001,
+      "open": 105.30000000000001,
+      "openTimeMs": 19200000
+    },
+    {
+      "close": 105.5,
+      "closeBoundaryMs": 19800000,
+      "high": 107.0,
+      "low": 104.5,
+      "open": 105.33000000000001,
+      "openTimeMs": 19500000
+    },
+    {
+      "close": 105.53,
+      "closeBoundaryMs": 20100000,
+      "high": 105.78,
+      "low": 105.25,
+      "open": 105.5,
+      "openTimeMs": 19800000
+    },
+    {
+      "close": 105.56,
+      "closeBoundaryMs": 20400000,
+      "high": 105.81,
+      "low": 105.28,
+      "open": 105.53,
+      "openTimeMs": 20100000
+    },
+    {
+      "close": 105.59,
+      "closeBoundaryMs": 20700000,
+      "high": 105.84,
+      "low": 105.31,
+      "open": 105.56,
+      "openTimeMs": 20400000
+    },
+    {
+      "close": 105.62,
+      "closeBoundaryMs": 21000000,
+      "high": 105.87,
+      "low": 105.34,
+      "open": 105.59,
+      "openTimeMs": 20700000
+    },
+    {
+      "close": 105.65,
+      "closeBoundaryMs": 21300000,
+      "high": 105.9,
+      "low": 105.37,
+      "open": 105.62,
+      "openTimeMs": 21000000
+    },
+    {
+      "close": 105.68,
+      "closeBoundaryMs": 21600000,
+      "high": 105.93,
+      "low": 105.4,
+      "open": 105.65,
+      "openTimeMs": 21300000
+    },
+    {
+      "close": 105.71000000000001,
+      "closeBoundaryMs": 21900000,
+      "high": 105.96000000000001,
+      "low": 105.43,
+      "open": 105.68,
+      "openTimeMs": 21600000
+    },
+    {
+      "close": 105.74000000000001,
+      "closeBoundaryMs": 22200000,
+      "high": 105.99000000000001,
+      "low": 105.46000000000001,
+      "open": 105.71000000000001,
+      "openTimeMs": 21900000
+    },
+    {
+      "close": 105.77000000000001,
+      "closeBoundaryMs": 22500000,
+      "high": 106.02000000000001,
+      "low": 105.49000000000001,
+      "open": 105.74000000000001,
+      "openTimeMs": 22200000
+    },
+    {
+      "close": 105.80000000000001,
+      "closeBoundaryMs": 22800000,
+      "high": 106.05000000000001,
+      "low": 105.52000000000001,
+      "open": 105.77000000000001,
+      "openTimeMs": 22500000
+    },
+    {
+      "close": 105.83000000000001,
+      "closeBoundaryMs": 23100000,
+      "high": 106.08000000000001,
+      "low": 105.55000000000001,
+      "open": 105.80000000000001,
+      "openTimeMs": 22800000
+    },
+    {
+      "close": 106.0,
+      "closeBoundaryMs": 23400000,
+      "high": 107.5,
+      "low": 105.0,
+      "open": 105.83000000000001,
+      "openTimeMs": 23100000
+    }
+  ],
+  "tracker": {
+    "entryPrice": 100.0,
+    "entryTimeMs": 9000000,
+    "lifecycleId": "L-P3-001",
+    "sourceDirection": "LONG",
+    "symbol": "TESTUSDT"
+  }
+}

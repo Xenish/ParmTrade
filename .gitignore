@@ -34,6 +34,7 @@ deliverables/
 releases/
 integration_backups/
 *.zip
+!fixtures/referenced_backtest_full_stage_v1.zip
 
 # Finder-created duplicate folders are not source trees.
 market_structure 2/

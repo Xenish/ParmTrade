@@ -13,6 +13,7 @@ import requests
 import tp_sl
 
 import main as scanner_module
+from market_structure_research.lifecycle_storage import materialize_lifecycle_tree
 
 from main import (HISTORICAL_MODE, LIVE_MODE, SPOT_SYMBOL_ALIASES, build_analysis_context,
                   BATCH_CONTINUITY_GRACE_STEPS, apply_lifecycle_step, build_backtest_summary,
@@ -25,6 +26,43 @@ from main import (HISTORICAL_MODE, LIVE_MODE, SPOT_SYMBOL_ALIASES, build_analysi
                   historical_outcome_summary, write_historical_run_artifacts, positioning_details, score_parts, spot_confirmation,
                   scan_filters,
                   update_signal_lifecycle)
+
+_ORIGINAL_RUN_PRE_ENTRY_MARKET_CONTEXT = (
+    scanner_module.run_pre_entry_market_context_artifacts
+)
+_MARKET_CONTEXT_TEST_PATCHER = None
+
+
+def _test_market_context_noop(*args, **kwargs):
+    return {
+        "status": "COMPLETE",
+        "analysisVersion": "2.5-test-noop",
+        "canonicalMarketContextSchemaVersion": "1.0",
+        "candidateCount": 0,
+        "preEntryContextBoundLifecycleCount": 0,
+        "canonicalLifecyclePromoted": False,
+        "marketContextRequestCount": 0,
+        "cacheHitCount": 0,
+        "cacheMissCount": 0,
+        "universeRegistry": {},
+    }
+
+
+def setUpModule():
+    global _MARKET_CONTEXT_TEST_PATCHER
+    _MARKET_CONTEXT_TEST_PATCHER = patch(
+        "main.run_pre_entry_market_context_artifacts",
+        side_effect=_test_market_context_noop,
+    )
+    _MARKET_CONTEXT_TEST_PATCHER.start()
+
+
+def tearDownModule():
+    global _MARKET_CONTEXT_TEST_PATCHER
+    if _MARKET_CONTEXT_TEST_PATCHER is not None:
+        _MARKET_CONTEXT_TEST_PATCHER.stop()
+        _MARKET_CONTEXT_TEST_PATCHER = None
+
 
 
 def candle(open_time, high, close):
@@ -1046,7 +1084,7 @@ class BatchHistoricalTest(unittest.TestCase):
             metadata = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf-8"))
             self.assertEqual((metadata["status"], metadata["processedPointCount"], metadata["failedPointCount"]), ("PARTIAL", 1, 1))
             self.assertEqual(runner.call_count, 2)
-            self.assertEqual({path.name for path in run_dir.iterdir()}, {"run_metadata.json", "timeline.jsonl", "lifecycle_history.json", "long_lifecycle_history.json", "role_policy_observations.jsonl", "role_policy_episodes.jsonl", "role_policy_counterfactual_outcomes.jsonl", "role_policy_validation.json", "backtest_summary.json", "progress.json", "snapshot_outcomes.jsonl", "snapshot_outcome_summary.json", "lifecycle_tp_sl_simulations.jsonl", "snapshot_tp_sl_simulations.jsonl", "tp_sl_simulation_summary.json", "candidate_variants", "pareto_selection", "movement_viability", "mfe_path"})
+            self.assertEqual({path.name for path in run_dir.iterdir()}, {"run_metadata.json", "timeline_journal.jsonl", "point_checkpoint_metrics.jsonl", ".timeline_journal.lock", "timeline.jsonl", "lifecycle_history.json", "long_lifecycle_history.json", "role_policy_observations.jsonl", "role_policy_episodes.jsonl", "role_policy_counterfactual_outcomes.jsonl", "role_policy_validation.json", "backtest_summary.json", "progress.json", "snapshot_outcomes.jsonl", "snapshot_outcome_summary.json", "lifecycle_tp_sl_simulations.jsonl", "snapshot_tp_sl_simulations.jsonl", "tp_sl_simulation_summary.json", "candidate_variants", "pareto_selection", "movement_viability", "mfe_path", "research_payload_store"})
 
 
 class BatchOperationalSafetyTest(unittest.TestCase):
@@ -1082,6 +1120,20 @@ class BatchOperationalSafetyTest(unittest.TestCase):
                 enable_post_entry_collection=enable_post_entry_collection,
             )
         return code, runner
+
+    def test_completed_control_batch_runs_canonical_market_context_finalization(self):
+        with TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
+            root = Path(temporary) / "runs"
+            scanner_module.run_pre_entry_market_context_artifacts.reset_mock()
+            code, _ = self.run_patched(root, self.context(1))
+            run_dir = next(root.iterdir())
+            metadata = json.loads(
+                (run_dir / "run_metadata.json").read_text(encoding="utf-8")
+            )
+        self.assertEqual(code, 0)
+        scanner_module.run_pre_entry_market_context_artifacts.assert_called_once()
+        stage = metadata["finalization"]["stages"]["PRE_ENTRY_MARKET_CONTEXT"]
+        self.assertEqual(stage["status"], "COMPLETED")
 
     def test_each_point_prints_start_finish_and_eta(self):
         with TemporaryDirectory() as temporary, redirect_stdout(StringIO()) as stdout:
@@ -1174,12 +1226,46 @@ class BatchOperationalSafetyTest(unittest.TestCase):
         self.assertEqual(metrics.snapshot()["retryCount"], 1)
         self.assertEqual(metrics.snapshot()["rateLimitCount"], 1)
 
-    def test_timeline_is_checkpointed_after_every_point(self):
+    def test_timeline_is_materialized_once_and_journal_appends_per_point(self):
         with TemporaryDirectory() as temporary, \
              patch("main.write_timeline_checkpoint", wraps=scanner_module.write_timeline_checkpoint) as checkpoint, \
+             patch("main.write_compact_json_file", wraps=scanner_module.write_compact_json_file) as lifecycle_writer, \
+             patch("main.write_compact_candidate_variant_artifacts", wraps=scanner_module.write_compact_candidate_variant_artifacts) as candidate_writer, \
+             patch("main.write_pareto_artifacts", wraps=scanner_module.write_pareto_artifacts) as pareto_writer, \
              redirect_stdout(StringIO()):
-            self.run_patched(Path(temporary) / "runs", self.context(2))
-        self.assertGreaterEqual(checkpoint.call_count, 3)
+            root = Path(temporary) / "runs"
+            self.run_patched(root, self.context(2))
+            run_dir = next(root.iterdir())
+            journal_line_count = len(
+                (run_dir / "timeline_journal.jsonl").read_text().splitlines()
+            )
+            timeline_entries = [
+                json.loads(line)
+                for line in (run_dir / "timeline_journal.jsonl").read_text().splitlines()
+            ]
+            manifest_entries = [
+                json.loads(line)
+                for line in (
+                    run_dir / "research_payload_store" / "manifest_journal.jsonl"
+                ).read_text().splitlines()
+            ]
+            point_manifest_entries = [
+                entry for entry in manifest_entries
+                if entry.get("checkpoint") is not None
+            ]
+            self.assertEqual(checkpoint.call_count, 1)
+            self.assertEqual(journal_line_count, 2)
+            self.assertEqual(len(point_manifest_entries), 2)
+            self.assertEqual(
+                [
+                    entry["checkpoint"]["timelineEntrySha256"]
+                    for entry in point_manifest_entries
+                ],
+                [entry["entrySha256"] for entry in timeline_entries],
+            )
+            self.assertEqual(lifecycle_writer.call_count, 2)
+            self.assertEqual(candidate_writer.call_count, 1)
+            self.assertEqual(pareto_writer.call_count, 1)
 
     def test_progress_transitions_from_running_to_completed(self):
         statuses = []
@@ -1200,11 +1286,17 @@ class BatchOperationalSafetyTest(unittest.TestCase):
         self.assertIsNotNone(progress["estimatedRemainingSeconds"])
 
     def test_finalization_failure_is_durable_and_resumable(self):
-        with TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
+        with TemporaryDirectory() as temporary, redirect_stdout(StringIO()), \
+             patch(
+                 "main.evaluate_tp_sl_simulation_sets",
+                 side_effect=noop_tp_sl_evaluator,
+             ):
             root = Path(temporary) / "runs"
             with patch(
                 "main.run_micro_reversal_research_pass",
                 side_effect=RuntimeError("micro finalization failed"),
+            ), patch(
+                "main.Q10FiveMinuteSource", return_value=lambda *args, **kwargs: []
             ):
                 with self.assertRaisesRegex(RuntimeError, "micro finalization failed"):
                     self.run_patched(
@@ -1345,13 +1437,50 @@ class BatchOperationalSafetyTest(unittest.TestCase):
             self.assertEqual(code, 0)
             run_dir = next(root.iterdir())
             code, runner = self.run_patched(root, self.context(2), resume=run_dir)
-            timeline = [json.loads(line) for line in (run_dir / "timeline.jsonl").read_text().splitlines()]
+            timeline = scanner_module.read_timeline(run_dir / "timeline.jsonl")
             metadata = json.loads((run_dir / "run_metadata.json").read_text())
         self.assertEqual(code, 0)
         self.assertEqual(runner.call_count, 1)
         self.assertTrue(all(row["status"] == "COMPLETED" for row in timeline))
         self.assertEqual(len({row["effectiveTimeUtc"] for row in timeline}), 2)
         self.assertEqual(metadata["resumeCount"], 1)
+
+    def test_resume_rolls_phase0_seals_back_before_replaying_finalization(self):
+        with TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
+            root = Path(temporary) / "runs"
+            code, _ = self.run_patched(root, self.context(1))
+            self.assertEqual(code, 0)
+            run_dir = next(root.iterdir())
+            self.assertTrue((run_dir / "timeline.jsonl.zst").exists())
+            self.assertFalse((run_dir / "timeline.jsonl").exists())
+
+            metadata_path = run_dir / "run_metadata.json"
+            progress_path = run_dir / "progress.json"
+            metadata = json.loads(metadata_path.read_text())
+            progress = json.loads(progress_path.read_text())
+            metadata["status"] = scanner_module.RUN_STATUS_FINALIZING
+            metadata["runCompletedAtUtc"] = None
+            metadata["finalization"]["status"] = scanner_module.RUN_STATUS_FINALIZING
+            metadata["finalization"]["currentStage"] = "PHASE_0_ARTIFACT_SEAL"
+            progress["status"] = scanner_module.RUN_STATUS_FINALIZING
+            progress["finalization"] = copy.deepcopy(metadata["finalization"])
+            metadata_path.write_text(json.dumps(metadata))
+            progress_path.write_text(json.dumps(progress))
+
+            resumed_code, runner = self.run_patched(
+                root, self.context(1), resume=run_dir
+            )
+            resumed = json.loads(metadata_path.read_text())
+            sealed_exists = (run_dir / "timeline.jsonl.zst").exists()
+            legacy_exists = (run_dir / "timeline.jsonl").exists()
+            manifest_exists = (run_dir / "manifest" / "ARTIFACT_MANIFEST.json").exists()
+
+        self.assertEqual(resumed_code, 0)
+        self.assertEqual(runner.call_count, 0)
+        self.assertEqual(resumed["status"], scanner_module.RUN_STATUS_COMPLETED)
+        self.assertTrue(sealed_exists)
+        self.assertFalse(legacy_exists)
+        self.assertTrue(manifest_exists)
 
     def test_resume_rejects_completed_or_non_batch_metadata(self):
         with TemporaryDirectory() as temporary:
@@ -1466,7 +1595,14 @@ class BatchOperationalSafetyTest(unittest.TestCase):
                         "scoreBreakdown": {"rawScore": 50},
                         "labels": ["DATA_INCOMPLETE"], "warnings": ["partial"]})
         snapshots = [self.snapshot([first]), self.snapshot([partial])]
-        with TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
+        with TemporaryDirectory() as temporary, redirect_stdout(StringIO()), \
+             patch(
+                 "main.evaluate_tp_sl_simulation_sets",
+                 side_effect=noop_tp_sl_evaluator,
+             ), patch(
+                 "main.get_evaluation_candles",
+                 return_value=[],
+             ):
             full_root = Path(temporary) / "full"
             self.run_patched(full_root, self.context(2), side_effect=copy.deepcopy(snapshots))
             full_dir = next(full_root.iterdir())
@@ -1478,6 +1614,66 @@ class BatchOperationalSafetyTest(unittest.TestCase):
             resumed_summary = json.loads((resumed_dir / "backtest_summary.json").read_text())
             full_timeline = scanner_module.read_timeline(full_dir / "timeline.jsonl")
             resumed_timeline = scanner_module.read_timeline(resumed_dir / "timeline.jsonl")
+            full_store = scanner_module.ResearchPayloadStore(full_dir, create=False)
+            resumed_store = scanner_module.ResearchPayloadStore(resumed_dir, create=False)
+            full_history = materialize_lifecycle_tree(
+                json.loads((full_dir / "lifecycle_history.json").read_text()),
+                full_store,
+            )
+            resumed_history = materialize_lifecycle_tree(
+                json.loads((resumed_dir / "lifecycle_history.json").read_text()),
+                resumed_store,
+            )
+            full_long = materialize_lifecycle_tree(
+                json.loads((full_dir / "long_lifecycle_history.json").read_text()),
+                full_store,
+            )
+            resumed_long = materialize_lifecycle_tree(
+                json.loads((resumed_dir / "long_lifecycle_history.json").read_text()),
+                resumed_store,
+            )
+            full_candidates = materialize_lifecycle_tree(
+                scanner_module.load_candidate_variant_artifacts(full_dir), full_store
+            )
+            resumed_candidates = materialize_lifecycle_tree(
+                scanner_module.load_candidate_variant_artifacts(resumed_dir), resumed_store
+            )
+            full_pareto = materialize_lifecycle_tree(
+                scanner_module.load_pareto_artifacts(full_dir), full_store
+            )
+            resumed_pareto = materialize_lifecycle_tree(
+                scanner_module.load_pareto_artifacts(resumed_dir), resumed_store
+            )
+            full_candidates.pop("root", None)
+            resumed_candidates.pop("root", None)
+            full_pareto.pop("root", None)
+            resumed_pareto.pop("root", None)
+            full_pareto.pop("manifest", None)
+            resumed_pareto.pop("manifest", None)
+            full_snapshots = scanner_module.read_snapshot_outcomes(
+                full_dir / "snapshot_outcomes.jsonl",
+                payload_store=full_store,
+            )
+            resumed_snapshots = scanner_module.read_snapshot_outcomes(
+                resumed_dir / "snapshot_outcomes.jsonl",
+                payload_store=resumed_store,
+            )
+            full_lifecycle_tp_sl = scanner_module.read_tp_sl_simulations(
+                full_dir / "lifecycle_tp_sl_simulations.jsonl",
+                payload_store=full_store,
+            )
+            resumed_lifecycle_tp_sl = scanner_module.read_tp_sl_simulations(
+                resumed_dir / "lifecycle_tp_sl_simulations.jsonl",
+                payload_store=resumed_store,
+            )
+            full_snapshot_tp_sl = scanner_module.read_tp_sl_simulations(
+                full_dir / "snapshot_tp_sl_simulations.jsonl",
+                payload_store=full_store,
+            )
+            resumed_snapshot_tp_sl = scanner_module.read_tp_sl_simulations(
+                resumed_dir / "snapshot_tp_sl_simulations.jsonl",
+                payload_store=resumed_store,
+            )
         self.assertEqual(full_summary, resumed_summary)
         fields = ("signalStatus", "score", "setupType", "positioningScenario",
                   "dataQuality", "rawEvaluation", "scoreBreakdown", "labels", "warnings")
@@ -1490,6 +1686,13 @@ class BatchOperationalSafetyTest(unittest.TestCase):
         self.assertEqual(full_timeline[1]["lifecycleResults"],
                          resumed_timeline[1]["lifecycleResults"])
         self.assertEqual(full_timeline[1]["lifecycleResults"][0]["rawEvaluation"]["score"], 50)
+        self.assertEqual(full_history, resumed_history)
+        self.assertEqual(full_long, resumed_long)
+        self.assertEqual(full_candidates, resumed_candidates)
+        self.assertEqual(full_pareto, resumed_pareto)
+        self.assertEqual(full_snapshots, resumed_snapshots)
+        self.assertEqual(full_lifecycle_tp_sl, resumed_lifecycle_tp_sl)
+        self.assertEqual(full_snapshot_tp_sl, resumed_snapshot_tp_sl)
 
     def test_resume_progress_preserves_elapsed_and_previous_average(self):
         with TemporaryDirectory() as temporary, redirect_stdout(StringIO()):
@@ -1555,22 +1758,36 @@ class BatchOperationalSafetyTest(unittest.TestCase):
             run_dir = next(root.iterdir())
             self.assertEqual(before, [path.read_bytes() for path in live_paths])
             self.assertEqual({path.name for path in run_dir.iterdir()}, {
-                "run_metadata.json", "timeline.jsonl", "lifecycle_history.json",
+                "run_metadata.json", "timeline_journal.jsonl",
+                "point_checkpoint_metrics.jsonl", ".timeline_journal.lock",
+                "timeline.jsonl.zst", "lifecycle_history.json",
                 "long_lifecycle_history.json",
                 "role_policy_observations.jsonl",
                 "role_policy_episodes.jsonl",
                 "role_policy_counterfactual_outcomes.jsonl",
                 "role_policy_validation.json",
                 "backtest_summary.json", "progress.json",
-                "snapshot_outcomes.jsonl", "snapshot_outcome_summary.json",
-                "lifecycle_tp_sl_simulations.jsonl",
-                "snapshot_tp_sl_simulations.jsonl",
+                "snapshot_outcomes.jsonl.zst", "snapshot_outcome_summary.json",
+                "lifecycle_tp_sl_simulations.jsonl.zst",
+                "snapshot_tp_sl_simulations.jsonl.zst",
                 "tp_sl_simulation_summary.json",
                 "candidate_variants",
                 "pareto_selection",
                 "movement_viability",
                 "mfe_path",
+                "research_payload_store",
+                "manifest",
+                "summaries",
             })
+            metadata = json.loads((run_dir / "run_metadata.json").read_text())
+            self.assertEqual(metadata["artifactCatalog"]["manifestSchemaVersion"], "1.0")
+            self.assertEqual(metadata["artifactCatalog"]["artifactLayoutVersion"], "1.1")
+            self.assertEqual(
+                metadata["finalization"]["stages"]["PHASE_0_ARTIFACT_SEAL"]["status"],
+                "COMPLETED",
+            )
+            self.assertTrue((run_dir / "manifest" / "ARTIFACT_MANIFEST.json").exists())
+            self.assertTrue((run_dir / "summaries" / "ARTIFACT_SIZE_REPORT.json").exists())
             variant_root = run_dir / "candidate_variants"
             self.assertTrue((variant_root / "manifest.json").exists())
             self.assertTrue((variant_root / "timeline.jsonl").exists())
@@ -1745,7 +1962,7 @@ class BatchParallelizationTest(unittest.TestCase):
                     leave()
         with patch("main.KLINE_SEMAPHORE", threading.BoundedSemaphore(2)), \
              patch("main.get_session", return_value=Session()):
-            with scanner_module.ThreadPoolExecutor(max_workers=6) as executor:
+            with scanner_module.ThreadPoolExecutor(max_workers=7) as executor:
                 futures = [executor.submit(
                     scanner_module.get_json, scanner_module.FUTURES_BASE_URL,
                     "/fapi/v1/klines", {"symbol": str(index), "interval": "15m"}
@@ -1919,22 +2136,61 @@ class BatchParallelizationTest(unittest.TestCase):
             (output_dir / "lifecycle_history_pre_entry_context.json").write_text(
                 json.dumps(enriched), encoding="utf-8"
             )
+            (run_dir / "run_metadata.json").write_text(
+                json.dumps({"datasetRole": "UNTOUCHED_VALIDATION"}), encoding="utf-8"
+            )
             result = {"manifest": {
                 "status": "COMPLETE",
                 "analysisVersion": "test",
                 "candidateCount": 1,
                 "preEntryContextBoundLifecycleCount": 1,
+                "preEntryBindingEnabled": True,
                 "universeRegistry": {},
             }}
-            with patch("market_breadth.run_analysis", return_value=result):
-                finalized = scanner_module.run_pre_entry_market_context_artifacts(
-                    run_dir
-                )
+            with patch("market_breadth.run_analysis", return_value=result) as analysis:
+                finalized = _ORIGINAL_RUN_PRE_ENTRY_MARKET_CONTEXT(run_dir)
             canonical = json.loads(
                 (run_dir / "lifecycle_history.json").read_text(encoding="utf-8")
             )
         self.assertEqual(canonical, enriched)
         self.assertTrue(finalized["canonicalLifecyclePromoted"])
+        self.assertTrue(finalized["preEntryBindingEnabled"])
+        self.assertTrue(analysis.call_args.kwargs["enable_pre_entry_binding"])
+
+    def test_market_context_finalization_does_not_promote_genesis_overlay_for_control_role(self):
+        with TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            output_dir = run_dir / "research_market_context"
+            output_dir.mkdir()
+            (run_dir / "run_metadata.json").write_text(
+                json.dumps({"datasetRole": "CONTROL"}), encoding="utf-8"
+            )
+            result = {"manifest": {
+                "status": "COMPLETE",
+                "analysisVersion": "2.5",
+                "canonicalMarketContextSchemaVersion": "1.0",
+                "candidateCount": 0,
+                "preEntryContextBoundLifecycleCount": 0,
+                "marketContextRequestCount": 0,
+                "cacheHitCount": 0,
+                "cacheMissCount": 0,
+                "preEntryBindingEnabled": False,
+                "universeRegistry": {},
+            }}
+            with patch("market_breadth.run_analysis", return_value=result) as analysis:
+                finalized = _ORIGINAL_RUN_PRE_ENTRY_MARKET_CONTEXT(run_dir)
+            self.assertFalse((run_dir / "lifecycle_history.json").exists())
+            self.assertFalse(finalized["canonicalLifecyclePromoted"])
+            self.assertFalse(finalized["preEntryBindingEnabled"])
+            self.assertEqual(finalized["datasetRole"], "CONTROL")
+            self.assertFalse(analysis.call_args.kwargs["enable_pre_entry_binding"])
+            for name in (
+                "candidate_context_features.jsonl",
+                "candidate_context_features.csv",
+                "hypothesis_summary.json",
+                "lifecycle_history_pre_entry_context.json",
+            ):
+                self.assertFalse((output_dir / name).exists())
 
     def test_batch_dataset_role_is_required_before_api_calls(self):
         with patch("main.get_server_time") as server_time, redirect_stderr(StringIO()):
@@ -2467,6 +2723,7 @@ class DeferredExpensiveRequestsTest(unittest.TestCase):
                 calls = [
                     (scanner_module.FUTURES_BASE_URL, "/fapi/v1/klines", {"interval": "1h"}),
                     (scanner_module.FUTURES_BASE_URL, "/fapi/v1/klines", {"interval": "15m"}),
+                    (scanner_module.FUTURES_BASE_URL, "/fapi/v1/klines", {"interval": "5m", "startTime": 1}),
                     (scanner_module.FUTURES_BASE_URL, "/fapi/v1/fundingRate", {}),
                     (scanner_module.FUTURES_BASE_URL, "/futures/data/openInterestHist", {}),
                     (scanner_module.SPOT_BASE_URL, "/api/v3/klines", {"interval": "15m"}),
@@ -2479,8 +2736,9 @@ class DeferredExpensiveRequestsTest(unittest.TestCase):
             scanner_module.ACTIVE_REQUEST_METRICS = previous
         counts = metrics.snapshot()
         for field in ("historicalTickerRequestCount", "futures15mRequestCount",
-                      "fundingRequestCount", "openInterestRequestCount",
-                      "spotKlineRequestCount", "outcomeRequestCount"):
+                      "futures5mRequestCount", "fundingRequestCount",
+                      "openInterestRequestCount", "spotKlineRequestCount",
+                      "outcomeRequestCount"):
             self.assertEqual(counts[field], 1)
         with scanner_module.ThreadPoolExecutor(max_workers=16) as executor:
             futures = [executor.submit(metrics.increment, "fundingRequestCount")
@@ -2947,6 +3205,11 @@ class VersionedSchemaBaselineTest(unittest.TestCase):
             summary = json.loads((run_dir / "backtest_summary.json").read_text())
             timeline = scanner_module.read_timeline(run_dir / "timeline.jsonl")
             history = json.loads((run_dir / "lifecycle_history.json").read_text())
+            logical_record = scanner_module.materialize_lifecycle_record(
+                history["signals"][0],
+                scanner_module.ResearchPayloadStore(run_dir, create=False),
+                mode="CORE_WITH_REFS",
+            )
         self.assertEqual(metadata["modelMetadata"], original)
         self.assertEqual(summary["modelMetadata"], original)
         self.assertTrue(all(
@@ -2954,7 +3217,7 @@ class VersionedSchemaBaselineTest(unittest.TestCase):
             for row in timeline
         ))
         self.assertEqual(
-            history["signals"][0]["initialSnapshot"]["modelMetadataRef"]["configHash"],
+            logical_record["initialSnapshot"]["modelMetadataRef"]["configHash"],
             original["configHash"],
         )
 
@@ -3133,6 +3396,24 @@ class OutcomeModelTest(unittest.TestCase):
         item["labels"].append("CHANGED")
         self.assertEqual(snapshot["scoreBreakdown"]["liquidity"], 10)
         self.assertEqual(snapshot["labels"], ["WATCH"])
+
+    def test_initial_snapshot_preserves_compact_refs_without_null_inline_twins(self):
+        item = lifecycle_item()
+        item.pop("marketStructure", None)
+        item["marketStructurePayloadRef"] = {
+            "storageSchemaVersion": "1.0",
+            "payloadKind": "marketStructure",
+            "sha256": "a" * 64,
+            "codec": "zstd",
+            "rawBytes": 10,
+            "compressedBytes": 8,
+        }
+        snapshot = build_initial_snapshot(item)
+        self.assertNotIn("marketStructure", snapshot)
+        self.assertEqual(
+            snapshot["marketStructurePayloadRef"],
+            item["marketStructurePayloadRef"],
+        )
 
     def test_legacy_migration_is_idempotent_and_preserves_record(self):
         legacy = {"signalId": "old", "symbol": "TESTUSDT", "signalPrice": 100}
@@ -5739,6 +6020,23 @@ class SnapshotOutcomeRunContractVersionTest(unittest.TestCase):
             datetime(2026, 8, 5, tzinfo=timezone.utc),
             status, timeline, worker_config, metadata_seed,
         )
+        payload_store = scanner_module.ResearchPayloadStore(
+            run_dir, create=True, defer_manifest_materialization=True
+        )
+        payload_store.checkpoint_manifest(materialize=False)
+        journal = scanner_module.TimelineJournal(run_dir, create=True)
+        for timeline_row in timeline:
+            source_row = {
+                key: copy.deepcopy(value)
+                for key, value in timeline_row.items()
+                if key not in {
+                    "views", "lifecycleResults", "longLifecycleResults",
+                    "candidateObservations", "lifecycleEvents",
+                    "retryAttemptHistory",
+                }
+            }
+            journal.append(source_row, payload_store=payload_store)
+        payload_store.checkpoint_manifest(materialize=False)
         scanner_module.write_json_file(run_dir / "run_metadata.json", metadata)
         scanner_module.write_json_file(run_dir / "progress.json", {
             "elapsedSeconds": 0,
@@ -5753,9 +6051,14 @@ class SnapshotOutcomeRunContractVersionTest(unittest.TestCase):
                 field: 0 for field in scanner_module.REQUEST_COUNT_FIELDS
             },
         })
-        scanner_module.write_timeline_checkpoint(run_dir, timeline)
+        scanner_module.write_timeline_checkpoint(
+            run_dir, timeline, payload_store=payload_store
+        )
         _, history = scanner_module.rebuild_batch_lifecycle(timeline)
-        scanner_module.write_json_file(run_dir / "lifecycle_history.json", history)
+        scanner_module.write_json_file(
+            run_dir / "lifecycle_history.json",
+            payload_store.compact_copy(history),
+        )
         records = scanner_module.rebuild_snapshot_outcomes(
             timeline,
             snapshot_outcome_version=version,

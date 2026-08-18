@@ -2755,7 +2755,7 @@ class CacheExportDeterminismTest(unittest.TestCase):
                 "main.acquire_batch_lock", return_value=lock_path,
             ), patch("main.release_batch_lock"):
                 with self.assertRaisesRegex(
-                    ValueError, "Research metadata/hash.*resume edilemez"
+                    ValueError, "storage schema 2.0.*Faz 1.*resume edilemez"
                 ):
                     main.run_batch_historical(
                         object(), resume_directory=run_dir,
@@ -2766,6 +2766,7 @@ class CacheExportDeterminismTest(unittest.TestCase):
             run_dir = Path(temporary) / "old-research-run"
             run_dir.mkdir()
             (run_dir / "run_metadata.json").write_text(json.dumps({
+                "runStorage": {"schemaVersion": "2.0"},
                 "modelMetadata": {
                     "marketStructureResearchConfigHash": (
                         DEFAULT_RESEARCH_CONFIG.config_hash()
@@ -2792,6 +2793,7 @@ class CacheExportDeterminismTest(unittest.TestCase):
             run_dir = Path(temporary) / "different-research-config-run"
             run_dir.mkdir()
             (run_dir / "run_metadata.json").write_text(json.dumps({
+                "runStorage": {"schemaVersion": "2.0"},
                 "modelMetadata": {
                     "marketStructureResearchConfigHash": "different-hash",
                     "marketStructureResearchVersion": (

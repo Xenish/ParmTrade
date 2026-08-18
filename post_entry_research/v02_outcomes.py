@@ -10,6 +10,8 @@ import copy
 import json
 import os
 from pathlib import Path
+
+from artifact_catalog import artifact_exists, open_artifact_text, resolve_artifact_path, ArtifactCatalogError
 from typing import Iterable, Mapping
 
 from .micro_fast_giveback import (
@@ -133,13 +135,18 @@ class V02Reversal5mOutcomeStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self._rows: dict[str, dict] = {}
+        self._read_only_sealed = False
         self._load()
 
     def _load(self) -> None:
-        if not self.path.exists():
+        if not artifact_exists(self.path):
             return
         try:
-            for number, raw in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
+            physical = resolve_artifact_path(self.path, require_exists=True)
+            self._read_only_sealed = physical.name.endswith(".jsonl.zst")
+            with open_artifact_text(self.path) as handle:
+                lines = handle.read().splitlines()
+            for number, raw in enumerate(lines, 1):
                 if not raw.strip():
                     raise ValueError(f"{number}: boş V0.2 outcome JSONL satırı")
                 row = json.loads(raw)
@@ -153,7 +160,14 @@ class V02Reversal5mOutcomeStore:
                 f"V0.2 5m outcome artifact okunamadı: {error}"
             ) from error
 
+    def _assert_writable(self) -> None:
+        if self._read_only_sealed:
+            raise ArtifactCatalogError(
+                f"Sealed artifact read-only; write reddedildi: {self.path.name}"
+            )
+
     def _flush(self) -> None:
+        self._assert_writable()
         _atomic_write_jsonl(self.path, (self._rows[key] for key in sorted(self._rows)))
 
     def rows(self) -> tuple[dict, ...]:
@@ -164,6 +178,7 @@ class V02Reversal5mOutcomeStore:
         return None if row is None else copy.deepcopy(row)
 
     def append_event_if_absent(self, event: V02FastGivebackEvent) -> str:
+        self._assert_writable()
         row = build_v02_outcome_row(event)
         existing = self._rows.get(event.watch_id)
         if existing is not None:
@@ -178,6 +193,7 @@ class V02Reversal5mOutcomeStore:
         return WRITE_WRITTEN
 
     def replace_outcome(self, row: Mapping) -> str:
+        self._assert_writable()
         validate_v02_outcome_row(row)
         watch_id = str(row["watchId"])
         existing = self._rows.get(watch_id)

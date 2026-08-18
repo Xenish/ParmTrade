@@ -322,7 +322,7 @@ Frozen Stage-5 values:
 inputFeatureArtifactSha256:
 7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c
 
-inputMarketStructureArtifactSha256:
+inputMarketStructureIndexSha256:
 4043fb1cfed2be259191f86dba5dbef8eabd1bf987e9cabe21e4d87be69fdb31
 
 derivedArtifactSha256:

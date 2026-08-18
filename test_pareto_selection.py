@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import main
+from market_structure_research.payload_store import ResearchPayloadStore
 from pareto_selection import (
     DATA_UNAVAILABLE,
     MATCHED,
@@ -608,13 +609,19 @@ class EvaluationOnlyIntegrationTest(unittest.TestCase):
                 "paretoSelectionConfigHash": pareto_selection_config_hash(),
             })
             main.write_json_file(metadata_path, metadata)
-            source_timeline = main.read_timeline(source / "timeline.jsonl")
+            payload_store = ResearchPayloadStore(source, create=False)
+            source_timeline = main.read_timeline(
+                source / "timeline.jsonl", payload_store=payload_store
+            )
             pareto_result = rebuild_pareto_lifecycles(
                 source_timeline, main.apply_lifecycle_step,
                 continuity_grace_steps=main.BATCH_CONTINUITY_GRACE_STEPS,
             )
             source_rows = build_pending_first_touch_results(pareto_result)
-            write_pareto_artifacts(source, pareto_result, source_rows)
+            write_pareto_artifacts(
+                source, pareto_result, source_rows,
+                payload_store=payload_store,
+            )
             before = {
                 path.relative_to(source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                 for path in source.rglob("*") if path.is_file()
@@ -670,13 +677,32 @@ class ResumeIntegrationTest(unittest.TestCase):
             pareto_selection_enabled=False,
         )
         metadata.update(pareto_fields or {})
+        payload_store = ResearchPayloadStore(
+            run_dir, create=True, defer_manifest_materialization=True
+        )
+        payload_store.checkpoint_manifest(materialize=False)
+        journal = main.TimelineJournal(run_dir, create=True)
+        for source_timeline_row in timeline:
+            journal.append({
+                key: copy.deepcopy(value)
+                for key, value in source_timeline_row.items()
+                if key not in {
+                    "views", "lifecycleResults", "longLifecycleResults",
+                    "candidateObservations", "lifecycleEvents",
+                    "retryAttemptHistory",
+                }
+            }, payload_store=payload_store)
+        payload_store.checkpoint_manifest(materialize=False)
         main.write_json_file(run_dir / "run_metadata.json", metadata)
         main.write_json_file(run_dir / "progress.json", {
             "elapsedSeconds": 0,
             "processedPointCount": 1,
             "requestCounts": {},
         })
-        main.write_timeline_checkpoint(run_dir, timeline)
+        main.write_timeline_checkpoint(
+            run_dir, timeline, payload_store=payload_store
+        )
+        payload_store.materialize_manifest(observed_point_count=len(timeline))
         return context, run_dir
 
     def test_pre_stage21_resume_does_not_backfill_pareto(self):

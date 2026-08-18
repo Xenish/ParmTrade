@@ -81,3 +81,68 @@ status geçmişi için yine harici tarihsel catalog gerekir.
 registry dosyaları temp-file + fsync + atomic replace ile commit edilir. Başarılı
 çalışmada hash ve row count içeren `COMPLETE`/`PARTIAL` manifest en son yazılır;
 eski tamamlanmış manifest ile yeni yarım artifact'ların karışması engellenir.
+
+---
+
+## PHASE 2 canonicalization — v2.5
+
+The existing market-breadth implementation remains the single authority.
+`research_market_context/market_context_summary.jsonl` is the canonical 15m
+market-context artifact.
+
+Canonical row identity and cutoff:
+
+```text
+schemaVersion = 1.0
+engineVersion = 1.0-causal-15m
+datasetId
+analysisTimeMs
+marketContextRowId = SHA256(datasetId + "|" + analysisTimeMs)
+featureCutoffTimeMs = analysisTimeMs
+```
+
+Scanner counts are copied from the authoritative scanner timeline and are never
+recomputed by market breadth:
+
+```text
+0 <= phase1PassedSymbols <= volumeCandidateSymbols <= activeSymbols
+candidateCrowdingRatePct = 100 * phase1PassedSymbols / activeSymbols
+```
+
+Missing scanner values remain null with `scannerCounts=UNAVAILABLE`.
+
+`latest_market_context_at_or_before(...)` selects only rows with
+`source.analysisTimeMs <= decisionTimeMs` and reports source time plus age.
+Nearest-future interpolation is forbidden.
+
+Build observability reuses the existing `BinanceReader` and cache lookups:
+`marketContextRequestCount`, `cacheHitCount`, `cacheMissCount`, and endpoint/cache
+breakdowns are written to the manifest/quality report. No parallel quota engine
+was added.
+
+## PHASE 2 audit-fix canonical gates
+
+Patch versions: `ANALYSIS_VERSION=2.5.1`, `engineVersion=1.0.1-causal-15m`, schema remains
+`CANONICAL_MARKET_CONTEXT_SCHEMA_VERSION=1.0`.
+
+Canonical completed-run coverage is fail-closed:
+
+```text
+run_metadata.pointCount
+== derived 15m analysis-point count
+== scanner timeline point count
+== market_context_summary row count
+```
+
+The exact `analysisTimeMs` sets must also be equal. Missing/duplicate scanner points, missing
+scanner funnel counts, missing/non-empty `datasetId` violations, malformed deterministic row
+identity, or malformed canonical lookup pools are hard failures.
+
+Core telemetry generation and Genesis/pre-entry binding are separate responsibilities inside the
+existing `PRE_ENTRY_MARKET_CONTEXT` finalization stage. Core market context may be generated for
+telemetry-only roles; Genesis/pre-entry candidate artifacts, lifecycle sidecars, and canonical
+lifecycle promotion remain gated by `PRE_ENTRY_CONTEXT_DATASET_ROLES`.
+
+Canonical root quality includes `activeUniverseOi`. BTC/ETH partial/unavailable benchmark context
+adds explicit reason codes, and both active/liquid aggregate contracts persist
+`price15mCoveragePct`.

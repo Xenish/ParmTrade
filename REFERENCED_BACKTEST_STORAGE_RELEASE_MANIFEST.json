@@ -1,0 +1,70 @@
+{
+  "release": "referenced-backtest-storage-phase1-v1.0.1",
+  "status": "IMPLEMENTED_AUTOMATED_FULL_STAGE_ACCEPTANCE_PASSED",
+  "consumerScope": "BATCH_HISTORICAL_AND_EVALUATION_ONLY_ARTIFACT_STORAGE",
+  "productionDecisionImpact": "NONE",
+  "storage": {
+    "implementationVersion": "1.0.1",
+    "storageSchemaVersion": "1.0",
+    "contractHash": "57b63b889565e20909716990fc35592cdcca12e640644411d240a209324a22e3",
+    "codec": "zstd",
+    "codecConstraint": ">=0.23,<1",
+    "compressionLevel": 6,
+    "frameChecksum": true,
+    "frameContentSize": true,
+    "cacheBytes": 268435456,
+    "legacyInlineSupported": false,
+    "mixedInlineAndReferenceAllowed": false
+  },
+  "stageVersions": {
+    "stage4": {"schemaVersion": "1.0", "engineVersion": "1.0-shadow"},
+    "stage5": {"schemaVersion": "1.4", "engineVersion": "1.4-shadow"},
+    "stage6": {"schemaVersion": "1.1", "engineVersion": "1.1-research"}
+  },
+  "frozenCompactFixture": {
+    "path": "fixtures/post_entry_compact_stage456_v1",
+    "fixtureVersion": "post-entry-compact-stage456-v1.0.1",
+    "fixtureMetadataSha256": "26c002d45688e6f57c87d3dcfd164325cd9ab31e178f6291ba7131e71f8d691e",
+    "featureRowCount": 17,
+    "rawIndexRowCount": 16,
+    "uniqueBlobCount": 16,
+    "rawBytes": 37728,
+    "compressedBytes": 10980,
+    "compressionRatio": 0.29103053435114506,
+    "projected385PointBytes": 7490379,
+    "projected385Under1GiB": true
+  },
+  "actual25PointFullStageAcceptance": {
+    "archive": "fixtures/referenced_backtest_full_stage_v1.zip",
+    "archiveSha256": "ee5ba408bc5ba0d68afaa65a21ff7e13676be27a4906cf434545af6b75b9b589",
+    "codeSourceHash": "46cc66d3c7587b84f4537bada48bc74e1d6b25462278ed4e57b396f9f25f2834",
+    "datasetId": "compact-storage-full-stage-25-final-v103",
+    "benchmarkScope": "FULL_RUN",
+    "pointCount": 25,
+    "interruptedAfterDurablePointCount": 10,
+    "resumeCount": 2,
+    "environmentalConflictRecoveryCount": 1,
+    "finalStatus": "COMPLETED",
+    "checkedReferenceOccurrenceCount": 1436,
+    "stage4FeatureRowCount": 255,
+    "stage4RawRowCount": 231,
+    "stage6LabelRowCount": 255,
+    "compactRunBytes": 41894124,
+    "estimatedInlineRunBytes": 775390830,
+    "measurementMethod": "STREAMED_SERIALIZED_REF_EXPANSION_BASELINE",
+    "reductionRatio": 0.9459703128034156,
+    "meetsMinimum85PercentReduction": true,
+    "projected385PointBytes": 645169510,
+    "projected385Under1GiB": true
+  },
+  "acceptanceLocks": {
+    "minimum25PointReduction": 0.85,
+    "maximumProjected385PointBytes": 1073741824,
+    "missingOrCorruptBlob": "FAIL_CLOSED",
+    "resumeStorageIdentity": "EXACT_MATCH_REQUIRED",
+    "inlineResearchPayloadOnDisk": "FORBIDDEN"
+  },
+  "reproducer": "generate_referenced_full_stage_acceptance_fixture.py",
+  "primaryTest": "test_referenced_backtest_storage_release.py",
+  "storageTest": "test_research_payload_store.py"
+}

@@ -12,6 +12,8 @@ import json
 import math
 import os
 from pathlib import Path
+
+from artifact_catalog import artifact_exists, open_artifact_text, resolve_artifact_path, ArtifactCatalogError
 from typing import Callable, Mapping, Sequence
 
 from .micro_fast_giveback import build_short_outcome_5m
@@ -193,6 +195,7 @@ class Reversal5mResearchPathStore:
         self._market_ohlc: dict[tuple[str, int], tuple[float, float, float, float]] = {}
         self._watch_metadata: dict[str, tuple[str, str, int]] = {}
         self._watch_times: dict[str, set[int]] = {}
+        self._read_only_sealed = False
         self._load()
 
     @staticmethod
@@ -211,10 +214,14 @@ class Reversal5mResearchPathStore:
             raise ValueError(f"Research watch 5m path contiguous değil: {watch_id}")
 
     def _load(self) -> None:
-        if not self.path.exists():
+        if not artifact_exists(self.path):
             return
         try:
-            for number, raw in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
+            physical = resolve_artifact_path(self.path, require_exists=True)
+            self._read_only_sealed = physical.name.endswith(".jsonl.zst")
+            with open_artifact_text(self.path) as handle:
+                lines = handle.read().splitlines()
+            for number, raw in enumerate(lines, 1):
                 if not raw.strip():
                     raise ValueError(f"{number}: boş research JSONL satırı")
                 row = json.loads(raw)
@@ -255,7 +262,14 @@ class Reversal5mResearchPathStore:
                 f"Research 5m path okunamadı: {error}"
             ) from error
 
+    def _assert_writable(self) -> None:
+        if self._read_only_sealed:
+            raise ArtifactCatalogError(
+                f"Sealed artifact read-only; write reddedildi: {self.path.name}"
+            )
+
     def _flush(self) -> None:
+        self._assert_writable()
         payload = "".join(
             json.dumps(self._rows[key], ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
             for key in sorted(self._rows)
@@ -279,6 +293,7 @@ class Reversal5mResearchPathStore:
 
     def upsert_many(self, rows: Sequence[Mapping]) -> tuple[int, int]:
         """Validate the complete batch before mutating or flushing the store."""
+        self._assert_writable()
         staged: dict[tuple[str, int], dict] = {}
         staged_market: dict[
             tuple[str, int], tuple[float, float, float, float]

@@ -1,0 +1,22 @@
+{
+  "datasetId": "PHASE2_FIXTURE",
+  "points": [1800000, 2700000, 3600000],
+  "scannerSummaries": {
+    "1800000": {"activeSymbols": 3, "volumeCandidateSymbols": 2, "phase1PassedSymbols": 1},
+    "2700000": {"activeSymbols": 3, "volumeCandidateSymbols": 2, "phase1PassedSymbols": 1},
+    "3600000": {"activeSymbols": 3, "volumeCandidateSymbols": 2, "phase1PassedSymbols": 1}
+  },
+  "rows": [
+    {"effectiveTimeMs": 1800000, "symbol": "BTCUSDT", "liquidUniverseEligible": true, "return15mPct": 0.5, "return1hPct": 1.0, "rvol15m": 1.5, "oiChange1hPct": 0.5, "featureCutoffTimeMs": 1800000, "latestClosed15mCloseTimeMs": 1799999, "openInterestTimestampMs": 1800000},
+    {"effectiveTimeMs": 1800000, "symbol": "ETHUSDT", "liquidUniverseEligible": true, "return15mPct": -0.2, "return1hPct": -1.0, "rvol15m": 2.5, "oiChange1hPct": -0.5, "featureCutoffTimeMs": 1800000, "latestClosed15mCloseTimeMs": 1799999, "openInterestTimestampMs": 1800000},
+    {"effectiveTimeMs": 1800000, "symbol": "ALTUSDT", "liquidUniverseEligible": false, "return15mPct": -0.1, "return1hPct": -0.5, "rvol15m": 1.0, "oiChange1hPct": null, "featureCutoffTimeMs": 1800000, "latestClosed15mCloseTimeMs": 1799999, "openInterestTimestampMs": null},
+
+    {"effectiveTimeMs": 2700000, "symbol": "BTCUSDT", "liquidUniverseEligible": true, "return15mPct": 0.7, "return1hPct": 1.5, "rvol15m": 2.0, "oiChange1hPct": 0.8, "featureCutoffTimeMs": 2700000, "latestClosed15mCloseTimeMs": 2699999, "openInterestTimestampMs": 2700000},
+    {"effectiveTimeMs": 2700000, "symbol": "ETHUSDT", "liquidUniverseEligible": true, "return15mPct": 0.1, "return1hPct": 0.5, "rvol15m": 3.0, "oiChange1hPct": 0.2, "featureCutoffTimeMs": 2700000, "latestClosed15mCloseTimeMs": 2699999, "openInterestTimestampMs": 2700000},
+    {"effectiveTimeMs": 2700000, "symbol": "ALTUSDT", "liquidUniverseEligible": false, "return15mPct": -0.3, "return1hPct": -0.2, "rvol15m": 1.5, "oiChange1hPct": null, "featureCutoffTimeMs": 2700000, "latestClosed15mCloseTimeMs": 2699999, "openInterestTimestampMs": null},
+
+    {"effectiveTimeMs": 3600000, "symbol": "BTCUSDT", "liquidUniverseEligible": true, "return15mPct": 1.0, "return1hPct": 2.0, "rvol15m": 3.0, "oiChange1hPct": 1.0, "featureCutoffTimeMs": 3600000, "latestClosed15mCloseTimeMs": 3599999, "openInterestTimestampMs": 3600000},
+    {"effectiveTimeMs": 3600000, "symbol": "ETHUSDT", "liquidUniverseEligible": true, "return15mPct": 0.8, "return1hPct": 1.2, "rvol15m": 4.0, "oiChange1hPct": 0.6, "featureCutoffTimeMs": 3600000, "latestClosed15mCloseTimeMs": 3599999, "openInterestTimestampMs": 3600000},
+    {"effectiveTimeMs": 3600000, "symbol": "ALTUSDT", "liquidUniverseEligible": false, "return15mPct": 0.2, "return1hPct": 0.3, "rvol15m": 2.0, "oiChange1hPct": null, "featureCutoffTimeMs": 3600000, "latestClosed15mCloseTimeMs": 3599999, "openInterestTimestampMs": null}
+  ]
+}

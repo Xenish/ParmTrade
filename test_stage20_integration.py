@@ -777,16 +777,29 @@ class EvaluationOnlyImmutabilityTest(unittest.TestCase):
                 "status": "COMPLETED",
                 "failedPointCount": 0,
                 "modelMetadata": model_metadata,
+                "artifactStorage": main.artifact_storage_contract(),
+                "runStorage": {
+                    "schemaVersion": main.RUN_STORAGE_SCHEMA_VERSION,
+                    "timelineJournal": main.TIMELINE_JOURNAL_FILENAME,
+                    "checkpointMetricsJournal": main.TIMELINE_METRICS_FILENAME,
+                    "timelineMaterializedView": "timeline.jsonl",
+                    "lifecycleStorageSchemaVersion": (
+                        main.LIFECYCLE_STORAGE_SCHEMA_VERSION
+                    ),
+                    "legacyRunResumeSupported": False,
+                    "legacyRunEvaluationSourceSupported": False,
+                    "authoritativePointSource": main.TIMELINE_JOURNAL_FILENAME,
+                },
             }
+            payload_store = main.ResearchPayloadStore(source, create=True)
+            main.TimelineJournal(source, create=True)
             (source / "run_metadata.json").write_text(json.dumps(metadata))
             (source / "lifecycle_history.json").write_text(json.dumps({"signals": []}))
             (source / "snapshot_outcomes.jsonl").write_text("")
             (source / main.TP_SL_LIFECYCLE_ARTIFACT).write_text("")
             (source / main.TP_SL_SNAPSHOT_ARTIFACT).write_text("")
-            before = {
-                path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in source.iterdir()
-            }
+            payload_store.checkpoint_manifest(observed_point_count=0)
+            before = main._source_artifact_hashes(source)
             output_root = root / "runs"
             with patch.object(main, "BACKTEST_RUNS_PATH", output_root):
                 code = main.run_evaluation_only_benchmark(
@@ -796,10 +809,7 @@ class EvaluationOnlyImmutabilityTest(unittest.TestCase):
                     telemetry_mode=TELEMETRY_SUMMARY,
                 )
             self.assertEqual(code, 0)
-            after = {
-                path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in source.iterdir()
-            }
+            after = main._source_artifact_hashes(source)
             self.assertEqual(before, after)
             benchmark_dirs = list((output_root / "evaluation_benchmarks").iterdir())
             self.assertEqual(len(benchmark_dirs), 1)

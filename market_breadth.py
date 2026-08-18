@@ -8,6 +8,7 @@ the signal timestamp, then evaluates the MFE >= 1% hypothesis.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import gzip
 import hashlib
@@ -26,6 +27,19 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import requests
+
+
+from market_structure_research.payload_store import (
+    ResearchPayloadStore,
+    is_payload_ref,
+    validate_artifact_storage_contract,
+)
+from market_structure_research.lifecycle_storage import (
+    INITIAL_SNAPSHOT_OVERLAY_FIELD,
+    PRE_ENTRY_OVERLAY_FIELDS,
+    is_normalized_lifecycle_record,
+    validate_normalized_lifecycle_record,
+)
 
 from genesis import (
     GENESIS_CLASSIFIER_VERSION,
@@ -49,7 +63,9 @@ OI_SAMPLES_1H = 5
 OI_DIRECTION_FLAT_EPSILON_PCT = 1e-9
 SL3_STOP_DISTANCE_PCT = 3.0
 EXCLUDED_SYMBOLS = frozenset({"GAIBUSDT"})
-ANALYSIS_VERSION = "2.4"
+ANALYSIS_VERSION = "2.5.1"
+CANONICAL_MARKET_CONTEXT_SCHEMA_VERSION = "1.0"
+CANONICAL_MARKET_CONTEXT_ENGINE_VERSION = "1.0.1-causal-15m"
 CACHE_SCHEMA_VERSION = "2.0"
 FETCH_PAGE_LIMIT = 500
 
@@ -114,11 +130,344 @@ def _iso_ms(timestamp_ms: int) -> str:
     return datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc).isoformat()
 
 
+def _timestamp_ms_from_iso(value: str) -> int:
+    return int(datetime.fromisoformat(str(value)).timestamp() * 1000)
+
+
+def market_context_row_id(dataset_id: str, analysis_time_ms: int) -> str:
+    if not isinstance(dataset_id, str) or not dataset_id.strip():
+        raise RuntimeError("Canonical market-context datasetId must be non-empty")
+    if isinstance(analysis_time_ms, bool) or not isinstance(analysis_time_ms, int):
+        raise RuntimeError("Canonical market-context analysisTimeMs must be an integer")
+    payload = f"{dataset_id}|{int(analysis_time_ms)}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _coverage_quality(valid_n: int, total_n: int) -> str:
+    if total_n <= 0 or valid_n <= 0:
+        return "UNAVAILABLE"
+    return "COMPLETE" if valid_n == total_n else "PARTIAL"
+
+
+def _scanner_counts(summary: Mapping[str, Any] | None) -> dict[str, Any]:
+    fields = ("activeSymbols", "volumeCandidateSymbols", "phase1PassedSymbols")
+    values: dict[str, int | None] = {}
+    missing = []
+    for field in fields:
+        raw = summary.get(field) if isinstance(summary, Mapping) else None
+        if raw is None:
+            values[field] = None
+            missing.append(field)
+            continue
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise RuntimeError(f"Malformed scanner count {field}={raw!r}")
+        if raw < 0:
+            raise RuntimeError(f"Scanner funnel invariant violated: {field}={raw}")
+        values[field] = raw
+    if missing:
+        return {
+            **values,
+            "candidateCrowdingRatePct": None,
+            "quality": "UNAVAILABLE",
+            "qualityReasons": [f"SCANNER_COUNT_UNAVAILABLE:{field}" for field in missing],
+        }
+    active = values["activeSymbols"]
+    volume = values["volumeCandidateSymbols"]
+    passed = values["phase1PassedSymbols"]
+    if not (0 <= passed <= volume <= active):
+        raise RuntimeError(
+            "Scanner funnel invariant violated: "
+            f"phase1PassedSymbols={passed}, volumeCandidateSymbols={volume}, "
+            f"activeSymbols={active}"
+        )
+    return {
+        **values,
+        "candidateCrowdingRatePct": _pct(passed, active),
+        "quality": "COMPLETE",
+        "qualityReasons": (
+            ["SCANNER_ACTIVE_UNIVERSE_EMPTY"] if active == 0 else []
+        ),
+    }
+
+
+def load_scanner_point_summaries(run_dir: Path) -> tuple[dict[int, dict[str, Any]], dict[str, Any]]:
+    timeline_path = Path(run_dir) / "timeline.jsonl"
+    handle_factory = None
+    logical_sha = None
+    try:
+        from artifact_catalog import (
+            artifact_exists as _artifact_exists,
+            logical_artifact_sha256 as _logical_artifact_sha256,
+            open_artifact_text as _open_artifact_text,
+        )
+    except ModuleNotFoundError as error:
+        if error.name != "zstandard":
+            raise
+        # M3 remains an external-runtime release gate. Canonical finalization
+        # invokes this stage before PHASE-0 sealing, so a plain timeline is
+        # sufficient for engineering/unit execution without pretending that
+        # compressed resolver validation passed.
+        if not timeline_path.exists():
+            return {}, {
+                "scannerTimelineLogicalSha256": None,
+                "scannerTimelinePointCount": 0,
+                "scannerTimelineAvailable": False,
+            }
+        handle_factory = lambda: timeline_path.open("rt", encoding="utf-8")
+        logical_sha = _sha256_file(timeline_path)
+    else:
+        if not _artifact_exists(timeline_path):
+            return {}, {
+                "scannerTimelineLogicalSha256": None,
+                "scannerTimelinePointCount": 0,
+                "scannerTimelineAvailable": False,
+            }
+        handle_factory = lambda: _open_artifact_text(timeline_path)
+        logical_sha = _logical_artifact_sha256(timeline_path)
+
+    summaries: dict[int, dict[str, Any]] = {}
+    with handle_factory() as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            effective = row.get("effectiveTimeUtc")
+            if effective is None:
+                raise RuntimeError("Scanner timeline row missing effectiveTimeUtc")
+            point = _timestamp_ms_from_iso(effective)
+            if point in summaries:
+                raise RuntimeError(
+                    f"Scanner timeline duplicate analysis timestamp: {point}"
+                )
+            summaries[point] = copy.deepcopy(row.get("summary") or {})
+    return summaries, {
+        "scannerTimelineLogicalSha256": logical_sha,
+        "scannerTimelinePointCount": len(summaries),
+        "scannerTimelineAvailable": True,
+    }
+
+
+def _validate_canonical_source_point_coverage(
+    source_run_metadata: Mapping[str, Any],
+    derived_points: Sequence[int],
+    scanner_point_summaries: Mapping[int, Mapping[str, Any]],
+    scanner_timeline_provenance: Mapping[str, Any],
+) -> int:
+    source_point_count = source_run_metadata.get("pointCount")
+    if (
+        isinstance(source_point_count, bool)
+        or not isinstance(source_point_count, int)
+        or source_point_count < 0
+    ):
+        raise RuntimeError("Canonical source run_metadata.pointCount is required")
+    dataset_id = source_run_metadata.get("datasetId")
+    if not isinstance(dataset_id, str) or not dataset_id.strip():
+        raise RuntimeError("Canonical source run datasetId is required")
+    derived_point_times = list(derived_points)
+    if len(set(derived_point_times)) != len(derived_point_times):
+        raise RuntimeError("Derived canonical analysis points contain duplicates")
+    if source_point_count != len(derived_point_times):
+        raise RuntimeError(
+            "Canonical source pointCount mismatch: "
+            f"run_metadata.pointCount={source_point_count}, "
+            f"derivedAnalysisPointCount={len(derived_point_times)}"
+        )
+    if not scanner_timeline_provenance.get("scannerTimelineAvailable"):
+        raise RuntimeError("Canonical market context requires scanner timeline")
+    scanner_point_count = scanner_timeline_provenance.get("scannerTimelinePointCount")
+    if scanner_point_count != source_point_count:
+        raise RuntimeError(
+            "Canonical scanner timeline pointCount mismatch: "
+            f"scanner={scanner_point_count}, source={source_point_count}"
+        )
+    derived_set = set(derived_point_times)
+    scanner_set = set(scanner_point_summaries)
+    if derived_set != scanner_set:
+        raise RuntimeError(
+            "Canonical scanner/context point mismatch: "
+            f"missing={sorted(derived_set - scanner_set)}, "
+            f"unexpected={sorted(scanner_set - derived_set)}"
+        )
+    unavailable_counts = []
+    for point in sorted(scanner_set):
+        counts = _scanner_counts(scanner_point_summaries.get(point))
+        if counts["quality"] != "COMPLETE":
+            unavailable_counts.append(point)
+    if unavailable_counts:
+        raise RuntimeError(
+            "Canonical completed run scanner counts unavailable at: "
+            f"{unavailable_counts}"
+        )
+    return source_point_count
+
+
+def _validate_canonical_context_output_coverage(
+    *, source_point_count: int, derived_points: Sequence[int],
+    scanner_point_summaries: Mapping[int, Mapping[str, Any]],
+    context_rows: Sequence[Mapping[str, Any]],
+) -> None:
+    context_times = [row.get("analysisTimeMs") for row in context_rows]
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in context_times):
+        raise RuntimeError("Canonical market-context output missing analysisTimeMs")
+    if len(context_times) != len(set(context_times)):
+        raise RuntimeError("Canonical market-context output has duplicate analysisTimeMs")
+    counts = (
+        source_point_count,
+        len(derived_points),
+        len(scanner_point_summaries),
+        len(context_rows),
+    )
+    if len(set(counts)) != 1:
+        raise RuntimeError(
+            "Canonical market-context row coverage mismatch: "
+            f"source={counts[0]}, derived={counts[1]}, scanner={counts[2]}, "
+            f"context={counts[3]}"
+        )
+    derived_set = set(derived_points)
+    scanner_set = set(scanner_point_summaries)
+    context_set = set(context_times)
+    if not (derived_set == scanner_set == context_set):
+        raise RuntimeError(
+            "Canonical market-context analysisTimeMs set mismatch: "
+            f"derivedOnly={sorted(derived_set - scanner_set - context_set)}, "
+            f"scannerOnly={sorted(scanner_set - derived_set)}, "
+            f"contextOnly={sorted(context_set - derived_set)}"
+        )
+
+
+def validate_canonical_market_context_rows(
+    rows: Sequence[Mapping[str, Any]], *, require_dataset_id: bool = True,
+) -> None:
+    seen: set[tuple[str | None, int]] = set()
+    for row in rows:
+        dataset_id = row.get("datasetId")
+        analysis_time_ms = row.get("analysisTimeMs")
+        cutoff = row.get("featureCutoffTimeMs")
+        if require_dataset_id and (
+            not isinstance(dataset_id, str) or not dataset_id.strip()
+        ):
+            raise RuntimeError("Canonical market-context row missing datasetId")
+        if isinstance(analysis_time_ms, bool) or not isinstance(analysis_time_ms, int):
+            raise RuntimeError("Canonical market-context row missing analysisTimeMs")
+        if cutoff != analysis_time_ms:
+            raise RuntimeError(
+                "Canonical market-context feature cutoff must equal analysisTimeMs"
+            )
+        identity = (dataset_id, analysis_time_ms)
+        if identity in seen:
+            raise RuntimeError(
+                "Duplicate canonical market-context identity: "
+                f"datasetId={dataset_id!r}, analysisTimeMs={analysis_time_ms}"
+            )
+        seen.add(identity)
+        if isinstance(dataset_id, str) and dataset_id.strip():
+            expected_id = market_context_row_id(dataset_id, analysis_time_ms)
+            row_id = row.get("marketContextRowId")
+            if not isinstance(row_id, str) or not row_id or row_id != expected_id:
+                raise RuntimeError("Canonical market-context row identity mismatch")
+        elif require_dataset_id:
+            raise RuntimeError("Canonical market-context row missing marketContextRowId")
+        counts = [
+            row.get("activeSymbols"), row.get("volumeCandidateSymbols"),
+            row.get("phase1PassedSymbols"),
+        ]
+        if all(isinstance(value, int) and not isinstance(value, bool) for value in counts):
+            active, volume, passed = counts
+            if not (0 <= passed <= volume <= active):
+                raise RuntimeError("Canonical scanner funnel invariant violated")
+        else:
+            scanner_quality = (row.get("qualityByFamily") or {}).get("scannerCounts")
+            if scanner_quality != "UNAVAILABLE" or row.get("candidateCrowdingRatePct") is not None:
+                raise RuntimeError(
+                    "Incomplete scanner counts require UNAVAILABLE quality and null crowding"
+                )
+
+
+def latest_market_context_at_or_before(
+    decision_time_ms: int, context_rows: Sequence[Mapping[str, Any]], *,
+    dataset_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Return the latest causal context row without future interpolation."""
+    decision_time_ms = int(decision_time_ms)
+    validate_canonical_market_context_rows(context_rows, require_dataset_id=True)
+    if dataset_id is not None and (
+        not isinstance(dataset_id, str) or not dataset_id.strip()
+    ):
+        raise RuntimeError("Explicit market-context dataset_id must be non-empty")
+    eligible: list[tuple[int, Mapping[str, Any]]] = []
+    available_dataset_ids = {
+        row["datasetId"] for row in context_rows
+    }
+    if dataset_id is None and len(available_dataset_ids) > 1:
+        raise RuntimeError(
+            "Mixed datasetId market-context pool requires explicit dataset_id"
+        )
+    for row in context_rows:
+        row_dataset_id = row["datasetId"]
+        if dataset_id is not None and row_dataset_id != dataset_id:
+            continue
+        source_time = row["analysisTimeMs"]
+        if source_time <= decision_time_ms:
+            eligible.append((source_time, row))
+    if not eligible:
+        return None
+    source_time, source = max(eligible, key=lambda item: item[0])
+    result = copy.deepcopy(dict(source))
+    result["marketContextSourceAnalysisTimeMs"] = source_time
+    result["marketContextAgeMinutes"] = (decision_time_ms - source_time) / 60_000.0
+    return result
+
+
 class BinanceReader:
     def __init__(self, timeout: float = 20.0, retries: int = 4):
         self.timeout = timeout
         self.retries = retries
         self._local = threading.local()
+        self._observability_lock = threading.Lock()
+        self._market_context_request_count = 0
+        self._cache_hit_count = 0
+        self._cache_miss_count = 0
+        self._request_breakdown = {
+            "futuresKline": 0, "openInterest": 0, "spotKline": 0,
+            "exchangeInfo": 0, "other": 0,
+        }
+        self._cache_breakdown = {}
+
+    def _request_family(self, path: str, base_url: str) -> str:
+        if path.endswith("/exchangeInfo"):
+            return "exchangeInfo"
+        if path == "/futures/data/openInterestHist":
+            return "openInterest"
+        if path == "/fapi/v1/klines":
+            return "futuresKline"
+        if path == "/api/v3/klines" or base_url == SPOT_BASE_URL:
+            return "spotKline"
+        return "other"
+
+    def _record_request(self, path: str, base_url: str) -> None:
+        family = self._request_family(path, base_url)
+        with self._observability_lock:
+            self._market_context_request_count += 1
+            self._request_breakdown[family] = self._request_breakdown.get(family, 0) + 1
+
+    def record_cache_lookup(self, kind: str, *, hit: bool) -> None:
+        with self._observability_lock:
+            if hit:
+                self._cache_hit_count += 1
+            else:
+                self._cache_miss_count += 1
+            bucket = self._cache_breakdown.setdefault(str(kind), {"hit": 0, "miss": 0})
+            bucket["hit" if hit else "miss"] += 1
+
+    def observability_snapshot(self) -> dict[str, Any]:
+        with self._observability_lock:
+            return {
+                "marketContextRequestCount": self._market_context_request_count,
+                "cacheHitCount": self._cache_hit_count,
+                "cacheMissCount": self._cache_miss_count,
+                "requestBreakdown": copy.deepcopy(self._request_breakdown),
+                "cacheBreakdown": copy.deepcopy(self._cache_breakdown),
+            }
 
     def _session(self) -> requests.Session:
         session = getattr(self._local, "session", None)
@@ -135,6 +484,7 @@ class BinanceReader:
         last_error: Exception | None = None
         for attempt in range(self.retries):
             try:
+                self._record_request(path, base_url)
                 response = self._session().get(
                     base_url + path, params=params or {}, timeout=self.timeout
                 )
@@ -167,10 +517,24 @@ def load_baseline_candidates(
     path = lifecycle_path or (
         run_dir / "candidate_variants" / "PRICE_1H_MIN_1_5" / "lifecycle_history.json"
     )
+    payload_store = _run_payload_store(run_dir)
     payload = json.loads(path.read_text(encoding="utf-8"))
+    if payload_store is not None:
+        payload_store.validate_references(payload)
     records = []
     for signal in payload.get("signals", []):
-        snapshot = signal.get("initialSnapshot") or {}
+        if payload_store is not None and is_normalized_lifecycle_record(signal):
+            validate_normalized_lifecycle_record(
+                signal, payload_store=payload_store, resolve_core=False
+            )
+            snapshot = copy.deepcopy(signal[INITIAL_SNAPSHOT_OVERLAY_FIELD])
+        else:
+            snapshot = signal.get("initialSnapshot") or {}
+        if (
+            payload_store is not None
+            and not is_normalized_lifecycle_record(signal)
+        ):
+            snapshot = payload_store.hydrate_copy(snapshot)
         excursion = (signal.get("excursions") or {}).get("4h") or {}
         mfe = _finite(excursion.get("mfePct")) if excursion.get("status") == "EVALUATED" else None
         record = {
@@ -200,6 +564,27 @@ def load_baseline_candidates(
                 record[field] = snapshot.get(field)
         records.append(record)
     return records
+
+
+def _run_payload_store(run_dir: Path):
+    metadata_path = run_dir / "run_metadata.json"
+    if not metadata_path.exists():
+        return None
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    contract = metadata.get("artifactStorage") if isinstance(metadata, Mapping) else None
+    if contract is None:
+        return None
+    validate_artifact_storage_contract(contract)
+    return ResearchPayloadStore(run_dir, create=False)
+
+
+def _load_storage_aware_run_json(run_dir: Path, path: Path, *, hydrate=True):
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    store = _run_payload_store(run_dir)
+    if store is None:
+        return payload
+    store.validate_references(payload)
+    return store.hydrate_copy(payload) if hydrate else payload
 
 
 def momentum_features_from_observation_window(
@@ -546,6 +931,8 @@ def fetch_symbol_history(
         start_ms=start_ms, end_ms=end_ms, include_oi=fetch_oi,
     )
     cached = _load_compatible_cache(cache_path, contract)
+    if hasattr(reader, "record_cache_lookup"):
+        reader.record_cache_lookup("futures", hit=cached is not None)
     if cached is not None:
         return symbol, cached.get("klines", []), cached.get("oi", []), None
     warmup_start = int(contract["warmupStartMs"])
@@ -576,6 +963,8 @@ def fetch_aux_history(
         start_ms=start_ms, end_ms=end_ms,
     )
     cached = _load_compatible_cache(cache_path, contract)
+    if hasattr(reader, "record_cache_lookup"):
+        reader.record_cache_lookup(kind, hit=cached is not None)
     if cached is not None:
         records = cached.get("records", [])
         return (
@@ -946,86 +1335,221 @@ def build_market_panel(
 
 def _summary_for_universe(rows: list[dict[str, Any]], *, liquid: bool) -> dict[str, Any]:
     eligible = [row for row in rows if row["liquidUniverseEligible"]] if liquid else rows
-    r15 = [_finite(row.get("return15mPct")) for row in eligible]
-    r60 = [_finite(row.get("return1hPct")) for row in eligible]
-    valid15 = [value for value in r15 if value is not None]
-    valid60 = [value for value in r60 if value is not None]
-    result = {
-        "symbolCount": len(eligible),
+    valid15 = [
+        value for row in eligible
+        if (value := _finite(row.get("return15mPct"))) is not None
+    ]
+    valid60 = [
+        value for row in eligible
+        if (value := _finite(row.get("return1hPct"))) is not None
+    ]
+    valid_rvol = [
+        value for row in eligible
+        if (value := _finite(row.get("rvol15m"))) is not None
+    ]
+    valid_oi = [
+        value for row in eligible
+        if (value := _finite(row.get("oiChange1hPct"))) is not None
+    ]
+    total = len(eligible)
+    return {
+        "symbolCount": total,
         "price15mValidN": len(valid15),
         "price1hValidN": len(valid60),
+        "rvol15mValidN": len(valid_rvol),
+        "oiChange1hValidN": len(valid_oi),
+        "price15mCoveragePct": _pct(len(valid15), total),
+        "price1hCoveragePct": _pct(len(valid60), total),
+        "rvol15mCoveragePct": _pct(len(valid_rvol), total),
+        "oiChange1hCoveragePct": _pct(len(valid_oi), total),
         "pctPositive15m": _pct(sum(value > 0 for value in valid15), len(valid15)),
         "pctPositive1h": _pct(sum(value > 0 for value in valid60), len(valid60)),
         "pctAbove1Pct1h": _pct(sum(value > 1 for value in valid60), len(valid60)),
+        "medianReturn15m": _median(valid15),
         "medianReturn1h": _median(valid60),
+        "medianRvol15m": _median(valid_rvol),
+        "medianOiChange1h": _median(valid_oi),
+        "return1hIQR": _iqr(valid60),
+        "rvol15mIQR": _iqr(valid_rvol),
+        "oiChange1hIQR": _iqr(valid_oi),
     }
-    if not liquid:
-        result.update({"medianReturn15m": _median(valid15), "return1hIQR": _iqr(valid60)})
-    else:
-        result.update({
-            "medianRvol15m": _median(_finite(row.get("rvol15m")) for row in eligible),
-            "medianOiChange1h": _median(_finite(row.get("oiChange1hPct")) for row in eligible),
-        })
-    return result
 
 
-def build_market_context_summary(panel: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _benchmark_context(
+    row: Mapping[str, Any] | None, *, benchmark_name: str,
+) -> dict[str, Any]:
+    source = row or {}
+    values = {
+        "return15m": source.get("return15mPct"),
+        "return30m": source.get("return30mPct"),
+        "return1h": source.get("return1hPct"),
+        "return15mPct": source.get("return15mPct"),
+        "return30mPct": source.get("return30mPct"),
+        "return1hPct": source.get("return1hPct"),
+        "rvol15m": source.get("rvol15m"),
+        "latestClosed15mCloseTimeMs": source.get("latestClosed15mCloseTimeMs"),
+    }
+    valid = sum(
+        _finite(values[field]) is not None
+        for field in ("return15mPct", "return1hPct", "rvol15m")
+    )
+    quality = (
+        "UNAVAILABLE" if not source or valid == 0
+        else "COMPLETE" if valid == 3 and values["latestClosed15mCloseTimeMs"] is not None
+        else "PARTIAL"
+    )
+    values["quality"] = quality
+    values["qualityReasons"] = (
+        [] if quality == "COMPLETE"
+        else [f"{benchmark_name}_CONTEXT_{quality}"]
+    )
+    return values
+
+
+def _validate_panel_causality(point: int, rows: Sequence[Mapping[str, Any]]) -> None:
+    for source in rows:
+        cutoff = source.get("featureCutoffTimeMs")
+        if isinstance(cutoff, int) and cutoff > point:
+            raise RuntimeError(
+                f"Market panel future feature cutoff: {source.get('symbol')} {cutoff}>{point}"
+            )
+        close_time = source.get("latestClosed15mCloseTimeMs")
+        if isinstance(close_time, int) and close_time >= point:
+            raise RuntimeError(
+                f"Market panel non-closed/future candle: {source.get('symbol')} {close_time}>={point}"
+            )
+        oi_time = source.get("openInterestTimestampMs")
+        if isinstance(oi_time, int) and oi_time > point:
+            raise RuntimeError(
+                f"Market panel future OI: {source.get('symbol')} {oi_time}>{point}"
+            )
+
+
+def build_market_context_summary(
+    panel: list[dict[str, Any]], *, dataset_id: str | None = None,
+    scanner_point_summaries: Mapping[int, Mapping[str, Any]] | None = None,
+    analysis_points: Sequence[int] | None = None,
+) -> list[dict[str, Any]]:
     grouped: dict[int, list[dict[str, Any]]] = {}
-    for row in panel:
-        grouped.setdefault(int(row["effectiveTimeMs"]), []).append(row)
-    summaries = []
+    if analysis_points is not None:
+        for point in analysis_points:
+            if isinstance(point, bool) or not isinstance(point, int):
+                raise RuntimeError("Canonical market-context analysis point must be int")
+            grouped.setdefault(point, [])
+    for source_row in panel:
+        grouped.setdefault(int(source_row["effectiveTimeMs"]), []).append(source_row)
+    summaries: list[dict[str, Any]] = []
     symbol_sets: dict[int, set[str]] = {}
     returns_by_time: dict[int, dict[str, float]] = {}
+    identities: set[tuple[str | None, int]] = set()
+    scanner_point_summaries = scanner_point_summaries or {}
+
     for point in sorted(grouped):
         rows = grouped[point]
+        _validate_panel_causality(point, rows)
         by_symbol = {row["symbol"]: row for row in rows}
+        if len(by_symbol) != len(rows):
+            raise RuntimeError(f"Duplicate symbol in market panel at {point}")
         active = _summary_for_universe(rows, liquid=False)
         liquid = _summary_for_universe(rows, liquid=True)
         symbol_sets[point] = set(by_symbol)
         returns_by_time[point] = {
-            symbol: value for symbol, row in by_symbol.items()
-            if (value := _finite(row.get("return1hPct"))) is not None
+            symbol: value for symbol, source_row in by_symbol.items()
+            if (value := _finite(source_row.get("return1hPct"))) is not None
         }
-        btc, eth = by_symbol.get("BTCUSDT", {}), by_symbol.get("ETHUSDT", {})
-        summaries.append({
-            "effectiveTimeMs": point, "effectiveTimeUtc": _iso_ms(point),
-            "btc": {
-                "return15m": btc.get("return15mPct"),
-                "return30m": btc.get("return30mPct"),
-                "return1h": btc.get("return1hPct"),
-                "return15mPct": btc.get("return15mPct"),
-                "return30mPct": btc.get("return30mPct"),
-                "return1hPct": btc.get("return1hPct"),
-            },
-            "eth": {
-                "return15m": eth.get("return15mPct"),
-                "return30m": eth.get("return30mPct"),
-                "return1h": eth.get("return1hPct"),
-                "return15mPct": eth.get("return15mPct"),
-                "return30mPct": eth.get("return30mPct"),
-                "return1hPct": eth.get("return1hPct"),
-            },
-            "activeUniverse": active, "liquidUniverse": liquid,
-        })
-    by_time = {row["effectiveTimeMs"]: row for row in summaries}
+        btc = _benchmark_context(by_symbol.get("BTCUSDT"), benchmark_name="BTC")
+        eth = _benchmark_context(by_symbol.get("ETHUSDT"), benchmark_name="ETH")
+        for benchmark, name in ((btc, "BTC"), (eth, "ETH")):
+            close_time = benchmark.get("latestClosed15mCloseTimeMs")
+            if isinstance(close_time, int) and close_time >= point:
+                raise RuntimeError(f"{name} source candle violates causal cutoff at {point}")
+
+        counts = _scanner_counts(scanner_point_summaries.get(point))
+        quality_by_family = {
+            "scannerCounts": counts["quality"],
+            "btc": btc["quality"],
+            "eth": eth["quality"],
+            "activeUniversePrice": _coverage_quality(active["price1hValidN"], active["symbolCount"]),
+            "activeUniverseRvol": _coverage_quality(active["rvol15mValidN"], active["symbolCount"]),
+            "activeUniverseOi": _coverage_quality(active["oiChange1hValidN"], active["symbolCount"]),
+            "liquidUniversePrice": _coverage_quality(liquid["price1hValidN"], liquid["symbolCount"]),
+            "liquidUniverseRvol": _coverage_quality(liquid["rvol15mValidN"], liquid["symbolCount"]),
+            "liquidUniverseOi": _coverage_quality(liquid["oiChange1hValidN"], liquid["symbolCount"]),
+        }
+        reasons = [
+            *counts["qualityReasons"],
+            *btc["qualityReasons"],
+            *eth["qualityReasons"],
+        ]
+        active_symbols = counts["activeSymbols"]
+        volume_symbols = counts["volumeCandidateSymbols"]
+        if active_symbols is not None and active_symbols != active["symbolCount"]:
+            reasons.append("ACTIVE_UNIVERSE_COUNT_MISMATCH")
+        if volume_symbols is not None and volume_symbols != liquid["symbolCount"]:
+            reasons.append("LIQUID_UNIVERSE_SCANNER_VOLUME_COUNT_MISMATCH")
+        identity = (dataset_id, point)
+        if identity in identities:
+            raise RuntimeError(
+                f"Duplicate market-context identity datasetId={dataset_id!r} analysisTimeMs={point}"
+            )
+        identities.add(identity)
+        row = {
+            "schemaVersion": CANONICAL_MARKET_CONTEXT_SCHEMA_VERSION,
+            "engineVersion": CANONICAL_MARKET_CONTEXT_ENGINE_VERSION,
+            "datasetId": dataset_id,
+            "marketContextRowId": (
+                market_context_row_id(dataset_id, point) if dataset_id is not None else None
+            ),
+            "analysisTimeMs": point,
+            "featureCutoffTimeMs": point,
+            "effectiveTimeMs": point,
+            "effectiveTimeUtc": _iso_ms(point),
+            "activeSymbols": counts["activeSymbols"],
+            "volumeCandidateSymbols": counts["volumeCandidateSymbols"],
+            "phase1PassedSymbols": counts["phase1PassedSymbols"],
+            "candidateCrowdingRatePct": counts["candidateCrowdingRatePct"],
+            "scannerSummarySourceAnalysisTimeMs": (
+                point if counts["quality"] == "COMPLETE" else None
+            ),
+            "btc": btc,
+            "eth": eth,
+            "activeUniverse": active,
+            "liquidUniverse": liquid,
+            "qualityByFamily": quality_by_family,
+            "qualityReasons": reasons,
+            "missingFeatures": [],
+        }
+        summaries.append(row)
+
+    by_time = {row["analysisTimeMs"]: row for row in summaries}
     for row in summaries:
-        point = row["effectiveTimeMs"]
-        prior_point = point - 2 * FIFTEEN_MINUTES_MS
-        prior = by_time.get(prior_point)
+        point = row["analysisTimeMs"]
+        prior15 = by_time.get(point - FIFTEEN_MINUTES_MS)
+        prior30 = by_time.get(point - 2 * FIFTEEN_MINUTES_MS)
         current_breadth = row["activeUniverse"]["pctPositive1h"]
-        prior_breadth = prior["activeUniverse"]["pctPositive1h"] if prior else None
         current_above = row["activeUniverse"]["pctAbove1Pct1h"]
-        prior_above = prior["activeUniverse"]["pctAbove1Pct1h"] if prior else None
-        row["breadthPositive1hDelta30m"] = (
-            current_breadth - prior_breadth
-            if current_breadth is not None and prior_breadth is not None else None
+        for minutes, prior in ((15, prior15), (30, prior30)):
+            prior_breadth = prior["activeUniverse"]["pctPositive1h"] if prior else None
+            prior_above = prior["activeUniverse"]["pctAbove1Pct1h"] if prior else None
+            row[f"breadthPositive1hDelta{minutes}m"] = (
+                current_breadth - prior_breadth
+                if current_breadth is not None and prior_breadth is not None else None
+            )
+            row[f"breadthAbove1PctDelta{minutes}m"] = (
+                current_above - prior_above
+                if current_above is not None and prior_above is not None else None
+            )
+        current_rvol = row["liquidUniverse"]["medianRvol15m"]
+        prior_rvol = prior30["liquidUniverse"]["medianRvol15m"] if prior30 else None
+        row["marketMedianRvol15mDelta30m"] = (
+            current_rvol - prior_rvol
+            if current_rvol is not None and prior_rvol is not None else None
         )
-        row["breadthAbove1PctDelta30m"] = (
-            current_above - prior_above
-            if current_above is not None and prior_above is not None else None
-        )
+
+        prior_point = point - 2 * FIFTEEN_MINUTES_MS
         common = symbol_sets.get(point, set()) & symbol_sets.get(prior_point, set())
-        current_returns, prior_returns = returns_by_time.get(point, {}), returns_by_time.get(prior_point, {})
+        current_returns = returns_by_time.get(point, {})
+        prior_returns = returns_by_time.get(prior_point, {})
         common = {symbol for symbol in common if symbol in current_returns and symbol in prior_returns}
         row["breadthCommonUniverseN"] = len(common)
         row["breadthPositive1hDelta30mCommonUniverse"] = (
@@ -1033,6 +1557,44 @@ def build_market_context_summary(panel: list[dict[str, Any]]) -> list[dict[str, 
             - _pct(sum(prior_returns[symbol] > 0 for symbol in common), len(common))
             if common else None
         )
+        breadth_values = (
+            row["breadthPositive1hDelta15m"], row["breadthPositive1hDelta30m"],
+            row["breadthAbove1PctDelta15m"], row["breadthAbove1PctDelta30m"],
+        )
+        row["qualityByFamily"]["breadthAcceleration"] = (
+            "COMPLETE" if all(value is not None for value in breadth_values)
+            else "UNAVAILABLE" if all(value is None for value in breadth_values)
+            else "PARTIAL"
+        )
+        row["qualityByFamily"]["marketMedianRvolAcceleration"] = (
+            "COMPLETE" if row["marketMedianRvol15mDelta30m"] is not None
+            else "UNAVAILABLE"
+        )
+        required_scalar_fields = (
+            "candidateCrowdingRatePct", "breadthPositive1hDelta15m",
+            "breadthPositive1hDelta30m", "breadthAbove1PctDelta15m",
+            "breadthAbove1PctDelta30m", "marketMedianRvol15mDelta30m",
+        )
+        row["missingFeatures"] = [
+            field for field in required_scalar_fields if row.get(field) is None
+        ]
+        required_quality_families = (
+            "scannerCounts", "btc", "eth",
+            "activeUniversePrice", "activeUniverseRvol", "activeUniverseOi",
+            "liquidUniversePrice", "liquidUniverseRvol", "liquidUniverseOi",
+            "breadthAcceleration", "marketMedianRvolAcceleration",
+        )
+        row["dataQuality"] = (
+            "COMPLETE"
+            if all(
+                row["qualityByFamily"].get(family) == "COMPLETE"
+                for family in required_quality_families
+            ) and not row["qualityReasons"]
+            else "PARTIAL"
+        )
+    validate_canonical_market_context_rows(
+        summaries, require_dataset_id=dataset_id is not None
+    )
     return summaries
 
 
@@ -1407,9 +1969,20 @@ def build_pre_entry_context(row: dict[str, Any]) -> dict[str, Any]:
 
 def enrich_lifecycle_pre_entry_context(
     lifecycle_payload: dict[str, Any], candidates: list[dict[str, Any]],
+    *, payload_store=None,
 ) -> tuple[dict[str, Any], int]:
     """Return an additive lifecycle copy with H1-H3 bound to initialSnapshot."""
-    enriched = json.loads(json.dumps(lifecycle_payload, ensure_ascii=False))
+    if payload_store is None:
+        enriched = json.loads(json.dumps(lifecycle_payload, ensure_ascii=False))
+    else:
+        enriched = {
+            key: copy.deepcopy(value)
+            for key, value in lifecycle_payload.items() if key != "signals"
+        }
+        enriched["signals"] = [
+            copy.deepcopy(signal)
+            for signal in lifecycle_payload.get("signals", [])
+        ]
     by_signal_id = {
         row.get("variantLifecycleId"): row
         for row in candidates if row.get("variantLifecycleId")
@@ -1422,7 +1995,41 @@ def enrich_lifecycle_pre_entry_context(
         context = candidate.get("preEntryContext")
         if not isinstance(context, dict):
             continue
-        snapshot = signal.setdefault("initialSnapshot", {})
+        if payload_store is not None and is_normalized_lifecycle_record(signal):
+            validate_normalized_lifecycle_record(
+                signal, payload_store=payload_store, resolve_core=False
+            )
+            overlay = signal[INITIAL_SNAPSHOT_OVERLAY_FIELD]
+            additions = {
+                "preEntryContext": copy.deepcopy(context),
+                **copy.deepcopy(context),
+                "genesisShadow": {
+                    field: candidate.get(field) for field in GENESIS_SHADOW_FIELDS
+                },
+                "freshStructuralRecoveryShadow": {
+                    field: candidate.get(field)
+                    for field in FRESH_RECOVERY_SHADOW_FIELDS
+                },
+            }
+            unknown = set(additions).difference(PRE_ENTRY_OVERLAY_FIELDS)
+            if unknown:
+                raise ValueError(
+                    "PRE_ENTRY overlay izinli olmayan alan içeriyor: "
+                    + ", ".join(sorted(unknown))
+                )
+            refs_before = copy.deepcopy(signal["initialSnapshotPayloadRefs"])
+            overlay.update(additions)
+            if signal["initialSnapshotPayloadRefs"] != refs_before:
+                raise RuntimeError("PRE_ENTRY enrichment payload ref değiştirdi.")
+            validate_normalized_lifecycle_record(
+                signal, payload_store=payload_store, resolve_core=False
+            )
+            bound += 1
+            continue
+        snapshot = signal.get("initialSnapshot") or {}
+        if payload_store is not None:
+            snapshot = payload_store.hydrate_copy(snapshot)
+        signal["initialSnapshot"] = snapshot
         snapshot["preEntryContext"] = context
         snapshot.update(context)
         snapshot["genesisShadow"] = {
@@ -1431,6 +2038,8 @@ def enrich_lifecycle_pre_entry_context(
         snapshot["freshStructuralRecoveryShadow"] = {
             field: candidate.get(field) for field in FRESH_RECOVERY_SHADOW_FIELDS
         }
+        if payload_store is not None:
+            signal["initialSnapshot"] = payload_store.compact_copy(snapshot)
         bound += 1
     return enriched, bound
 
@@ -1831,7 +2440,48 @@ def _write_json(path: Path, payload: Any) -> None:
 def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     with _atomic_text_file(path) as handle:
         for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+            handle.write(json.dumps(
+                row, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ) + "\n")
+
+
+def _write_market_panel_refs(path: Path, rows, payload_store) -> None:
+    """Persist one compressed content-addressed panel chunk per effective time."""
+
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["effectiveTimeMs"]), []).append(row)
+    index_rows = []
+    for effective_time_ms in sorted(grouped):
+        chunk = sorted(grouped[effective_time_ms], key=lambda item: item["symbol"])
+        index_rows.append({
+            "marketPanelStorageSchemaVersion": "2.0",
+            "effectiveTimeMs": effective_time_ms,
+            "effectiveTimeUtc": chunk[0]["effectiveTimeUtc"],
+            "rowCount": len(chunk),
+            "marketPanelChunkRef": payload_store.put(
+                "preEntryMarketPanelChunk", chunk
+            ),
+        })
+    _write_jsonl(path, index_rows)
+
+
+def iter_market_panel_rows(path: Path, payload_store):
+    """Yield logical panel rows without hydrating more than one point chunk."""
+
+    for index in (
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ):
+        if index.get("marketPanelStorageSchemaVersion") != "2.0":
+            raise RuntimeError("Market panel storage schema uyuşmuyor.")
+        ref = index.get("marketPanelChunkRef")
+        if not is_payload_ref(ref, payload_kind="preEntryMarketPanelChunk"):
+            raise RuntimeError("Market panel chunk ref contract bozuk.")
+        rows = payload_store.resolve(ref)
+        if not isinstance(rows, list) or len(rows) != index.get("rowCount"):
+            raise RuntimeError("Market panel chunk rowCount uyuşmuyor.")
+        yield from rows
 
 
 def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -1900,6 +2550,9 @@ def build_data_quality_report(
     auxiliary_failure_count = sum(
         len(values) for values in (manifest.get("auxiliaryFailures") or {}).values()
     )
+    context_partial_count = sum(
+        row.get("dataQuality") != "COMPLETE" for row in context
+    )
     return {
         "analysisVersion": ANALYSIS_VERSION,
         "status": (
@@ -1908,11 +2561,13 @@ def build_data_quality_report(
             and not auxiliary_failure_count
             and not price_partial_count
             and not liquid_partial_count
+            and not context_partial_count
             else "PARTIAL"
         ),
         "panelRowCount": len(panel),
         "contextRowCount": len(context),
         "candidateRowCount": len(candidates),
+        "contextPartialRowCount": context_partial_count,
         "pricePartialRowCount": price_partial_count,
         "liquidPartialRowCount": liquid_partial_count,
         "activePanelCoverage": coverage(panel, (
@@ -1928,9 +2583,27 @@ def build_data_quality_report(
             "oiChange30mPct", "oiChange1hPct", "spotRvol15m",
         )),
         "contextCoverage": coverage(context, (
-            "breadthPositive1hDelta30m", "breadthAbove1PctDelta30m",
+            "candidateCrowdingRatePct",
+            "breadthPositive1hDelta15m", "breadthPositive1hDelta30m",
+            "breadthAbove1PctDelta15m", "breadthAbove1PctDelta30m",
             "breadthPositive1hDelta30mCommonUniverse",
+            "marketMedianRvol15mDelta30m",
         )),
+        "marketContextBuildObservability": {
+            "marketContextRequestCount": manifest.get("marketContextRequestCount"),
+            "cacheHitCount": manifest.get("cacheHitCount"),
+            "cacheMissCount": manifest.get("cacheMissCount"),
+            "requestBreakdown": copy.deepcopy(manifest.get("requestBreakdown") or {}),
+            "cacheBreakdown": copy.deepcopy(manifest.get("cacheBreakdown") or {}),
+        },
+        "scannerCountsCompleteRowCount": sum(
+            (row.get("qualityByFamily") or {}).get("scannerCounts") == "COMPLETE"
+            for row in context
+        ),
+        "scannerCountsUnavailableRowCount": sum(
+            (row.get("qualityByFamily") or {}).get("scannerCounts") == "UNAVAILABLE"
+            for row in context
+        ),
         "candidateCoverage": coverage(candidates, (
             "priceChange1hPercentile", "rvolPercentile", "oiChange1hPercentile",
             "return1hRank", "rvolRank", "oiRank", "excessReturn1h",
@@ -1958,7 +2631,8 @@ def build_data_quality_report(
 
 def run_analysis(
     run_dir: Path, workers: int = 6, registry_path: Path | None = None,
-    shared_cache_dir: Path | None = None,
+    shared_cache_dir: Path | None = None, *,
+    enable_pre_entry_binding: bool = False,
 ) -> dict[str, Any]:
     run_dir = run_dir.resolve()
     output_dir = run_dir / "research_market_context"
@@ -1969,6 +2643,8 @@ def run_analysis(
     output_dir.mkdir(parents=True, exist_ok=True)
     _write_json(output_dir / "manifest.json", {
         "analysisVersion": ANALYSIS_VERSION,
+        "canonicalMarketContextSchemaVersion": CANONICAL_MARKET_CONTEXT_SCHEMA_VERSION,
+        "canonicalMarketContextEngineVersion": CANONICAL_MARKET_CONTEXT_ENGINE_VERSION,
         "status": "RUNNING",
         "sourceRunDir": str(run_dir),
         "startedAtUtc": datetime.now(timezone.utc).isoformat(),
@@ -1978,6 +2654,15 @@ def run_analysis(
         (run_dir / "run_metadata.json").read_text(encoding="utf-8")
     )
     points = list(range(start_ms, end_ms + 1, step_ms))
+    scanner_point_summaries, scanner_timeline_provenance = (
+        load_scanner_point_summaries(run_dir)
+    )
+    source_point_count = _validate_canonical_source_point_coverage(
+        source_run_metadata,
+        points,
+        scanner_point_summaries,
+        scanner_timeline_provenance,
+    )
     reader = BinanceReader()
     exchange_info = reader.get("/fapi/v1/exchangeInfo")
     registry_file = registry_path.resolve() if registry_path else output_dir / "historical_universe_registry.json"
@@ -2071,24 +2756,60 @@ def run_analysis(
     )
     panel = [row for row in feature_panel if row["effectiveTimeMs"] >= start_ms]
     context_summary = [
-        row for row in build_market_context_summary(feature_panel)
+        row for row in build_market_context_summary(
+            feature_panel,
+            dataset_id=source_run_metadata.get("datasetId"),
+            scanner_point_summaries=scanner_point_summaries,
+            analysis_points=feature_points,
+        )
         if row["effectiveTimeMs"] >= start_ms
     ]
-    timeline = [
-        row for row in build_market_timeline(histories, feature_points, contracts)
-        if row["effectiveTimeMs"] >= start_ms
-    ]
+    validate_canonical_market_context_rows(
+        context_summary, require_dataset_id=True
+    )
+    _validate_canonical_context_output_coverage(
+        source_point_count=source_point_count,
+        derived_points=points,
+        scanner_point_summaries=scanner_point_summaries,
+        context_rows=context_summary,
+    )
+    payload_store = _run_payload_store(run_dir)
     lifecycle_source = run_dir / "lifecycle_history.json"
-    candidates = enrich_candidates(
-        load_baseline_candidates(run_dir, lifecycle_source), timeline, feature_panel
+    candidates: list[dict[str, Any]] = []
+    enriched_lifecycle: dict[str, Any] | None = None
+    bound_lifecycle_count = 0
+    summary: dict[str, Any] = {
+        "status": "NOT_APPLICABLE",
+        "reason": "PRE_ENTRY_BINDING_ROLE_GATED",
+    }
+    if enable_pre_entry_binding:
+        timeline = [
+            row for row in build_market_timeline(histories, feature_points, contracts)
+            if row["effectiveTimeMs"] >= start_ms
+        ]
+        candidates = enrich_candidates(
+            load_baseline_candidates(run_dir, lifecycle_source), timeline, feature_panel
+        )
+        lifecycle_payload = _load_storage_aware_run_json(
+            run_dir, lifecycle_source, hydrate=False
+        )
+        enriched_lifecycle, bound_lifecycle_count = enrich_lifecycle_pre_entry_context(
+            lifecycle_payload, candidates, payload_store=payload_store
+        )
+        summary = build_hypothesis_summary(candidates)
+    build_observability = (
+        reader.observability_snapshot()
+        if hasattr(reader, "observability_snapshot")
+        else {
+            "marketContextRequestCount": len(getattr(reader, "calls", [])),
+            "cacheHitCount": 0, "cacheMissCount": 0,
+            "requestBreakdown": {}, "cacheBreakdown": {},
+        }
     )
-    lifecycle_payload = json.loads(lifecycle_source.read_text(encoding="utf-8"))
-    enriched_lifecycle, bound_lifecycle_count = enrich_lifecycle_pre_entry_context(
-        lifecycle_payload, candidates
-    )
-    summary = build_hypothesis_summary(candidates)
     manifest = {
         "analysisVersion": ANALYSIS_VERSION,
+        "canonicalMarketContextSchemaVersion": CANONICAL_MARKET_CONTEXT_SCHEMA_VERSION,
+        "canonicalMarketContextEngineVersion": CANONICAL_MARKET_CONTEXT_ENGINE_VERSION,
         "status": "RUNNING",
         "sourceRunDir": str(run_dir),
         "datasetId": source_run_metadata.get("datasetId"),
@@ -2098,17 +2819,28 @@ def run_analysis(
         "codeSourceHash": source_run_metadata.get("codeSourceHash"),
         "configHash": source_run_metadata.get("configHash"),
         "featureContractVersion": source_run_metadata.get("featureContractVersion"),
-        "preEntryContextVersion": "1.1",
+        "preEntryContextVersion": "1.1" if enable_pre_entry_binding else None,
         "fromUtc": _iso_ms(start_ms),
         "toUtc": _iso_ms(end_ms),
         "stepMinutes": 15,
-        "pointCount": len(points),
-        "candidateSource": str(lifecycle_source),
-        "candidateCount": len(candidates),
-        "baselineMomentumEventCount": len(candidates),
+        "pointCount": source_point_count,
+        "sourceRunPointCount": source_point_count,
+        "derivedAnalysisPointCount": len(points),
+        "contextRowCount": len(context_summary),
+        **scanner_timeline_provenance,
+        **build_observability,
+        "preEntryBindingEnabled": bool(enable_pre_entry_binding),
+        "candidateSource": str(lifecycle_source) if enable_pre_entry_binding else None,
+        "candidateCount": len(candidates) if enable_pre_entry_binding else None,
+        "baselineMomentumEventCount": len(candidates) if enable_pre_entry_binding else None,
         "preEntryContextBoundLifecycleCount": bound_lifecycle_count,
-        **genesis_manifest_fields(candidates),
-        **fresh_recovery_manifest_fields(candidates),
+        **(
+            {
+                **genesis_manifest_fields(candidates),
+                **fresh_recovery_manifest_fields(candidates),
+            }
+            if enable_pre_entry_binding else {}
+        ),
         "cacheSchemaVersion": CACHE_SCHEMA_VERSION,
         "cacheRoot": str(cache_dir),
         "cacheSharingPolicy": (
@@ -2132,7 +2864,23 @@ def run_analysis(
         "universePolicy": "Historical registry filtered point-in-time by onboardDate/deliveryDate; GAIBUSDT excluded",
         "survivorshipPolicy": "Registry records absent from today's exchangeInfo are retained; completeness still depends on prior registry capture/import",
         "timePolicy": "Exact contiguous closed-candle windows ending at point-1ms and exact OI samples at point; stale values are never carried forward",
+        "canonicalMarketContextArtifact": "research_market_context/market_context_summary.jsonl",
+        "activeSymbolsDefinition": "authoritative scanner timeline.summary.activeSymbols at analysisTimeMs",
+        "phase1PassedSymbolsDefinition": "authoritative scanner timeline.summary.phase1PassedSymbols after analyze_symbol_phase_1 status CONTINUE; unrelated to Universal5m engineering phase",
+        "candidateCrowdingRateDefinition": "100 * phase1PassedSymbols / activeSymbols; null when scanner funnel counts are unavailable or activeSymbols is zero",
+        "rowIdentityDefinition": "SHA256(datasetId + '|' + analysisTimeMs)",
+        "sourceTimestampPolicy": "Every market-context feature source timestamp must be <= featureCutoffTimeMs; closed 15m candle closeTime must be < cutoff; nearest-future/interpolation forbidden",
+        "missingnessPolicy": "Missing market context remains null with family-specific COMPLETE/PARTIAL/UNAVAILABLE quality; no zero imputation",
         "definitions": {
+            "scannerFunnelInvariant": "0 <= phase1PassedSymbols <= volumeCandidateSymbols <= activeSymbols",
+            "breadthAcceleration15m": "current active-universe breadth minus exact T-15m active-universe breadth",
+            "breadthAcceleration30m": "current active-universe breadth minus exact T-30m active-universe breadth",
+            "rvolDispersion": "inclusive IQR of valid cross-sectional rvol15m observations",
+            "oiDispersion": "inclusive IQR of valid cross-sectional oiChange1hPct observations",
+            "marketMedianRvol15mDelta30m": "liquidUniverse.medianRvol15m(T) - liquidUniverse.medianRvol15m(T-30m)",
+            "marketContextRequestCount": "actual Binance HTTP attempts issued by the existing market-context BinanceReader, including retries; cache-served lookups issue no HTTP request",
+            "cacheHitCount": "compatible existing market-context cache lookups served without refetch",
+            "cacheMissCount": "missing or incompatible existing market-context cache lookups requiring source fetch",
             "return15mPct": "latest closed 15m close / prior close - 1",
             "return30mPct": "latest closed 15m close / close two candles earlier - 1",
             "return45mPct": "latest closed 15m close / close three candles earlier - 1",
@@ -2195,32 +2943,63 @@ def run_analysis(
     summary_path = output_dir / "hypothesis_summary.json"
     quality_path = output_dir / "data_quality_report.json"
     enriched_lifecycle_path = output_dir / "lifecycle_history_pre_entry_context.json"
-    _write_jsonl(panel_path, panel)
+    if not enable_pre_entry_binding:
+        for stale_binding_artifact in (
+            candidate_jsonl_path,
+            candidate_csv_path,
+            summary_path,
+            enriched_lifecycle_path,
+        ):
+            stale_binding_artifact.unlink(missing_ok=True)
+    if payload_store is not None:
+        _write_market_panel_refs(panel_path, panel, payload_store)
+    else:
+        _write_jsonl(panel_path, panel)
     _write_jsonl(context_path, context_summary)
-    _write_jsonl(candidate_jsonl_path, candidates)
-    _write_csv(candidate_csv_path, candidates)
-    _write_json(summary_path, summary)
+    if enable_pre_entry_binding:
+        _write_jsonl(candidate_jsonl_path, candidates)
+        _write_csv(candidate_csv_path, candidates)
+        _write_json(summary_path, summary)
     registry_file.parent.mkdir(parents=True, exist_ok=True)
     _write_json(registry_file, registry)
     quality = build_data_quality_report(panel, context_summary, candidates, manifest)
     manifest["status"] = quality["status"]
     _write_json(quality_path, quality)
-    _write_json(enriched_lifecycle_path, enriched_lifecycle)
+    if enable_pre_entry_binding:
+        _write_json(
+            enriched_lifecycle_path,
+            payload_store.compact_copy(enriched_lifecycle)
+            if payload_store is not None else enriched_lifecycle,
+        )
+    if payload_store is not None:
+        payload_store.checkpoint_manifest()
+    artifact_rows = [
+        (panel_path, len(panel)),
+        (context_path, len(context_summary)),
+        (quality_path, None),
+    ]
+    if enable_pre_entry_binding:
+        artifact_rows.extend((
+            (candidate_jsonl_path, len(candidates)),
+            (candidate_csv_path, len(candidates)),
+            (summary_path, None),
+            (enriched_lifecycle_path, bound_lifecycle_count),
+        ))
     manifest["artifacts"] = {
         path.name: {
             "sha256": _sha256_file(path),
             **({"rowCount": row_count} if row_count is not None else {}),
         }
-        for path, row_count in (
-            (panel_path, len(panel)),
-            (context_path, len(context_summary)),
-            (candidate_jsonl_path, len(candidates)),
-            (candidate_csv_path, len(candidates)),
-            (summary_path, None),
-            (quality_path, None),
-            (enriched_lifecycle_path, bound_lifecycle_count),
-        )
+        for path, row_count in artifact_rows
     }
+    if payload_store is not None:
+        manifest["artifacts"][panel_path.name].update({
+            "physicalFormat": "EFFECTIVE_TIME_CHUNK_REFS_JSONL",
+            "chunkCount": len({row["effectiveTimeMs"] for row in panel}),
+            "payloadKind": "preEntryMarketPanelChunk",
+        })
+    manifest["marketPanelSha256"] = manifest["artifacts"][panel_path.name]["sha256"]
+    manifest["marketContextSummarySha256"] = manifest["artifacts"][context_path.name]["sha256"]
     manifest["universeRegistry"] = {
         "path": str(registry_file),
         "sha256": _sha256_file(registry_file),

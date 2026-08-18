@@ -102,7 +102,7 @@ class Stage5IntegrationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             copy_inputs(tmp); summary=run_post_entry_derived_pass(run_dir=tmp,phase_adapter=MainMarketPhaseReplayAdapter())
             self.assertEqual(summary['inputFeatureArtifactSha256'],sha256_file(Path(tmp)/'post_entry_feature_path.jsonl'))
-            self.assertEqual(summary['inputMarketStructureArtifactSha256'],sha256_file(Path(tmp)/'post_entry_market_structure_raw.jsonl'))
+            self.assertEqual(summary['inputMarketStructureIndexSha256'],sha256_file(Path(tmp)/'post_entry_market_structure_raw.jsonl'))
 
     def test_derived_store_idempotent_and_conflict_safe(self):
         rows,raw=load_stage4(); record=build_post_entry_derived_rows(rows,raw,phase_adapter=MainMarketPhaseReplayAdapter())[0]

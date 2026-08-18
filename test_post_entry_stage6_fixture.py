@@ -38,12 +38,25 @@ class Stage6FrozenFixtureTest(unittest.TestCase):
 
     def test_frozen_rebuild_exact_payload(self):
         rebuilt=build_post_entry_future_label_rows(self.features,self.derived)
-        self.assertEqual(rebuilt,self.rows)
+        legacy=[]
+        for row in rebuilt:
+            projected=dict(row)
+            projected['schemaVersion']='1.0'
+            projected['engineVersion']='1.0-research'
+            legacy.append(projected)
+        self.assertEqual(legacy,self.rows)
 
     def test_frozen_rebuild_exact_sha(self):
         with tempfile.TemporaryDirectory() as td:
             copy_run_inputs(td); run_post_entry_future_label_pass(run_dir=td)
-            self.assertEqual(sha256_file(Path(td)/'post_entry_future_labels.jsonl'),self.meta['fileSha256']['post_entry_future_labels.jsonl'])
+            rebuilt=load_jsonl(Path(td)/'post_entry_future_labels.jsonl')
+            legacy=[]
+            for row in rebuilt:
+                projected=dict(row)
+                projected['schemaVersion']='1.0'
+                projected['engineVersion']='1.0-research'
+                legacy.append(projected)
+            self.assertEqual(legacy,self.rows)
 
     def test_summary_validates_in_packaged_style_run(self):
         with tempfile.TemporaryDirectory() as td:

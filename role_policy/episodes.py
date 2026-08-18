@@ -14,6 +14,12 @@ from typing import Any, Mapping
 from .policy import CONSUMER_SCOPE, POLICY_MODE, POLICY_VERSION, DesiredDecision
 
 
+# Standalone ``role_policy_observations.jsonl`` rows are durable source events
+# for later provenance consumers.  This schema identity is telemetry-only: it
+# does not change selector, kernel or role-policy decision semantics.
+ROLE_POLICY_OBSERVATION_SCHEMA_VERSION = "role-policy-observation-v1.1.0"
+
+
 class PolicyReleaseReason(str, Enum):
     ROLE_CONFIRMED = "ROLE_CONFIRMED"
     ROLE_RETESTED = "ROLE_RETESTED"
@@ -87,6 +93,9 @@ def _path_event(observation: Mapping[str, Any]) -> dict[str, Any]:
     else:
         hypothetical = raw_status
     return {
+        "rolePolicyObservationSchemaVersion": observation.get(
+            "rolePolicyObservationSchemaVersion"
+        ),
         "timeMs": time_ms,
         "batchEffectiveTimeMs": observation.get("batchEffectiveTimeMs"),
         "observationTimeMatchesBatchEffective": observation.get(
@@ -94,6 +103,13 @@ def _path_event(observation: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "candidateObservationId": observation.get("candidateObservationId"),
         "selectedSupportId": observation.get("selectedSupportId"),
+        "selectedTimeframe": observation.get("selectedTimeframe"),
+        "selectedDistancePct": observation.get("selectedDistancePct"),
+        "selectedSignedDistancePct": observation.get(
+            "selectedSignedDistancePct"
+        ),
+        "selectedInsideZone": observation.get("selectedInsideZone"),
+        "candidateCount": observation.get("candidateCount"),
         "roleLifecycleStage": observation.get("roleLifecycleStage"),
         "contestationState": observation.get("contestationState", "NORMAL"),
         "desiredDecision": desired,
@@ -118,6 +134,13 @@ def _path_event(observation: Mapping[str, Any]) -> dict[str, Any]:
         "roleLifecycleKernelSemanticManifestHash": observation.get(
             "roleLifecycleKernelSemanticManifestHash"
         ),
+        "geometricSupportSelectorVersion": observation.get(
+            "geometricSupportSelectorVersion"
+        ),
+        "geometricSupportSelectorSemanticManifestHash": observation.get(
+            "geometricSupportSelectorSemanticManifestHash"
+        ),
+        "rolePolicyVersion": observation.get("rolePolicyVersion"),
         "rawSignalStatus": raw_status,
         "hypotheticalEffectiveSignalStatus": hypothetical,
         "price": price,

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
+from artifact_catalog import open_artifact_text
 from typing import Any, Mapping, Sequence
 
 from ..collector import FEATURE_PATH_FILENAME, MARKET_STRUCTURE_RAW_FILENAME
@@ -37,7 +39,7 @@ def _canonical_json(value: Mapping) -> str:
 def _load_jsonl(path: Path) -> list[dict]:
     rows: list[dict] = []
     try:
-        with path.open("r", encoding="utf-8") as handle:
+        with open_artifact_text(path) as handle:
             for line_no, line in enumerate(handle, 1):
                 if not line.strip():
                     raise PolicySimulationIntegrityError(f"{path.name}:{line_no} empty row")

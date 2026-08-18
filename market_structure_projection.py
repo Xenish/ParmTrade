@@ -275,8 +275,16 @@ def build_market_structure_projection(
     }:
         raise ValueError("MarketStructure history scope geçersiz.")
 
-    output = copy.deepcopy(dict(snapshot))
-    output.pop("marketStructure", None)
+    # The native snapshot can expose the same very large timeframe graph both
+    # directly and under the compatibility ``marketStructure`` alias.  Copying
+    # the whole mapping before dropping that alias transiently duplicates the
+    # causal histories (and used to dominate Stage-4 RAM/CPU).  Copy only the
+    # retained top-level fields, then clone the canonical timeframe graph once.
+    output = {
+        key: copy.deepcopy(value)
+        for key, value in snapshot.items()
+        if key not in {"marketStructure", "timeframes"}
+    }
     output["timeframes"] = copy.deepcopy(dict(market_structure_timeframes(snapshot)))
     output["integrationProjection"] = {
         "version": MARKET_STRUCTURE_PROJECTION_VERSION,

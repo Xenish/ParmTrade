@@ -13,6 +13,8 @@ import statistics
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from artifact_catalog import artifact_exists, logical_artifact_sha256, open_artifact_text
+
 QUOTA_BENCHMARK_VERSION = "1.3"
 PROFILE_COMPARISON_VERSION = "1.2"
 
@@ -462,12 +464,13 @@ def _load_json(path: Path, default: Any = None) -> Any:
 
 
 def _load_jsonl(path: Path) -> list[Any]:
-    if not path.exists():
+    if not artifact_exists(path):
         return []
     result = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            result.append(json.loads(line))
+    with open_artifact_text(path) as handle:
+        for line in handle:
+            if line.strip():
+                result.append(json.loads(line))
     return result
 
 
@@ -482,13 +485,9 @@ def _sha256_json(value: Any) -> str:
 
 
 def _file_sha256(path: Path) -> str | None:
-    if not path.is_file():
+    if not artifact_exists(path):
         return None
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return logical_artifact_sha256(path)
 
 
 def _post_entry_parity_hashes(run_dir: Path) -> dict[str, str | None]:

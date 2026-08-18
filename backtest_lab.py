@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from artifact_catalog import artifact_exists, logical_artifact_sha256, open_artifact_text
+
 LAB_VERSION = "1.1"
 DEFAULT_SPLIT_RATIOS = {"DEVELOPMENT": 60, "VALIDATION": 20, "HOLDOUT": 20}
 SAMPLE_SIZE_LEVELS = ((10, "VERY_LOW"), (30, "LOW"), (100, "MEDIUM"))
@@ -238,34 +240,31 @@ def read_json(path: Path, default: Any = None) -> Any:
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
+    if not artifact_exists(path):
         return []
     records: list[dict[str, Any]] = []
     try:
-        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if not line.strip():
-                continue
-            value = json.loads(line)
-            if not isinstance(value, dict):
-                raise LabError(f"{path.name}:{line_number} JSON object değil.")
-            records.append(value)
-    except (OSError, json.JSONDecodeError) as error:
+        with open_artifact_text(path) as handle:
+            for line_number, line in enumerate(handle, 1):
+                if not line.strip():
+                    continue
+                value = json.loads(line)
+                if not isinstance(value, dict):
+                    raise LabError(f"{path.name}:{line_number} JSON object değil.")
+                records.append(value)
+    except (OSError, json.JSONDecodeError, RuntimeError) as error:
         raise LabError(f"{path.name} okunamadı: {error}") from error
     return records
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    return logical_artifact_sha256(path)
 
 
 def input_file_digests(run_dir: Path) -> dict[str, str]:
     return {
         name: sha256_file(run_dir / name)
-        for name in INPUT_FILES if (run_dir / name).is_file()
+        for name in INPUT_FILES if artifact_exists(run_dir / name)
     }
 
 

@@ -20,11 +20,13 @@ from .config import (
     AMBIGUITY_CONSERVATIVE, AMBIGUITY_EXCLUDE, AMBIGUITY_OPTIMISTIC,
     DEFAULT_POLICY_SIMULATION_CONFIG, PolicySimulationConfig,
     POST_ENTRY_POLICY_ENGINE_VERSION, POST_ENTRY_POLICY_SCHEMA_VERSION,
+    POST_ENTRY_POLICY_LEGACY_ENGINE_VERSION, POST_ENTRY_POLICY_LEGACY_SCHEMA_VERSION,
+    POST_ENTRY_POLICY_EXTENDED_ENGINE_VERSION, POST_ENTRY_POLICY_EXTENDED_SCHEMA_VERSION,
     validate_policy_source_schedule, policy_execution_config_hash,
 )
 from .models import (
     ACTION_ENTER_SHORT, ACTION_EXIT_LONG, ACTION_EXIT_SHORT, ACTION_HOLD,
-    ACTION_SET_LONG_STOP, ACTION_SET_LONG_TAKE_PROFIT, ACTION_SET_SHORT_STOP,
+    ACTION_CANCEL_LONG_STOP, ACTION_SET_LONG_STOP, ACTION_SET_LONG_TAKE_PROFIT, ACTION_SET_SHORT_STOP,
     ACTION_SET_SHORT_TAKE_PROFIT, ACTION_TAKE_PARTIAL_LONG,
     CAPABILITY_LONG_ONLY, CAPABILITY_LONG_SHORT,
     POSITION_FLAT, POSITION_LONG, POSITION_SHORT,
@@ -36,6 +38,7 @@ from .models import (
 EVENT_POSITION_OPENED = "POSITION_OPENED"
 EVENT_POLICY_DECISION = "POLICY_DECISION"
 EVENT_ORDER_UPDATED = "ORDER_UPDATED"
+EVENT_ORDER_CANCELLED = "ORDER_CANCELLED"
 EVENT_MARKET_EXIT = "MARKET_EXIT"
 EVENT_PARTIAL_EXIT = "PARTIAL_EXIT"
 EVENT_TAKE_PROFIT_HIT = "TAKE_PROFIT_HIT"
@@ -43,7 +46,7 @@ EVENT_STOP_LOSS_HIT = "STOP_LOSS_HIT"
 EVENT_FORCED_TRACK_END_CLOSE = "FORCED_TRACK_END_CLOSE"
 EVENT_POSITION_CLOSED = "POSITION_CLOSED"
 EVENT_TYPES = {
-    EVENT_POSITION_OPENED, EVENT_POLICY_DECISION, EVENT_ORDER_UPDATED,
+    EVENT_POSITION_OPENED, EVENT_POLICY_DECISION, EVENT_ORDER_UPDATED, EVENT_ORDER_CANCELLED,
     EVENT_MARKET_EXIT, EVENT_PARTIAL_EXIT, EVENT_TAKE_PROFIT_HIT,
     EVENT_STOP_LOSS_HIT, EVENT_FORCED_TRACK_END_CLOSE, EVENT_POSITION_CLOSED,
 }
@@ -53,6 +56,9 @@ EXIT_POLICY_MARKET = "POLICY_MARKET_EXIT"
 EXIT_POLICY_PARTIAL_COMPLETE = "POLICY_PARTIAL_COMPLETED_POSITION"
 EXIT_SHORT_POLICY_MARKET = "POLICY_SHORT_MARKET_EXIT"
 EXECUTION_VALIDATION_NOT_REPLAYED_1M = "NOT_REPLAYED_1M"
+EXECUTION_VALIDATION_MIXED_SOURCE_V3 = "MIXED_SOURCE_V3"
+SOURCE_SCHEDULE_LEGACY_15M = "LEGACY_STAGE4_15M"
+SOURCE_SCHEDULE_MICRO_V3 = "MICRO_EXECUTION_SCHEDULE_V3"
 SIM_COMPLETE = "COMPLETE"
 SIM_PARTIAL = "PARTIAL"
 SIM_FAILED = "FAILED"
@@ -146,10 +152,68 @@ class _Order:
     price: float
     origin_path_snapshot_id: str
     execution_mode: str
+    order_id: str
+    origin_decision_id: str
+    action_id: str
+
+
+def deterministic_action_id(decision_id: str, action_index: int) -> str:
+    if not isinstance(decision_id, str) or not decision_id.strip():
+        raise ValueError("decision_id non-empty str olmalıdır.")
+    if isinstance(action_index, bool) or not isinstance(action_index, int) or action_index < 0:
+        raise ValueError("action_index non-negative int olmalıdır.")
+    return f"{decision_id}:A{action_index:02d}"
+
+
+def deterministic_order_id(lifecycle_id: str, decision_id: str, action_index: int, order_type: str,
+                           *, simulation_id: str | None = None) -> str:
+    """Deterministic resting-order identity.
+
+    Phase-6 extended identity is simulation-scoped so distinct policy/config simulations
+    can never share a bare order ID.  The optional legacy branch preserves the historical
+    helper contract for callers that explicitly omit ``simulation_id``; authoritative
+    producer/replay paths always pass the durable simulation ID.
+    """
+    import hashlib
+    if not isinstance(lifecycle_id, str) or not lifecycle_id.strip():
+        raise ValueError("lifecycle_id non-empty str olmalıdır.")
+    if not isinstance(order_type, str) or not order_type.strip():
+        raise ValueError("order_type non-empty str olmalıdır.")
+    action_id = deterministic_action_id(decision_id, action_index)
+    if simulation_id is None:
+        raw = f"{lifecycle_id}|{action_id}|{order_type}".encode("utf-8")
+    else:
+        if not isinstance(simulation_id, str) or not simulation_id.strip():
+            raise ValueError("simulation_id non-empty str olmalıdır.")
+        raw = f"{simulation_id}|{lifecycle_id}|{action_id}|{order_type}".encode("utf-8")
+    return "ORD:" + hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _effective_source_provenance(source_observation_id: str | None, source_resolution: str | None) -> dict[str, str]:
+    """Canonical source identity used by activation-time durable events."""
+    if not isinstance(source_observation_id, str) or not source_observation_id.strip():
+        raise PolicySimulationError("effective source observation identity non-empty str olmalıdır.")
+    if source_resolution not in {"1m", "5m", "15m"}:
+        raise PolicySimulationError("effective source resolution 1m/5m/15m olmalıdır.")
+    return {
+        "effectiveSourceObservationId": source_observation_id,
+        "sourceResolution": source_resolution,
+    }
+
+
+def _execution_state_projection(state: "_EngineState") -> dict[str, Any]:
+    stop = state.active_stop if state.position_state == POSITION_LONG else None
+    return {
+        "positionState": state.position_state,
+        "activeLongStopOrderId": None if stop is None else stop.order_id,
+        "activeLongStopPrice": None if stop is None else float(stop.price),
+        "activeLongStopOriginDecisionId": None if stop is None else stop.origin_decision_id,
+    }
 
 
 @dataclass
 class _EngineState:
+    lifecycle_id: str = ""
     position_state: str = POSITION_LONG
     remaining_fraction: float = 1.0
     long_entry_price: float = 0.0
@@ -177,9 +241,30 @@ class _EngineState:
 
 
 class _EventLog:
-    def __init__(self, simulation_id: str) -> None:
+    def __init__(self, simulation_id: str, *, extended_contract: bool = False) -> None:
         self.simulation_id = simulation_id
+        self.schema_version = POST_ENTRY_POLICY_EXTENDED_SCHEMA_VERSION if extended_contract else POST_ENTRY_POLICY_LEGACY_SCHEMA_VERSION
+        self.engine_version = POST_ENTRY_POLICY_EXTENDED_ENGINE_VERSION if extended_contract else POST_ENTRY_POLICY_LEGACY_ENGINE_VERSION
         self.events: list[dict[str, Any]] = []
+
+    @property
+    def extended_contract(self) -> bool:
+        return self.schema_version == POST_ENTRY_POLICY_EXTENDED_SCHEMA_VERSION
+
+    def upgrade_contract(self) -> None:
+        if self.extended_contract:
+            return
+        self.schema_version = POST_ENTRY_POLICY_EXTENDED_SCHEMA_VERSION
+        self.engine_version = POST_ENTRY_POLICY_EXTENDED_ENGINE_VERSION
+        for event in self.events:
+            event["schemaVersion"] = self.schema_version
+            event["engineVersion"] = self.engine_version
+            if event.get("eventType") == EVENT_POLICY_DECISION and isinstance(event.get("metadata"), Mapping):
+                meta = dict(event["metadata"])
+                meta.setdefault("sourceObservationId", event.get("pathSnapshotId"))
+                meta.setdefault("sourceResolution", "15m")
+                meta.setdefault("featureCutoffTimeMs", event.get("decisionObservedAtMs"))
+                event["metadata"] = meta
 
     def add(self, event_type: str, event_time_ms: int, *, path_snapshot_id: str | None,
             decision_observed_at_ms: int | None = None, execution_time_ms: int | None = None,
@@ -191,8 +276,8 @@ class _EventLog:
             raise ValueError(f"Geçersiz Stage7 event type: {event_type}")
         seq = len(self.events)
         event = {
-            "schemaVersion": POST_ENTRY_POLICY_SCHEMA_VERSION,
-            "engineVersion": POST_ENTRY_POLICY_ENGINE_VERSION,
+            "schemaVersion": self.schema_version,
+            "engineVersion": self.engine_version,
             "eventId": f"{self.simulation_id}:{seq:04d}",
             "simulationId": self.simulation_id,
             "sequence": seq,
@@ -291,9 +376,14 @@ def _decision_valid_for_state(decision: PolicyDecision, state: _EngineState, pol
     for action in decision.actions:
         if action.type == ACTION_HOLD:
             continue
-        if action.type in (ACTION_EXIT_LONG, ACTION_SET_LONG_STOP, ACTION_SET_LONG_TAKE_PROFIT, ACTION_TAKE_PARTIAL_LONG):
+        if action.type in (ACTION_EXIT_LONG, ACTION_SET_LONG_STOP, ACTION_CANCEL_LONG_STOP, ACTION_SET_LONG_TAKE_PROFIT, ACTION_TAKE_PARTIAL_LONG):
             if state.position_state != POSITION_LONG:
                 raise PolicySimulationError(f"{action.type} LONG_OPEN gerektirir.")
+        if action.type == ACTION_CANCEL_LONG_STOP:
+            if state.active_stop is None:
+                raise PolicySimulationError("CANCEL_LONG_STOP active LONG stop gerektirir.")
+            if action.requested_order_id != state.active_stop.order_id:
+                raise PolicySimulationError("CANCEL_LONG_STOP requestedOrderId activeStop.orderId ile uyuşmuyor.")
         if action.type == ACTION_TAKE_PARTIAL_LONG:
             if not config.allow_partials:
                 raise PolicySimulationError("Partial action execution config tarafından disabled.")
@@ -342,7 +432,9 @@ def _close_event(log: _EventLog, state: _EngineState, *, event_type: str, side: 
 
 
 def _execute_queued_actions(decision: PolicyDecision | None, *, bar: Mapping, state: _EngineState,
-                            policy: ResearchPolicy, config: PolicySimulationConfig, log: _EventLog) -> bool:
+                            policy: ResearchPolicy, config: PolicySimulationConfig, log: _EventLog,
+                            effective_source_observation_id: str | None = None,
+                            source_resolution: str | None = None) -> bool:
     """Execute previous decision at current bar open. Returns True if position closed by market action."""
     if decision is None:
         return False
@@ -400,30 +492,71 @@ def _execute_queued_actions(decision: PolicyDecision | None, *, bar: Mapping, st
             return True
     # Resting-order updates become active at this open.
     mode = _order_execution_mode(policy)
-    for action in decision.actions:
+    for action_index, action in enumerate(decision.actions):
+        action_id = deterministic_action_id(decision.decision_id, action_index)
         if action.type == ACTION_SET_LONG_STOP:
-            state.active_stop = _Order(float(action.price), path_id, mode)
+            state.active_stop = _Order(
+                float(action.price), path_id, mode,
+                deterministic_order_id(state.lifecycle_id, decision.decision_id, action_index, "LONG_STOP", simulation_id=log.simulation_id),
+                decision.decision_id, action_id,
+            )
             log.add(EVENT_ORDER_UPDATED, open_time, path_snapshot_id=path_id,
                     decision_observed_at_ms=decision_time, execution_time_ms=open_time,
                     before=state.position_state, after=state.position_state, side="LONG",
                     price=action.price, fraction=None, remaining_fraction=state.remaining_fraction,
                     reason="SET_LONG_STOP", metadata={"executionMode": mode})
+        elif action.type == ACTION_CANCEL_LONG_STOP:
+            if state.active_stop is None:
+                raise PolicySimulationError("CANCEL_LONG_STOP activation anında active stop yok.")
+            if action.requested_order_id != state.active_stop.order_id:
+                raise PolicySimulationError("CANCEL_LONG_STOP stale/mismatched requestedOrderId.")
+            cancelled = state.active_stop
+            log.add(
+                EVENT_ORDER_CANCELLED, open_time, path_snapshot_id=path_id,
+                decision_observed_at_ms=decision_time, execution_time_ms=open_time,
+                before=state.position_state, after=state.position_state, side="LONG",
+                price=cancelled.price, fraction=None, remaining_fraction=state.remaining_fraction,
+                reason="CANCEL_LONG_STOP",
+                metadata={
+                    "actionId": action_id,
+                    "orderId": cancelled.order_id,
+                    "requestedOrderId": action.requested_order_id,
+                    "originDecisionId": cancelled.origin_decision_id,
+                    "cancelledOrderType": "LONG_STOP",
+                    "cancelledStopPrice": float(cancelled.price),
+                    "executionMode": cancelled.execution_mode,
+                    **_effective_source_provenance(effective_source_observation_id, source_resolution),
+                },
+            )
+            state.active_stop = None
         elif action.type == ACTION_SET_LONG_TAKE_PROFIT:
-            state.active_take_profit = _Order(float(action.price), path_id, mode)
+            state.active_take_profit = _Order(
+                float(action.price), path_id, mode,
+                deterministic_order_id(state.lifecycle_id, decision.decision_id, action_index, "LONG_TAKE_PROFIT", simulation_id=log.simulation_id),
+                decision.decision_id, action_id,
+            )
             log.add(EVENT_ORDER_UPDATED, open_time, path_snapshot_id=path_id,
                     decision_observed_at_ms=decision_time, execution_time_ms=open_time,
                     before=state.position_state, after=state.position_state, side="LONG",
                     price=action.price, fraction=None, remaining_fraction=state.remaining_fraction,
                     reason="SET_LONG_TAKE_PROFIT", metadata={"executionMode": mode})
         elif action.type == ACTION_SET_SHORT_STOP:
-            state.active_stop = _Order(float(action.price), path_id, mode)
+            state.active_stop = _Order(
+                float(action.price), path_id, mode,
+                deterministic_order_id(state.lifecycle_id, decision.decision_id, action_index, "SHORT_STOP", simulation_id=log.simulation_id),
+                decision.decision_id, action_id,
+            )
             log.add(EVENT_ORDER_UPDATED, open_time, path_snapshot_id=path_id,
                     decision_observed_at_ms=decision_time, execution_time_ms=open_time,
                     before=state.position_state, after=state.position_state, side="SHORT",
                     price=action.price, fraction=None, remaining_fraction=state.remaining_fraction,
                     reason="SET_SHORT_STOP", metadata={"executionMode": mode})
         elif action.type == ACTION_SET_SHORT_TAKE_PROFIT:
-            state.active_take_profit = _Order(float(action.price), path_id, mode)
+            state.active_take_profit = _Order(
+                float(action.price), path_id, mode,
+                deterministic_order_id(state.lifecycle_id, decision.decision_id, action_index, "SHORT_TAKE_PROFIT", simulation_id=log.simulation_id),
+                decision.decision_id, action_id,
+            )
             log.add(EVENT_ORDER_UPDATED, open_time, path_snapshot_id=path_id,
                     decision_observed_at_ms=decision_time, execution_time_ms=open_time,
                     before=state.position_state, after=state.position_state, side="SHORT",
@@ -509,6 +642,34 @@ def _simulate_intrabar_orders(*, bar: Mapping, state: _EngineState, policy: Rese
     return True
 
 
+def _process_execution_source_interval(*, bar: Mapping | None, queued: PolicyDecision | None,
+                                       state: _EngineState, policy: ResearchPolicy,
+                                       config: PolicySimulationConfig, log: _EventLog,
+                                       effective_source_observation_id: str | None = None,
+                                       source_resolution: str | None = None) -> tuple[PolicyDecision | None, str | None]:
+    """One authoritative Stage7 source-interval chronology step.
+
+    Missing intervals are never interpolated.  If a resting order is active, exact
+    execution becomes unknowable at the start of the missing interval and replay must
+    terminate PARTIAL.  With no active resting risk, a queued action simply remains
+    pending until the next actual source-bar open.
+    """
+    if bar is None:
+        if state.active_stop is not None or state.active_take_profit is not None:
+            return queued, "ACTIVE_RESTING_RISK_MISSING_INTERVAL"
+        return queued, None
+    _execute_queued_actions(
+        queued, bar=bar, state=state, policy=policy, config=config, log=log,
+        effective_source_observation_id=effective_source_observation_id, source_resolution=source_resolution,
+    )
+    queued = None
+    if state.position_state in (POSITION_LONG, POSITION_SHORT):
+        _maybe_marketable_at_open(bar=bar, state=state, policy=policy, config=config, log=log)
+    if state.position_state in (POSITION_LONG, POSITION_SHORT):
+        _simulate_intrabar_orders(bar=bar, state=state, policy=policy, config=config, log=log)
+    return queued, None
+
+
 def _legacy_time_stop_if_due(*, current_row: Mapping, state: _EngineState, policy: ResearchPolicy,
                              config: PolicySimulationConfig, log: _EventLog) -> bool:
     if state.position_state != POSITION_LONG or _order_execution_mode(policy) != RESTING_LEGACY_TPSL:
@@ -562,77 +723,93 @@ def _should_call_policy(state: _EngineState, policy: ResearchPolicy) -> bool:
     return False
 
 
-def deterministic_simulation_id(lifecycle_id: str, policy_config_hash: str, execution_config_hash: str) -> str:
-    return f"SIM:{lifecycle_id}:{policy_config_hash[:16]}:{execution_config_hash[:16]}"
+def deterministic_simulation_id(lifecycle_id: str, policy_config_hash: str, execution_config_hash: str,
+                                source_schedule_type: str = SOURCE_SCHEDULE_LEGACY_15M) -> str:
+    base = f"SIM:{lifecycle_id}:{policy_config_hash[:16]}:{execution_config_hash[:16]}"
+    if source_schedule_type == SOURCE_SCHEDULE_LEGACY_15M:
+        return base
+    import hashlib
+    return base + ":" + hashlib.sha256(source_schedule_type.encode("utf-8")).hexdigest()[:10]
 
 
-def simulate_policy_for_lifecycle(
-    feature_rows: Sequence[Mapping], derived_rows: Sequence[Mapping], policy: ResearchPolicy,
-    *, config: PolicySimulationConfig = DEFAULT_POLICY_SIMULATION_CONFIG,
-    input_feature_sha256: str = "UNBOUND", input_derived_sha256: str = "UNBOUND",
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Replay one lifecycle causally. Stage-6 is deliberately absent from this API."""
-    validate_policy_source_lifecycle(feature_rows, derived_rows, config=config)
-    feature_rows = list(feature_rows); derived_rows = list(derived_rows)
-    policy_hash = canonical_policy_config_hash(policy)
-    execution_hash = policy_execution_config_hash(config)
-    lifecycle_id = str(feature_rows[0]["lifecycleId"])
-    simulation_id = deterministic_simulation_id(lifecycle_id, policy_hash, execution_hash)
-    log = _EventLog(simulation_id)
-    entry = feature_rows[0]
-    entry_price = _finite(entry["entryPrice"], "entryPrice", positive=True)
-    state = _EngineState(
-        position_state=POSITION_LONG, remaining_fraction=1.0,
-        long_entry_price=entry_price, long_entry_time_ms=int(entry["entryTimeMs"]),
-        execution_cost_pct=_entry_cost(config, 1.0),
+def _force_close_at_observation(*, observation: PolicyObservation, analysis_price: float, state: _EngineState,
+                                policy: ResearchPolicy, config: PolicySimulationConfig, log: _EventLog) -> None:
+    if state.position_state not in (POSITION_LONG, POSITION_SHORT):
+        return
+    side = "LONG" if state.position_state == POSITION_LONG else "SHORT"
+    reason = getattr(policy, "track_end_exit_reason", EXIT_TRACK_END_FORCE_CLOSE)
+    price = _finite(analysis_price, "trackEnd.analysisPrice", positive=True)
+    path_id = observation.path_snapshot_id
+    before = state.position_state
+    closing_fraction = state.remaining_fraction
+    _close_fraction(
+        state, side=side, fraction=closing_fraction, price=price,
+        execution_time_ms=observation.analysis_time_ms, reason=reason,
+        anchor_path_id=path_id, config=config,
     )
-    log.add(EVENT_POSITION_OPENED, int(entry["entryTimeMs"]), path_snapshot_id=entry["pathSnapshotId"],
-            execution_time_ms=int(entry["entryTimeMs"]), before=POSITION_FLAT, after=POSITION_LONG,
-            side="LONG", price=entry_price, fraction=1.0, remaining_fraction=1.0, reason="LIFECYCLE_ENTRY")
-    entry_obs = PolicyObservation.from_source_rows(entry, derived_rows[0])
-    policy_state = policy.initialize(entry_obs)
-    queued: PolicyDecision | None = None
-    decision_count = 0
+    log.add(
+        EVENT_FORCED_TRACK_END_CLOSE, observation.analysis_time_ms, path_snapshot_id=path_id,
+        execution_time_ms=observation.analysis_time_ms, before=before, after=state.position_state,
+        side=side, price=price, fraction=closing_fraction, remaining_fraction=0.0, reason=reason,
+    )
+    log.add(
+        EVENT_POSITION_CLOSED, observation.analysis_time_ms, path_snapshot_id=path_id,
+        execution_time_ms=observation.analysis_time_ms, before=before, after=POSITION_FLAT,
+        side=side, price=price, fraction=0.0, remaining_fraction=0.0, reason=reason,
+    )
 
-    for index, (feature, derived) in enumerate(zip(feature_rows, derived_rows)):
-        is_final = index == len(feature_rows) - 1
-        if index > 0:
-            bar = feature["latestClosed15mBar"]
-            _execute_queued_actions(queued, bar=bar, state=state, policy=policy, config=config, log=log)
-            queued = None
-            if state.position_state in (POSITION_LONG, POSITION_SHORT):
-                _maybe_marketable_at_open(bar=bar, state=state, policy=policy, config=config, log=log)
-            if state.position_state in (POSITION_LONG, POSITION_SHORT):
-                _simulate_intrabar_orders(bar=bar, state=state, policy=policy, config=config, log=log)
-            if state.position_state == POSITION_LONG:
-                _legacy_time_stop_if_due(current_row=feature, state=state, policy=policy, config=config, log=log)
-        if is_final:
-            _force_close_at_track_end(current_row=feature, state=state, policy=policy, config=config, log=log)
-            break
-        if _should_call_policy(state, policy):
-            obs = PolicyObservation.from_source_rows(feature, derived)
-            decision = policy.decide(obs, policy_state)
-            if not isinstance(decision, PolicyDecision):
-                raise PolicySimulationError("policy.decide PolicyDecision döndürmelidir.")
-            if decision.policy_id != policy.policy_id or decision.path_snapshot_id != obs.path_snapshot_id or decision.analysis_time_ms != obs.analysis_time_ms:
-                raise PolicySimulationError("PolicyDecision identity observation/policy ile uyuşmuyor.")
-            _decision_valid_for_state(decision, state, policy, config)
-            decision_count += 1
-            log.add(EVENT_POLICY_DECISION, obs.analysis_time_ms, path_snapshot_id=obs.path_snapshot_id,
-                    decision_observed_at_ms=obs.analysis_time_ms, execution_time_ms=None,
-                    before=state.position_state, after=state.position_state,
-                    side="LONG" if state.position_state == POSITION_LONG else "SHORT" if state.position_state == POSITION_SHORT else None,
-                    remaining_fraction=state.remaining_fraction, reason="POLICY_DECISION",
-                    metadata=decision.to_dict())
-            queued = decision
 
-    if state.position_state != POSITION_FLAT:
-        raise PolicySimulationError("Simulation track end sonrası FLAT olmalıdır.")
+def _policy_decision_at_observation(*, base_observation: PolicyObservation, state: _EngineState,
+                                    policy: ResearchPolicy, policy_state: Any,
+                                    config: PolicySimulationConfig, log: _EventLog) -> PolicyDecision | None:
+    if not _should_call_policy(state, policy):
+        return None
+    observation = base_observation.with_execution_state(_execution_state_projection(state))
+    decision = policy.decide(observation, policy_state)
+    if not isinstance(decision, PolicyDecision):
+        raise PolicySimulationError("policy.decide PolicyDecision döndürmelidir.")
+    if (
+        decision.policy_id != policy.policy_id
+        or decision.path_snapshot_id != observation.path_snapshot_id
+        or decision.analysis_time_ms != observation.analysis_time_ms
+    ):
+        raise PolicySimulationError("PolicyDecision identity observation/policy ile uyuşmuyor.")
+    _decision_valid_for_state(decision, state, policy, config)
+    if any(action.type == ACTION_CANCEL_LONG_STOP for action in decision.actions):
+        log.upgrade_contract()
+    decision_metadata = decision.to_dict()
+    if log.extended_contract:
+        decision_metadata = dict(decision_metadata)
+        decision_metadata.update({
+            "sourceObservationId": observation.path_snapshot_id,
+            "sourceResolution": observation.source_resolution,
+            "featureCutoffTimeMs": int(observation.feature_cutoff_time_ms if observation.feature_cutoff_time_ms is not None else observation.analysis_time_ms),
+        })
+    log.add(
+        EVENT_POLICY_DECISION, observation.analysis_time_ms, path_snapshot_id=observation.path_snapshot_id,
+        decision_observed_at_ms=observation.analysis_time_ms, execution_time_ms=None,
+        before=state.position_state, after=state.position_state,
+        side="LONG" if state.position_state == POSITION_LONG else "SHORT" if state.position_state == POSITION_SHORT else None,
+        remaining_fraction=state.remaining_fraction, reason="POLICY_DECISION", metadata=decision_metadata,
+    )
+    return decision
+
+
+def _simulation_record(*, log: _EventLog, state: _EngineState, policy: ResearchPolicy,
+                       config: PolicySimulationConfig, policy_hash: str, execution_hash: str,
+                       simulation_id: str, lifecycle_id: str, symbol: str, source_direction: str,
+                       entry_time_ms: int, entry_price: float, decision_count: int,
+                       input_feature_sha256: str, input_derived_sha256: str,
+                       source_schedule_type: str, execution_resolved_through_ms: int,
+                       unresolved_reason: str | None, execution_validation_status: str) -> dict[str, Any]:
+    quality = SIM_PARTIAL if unresolved_reason is not None else SIM_COMPLETE
+    if quality == SIM_COMPLETE and state.position_state != POSITION_FLAT:
+        raise PolicySimulationError("Complete simulation final state FLAT olmalıdır.")
     gross = state.realized_gross
     net = gross - state.execution_cost_pct
     sim = {
-        "schemaVersion": POST_ENTRY_POLICY_SCHEMA_VERSION,
-        "engineVersion": POST_ENTRY_POLICY_ENGINE_VERSION,
+        "schemaVersion": log.schema_version,
+        "engineVersion": log.engine_version,
         "simulationId": simulation_id,
         "policyId": policy.policy_id,
         "policyVersion": policy.policy_version,
@@ -642,11 +819,11 @@ def simulate_policy_for_lifecycle(
         "executionConfig": config.to_dict(),
         "executionConfigHash": execution_hash,
         "lifecycleId": lifecycle_id,
-        "symbol": entry["symbol"],
-        "sourceDirection": entry["sourceDirection"],
-        "entryTimeMs": int(entry["entryTimeMs"]),
-        "entryPrice": entry_price,
-        "finalPositionState": POSITION_FLAT,
+        "symbol": symbol,
+        "sourceDirection": source_direction,
+        "entryTimeMs": int(entry_time_ms),
+        "entryPrice": float(entry_price),
+        "finalPositionState": state.position_state,
         "exitTimeMs": state.exit_time_ms,
         "exitPrice": state.exit_price,
         "exitReason": state.exit_reason,
@@ -657,24 +834,348 @@ def simulate_policy_for_lifecycle(
         "executionCostPct": state.execution_cost_pct,
         "netReturnPct": net,
         "maxPositionFraction": state.max_position_fraction,
-        "finalPositionFraction": 0.0,
+        "finalPositionFraction": state.remaining_fraction,
         "eventCount": len(log.events),
         "decisionCount": decision_count,
-        "simulationQuality": SIM_COMPLETE,
-        "error": None,
+        "simulationQuality": quality,
+        "error": unresolved_reason,
         "inputFeatureArtifactSha256": str(input_feature_sha256),
         "inputDerivedArtifactSha256": str(input_derived_sha256),
         "fundingCostIncluded": False,
-        "executionValidationStatus": EXECUTION_VALIDATION_NOT_REPLAYED_1M,
+        "executionValidationStatus": execution_validation_status,
         "evaluationAnchorPathSnapshotId": state.evaluation_anchor_path_snapshot_id,
-        "excludedFromStatistics": state.excluded_from_statistics,
+        "excludedFromStatistics": state.excluded_from_statistics or quality != SIM_COMPLETE,
         "legSummaries": deepcopy(state.leg_summaries),
     }
+    if log.extended_contract:
+        sim.update({
+            "sourceScheduleType": source_schedule_type,
+            "executionResolvedThroughMs": int(execution_resolved_through_ms),
+            "unresolvedReason": unresolved_reason,
+        })
     validate_policy_simulation_record(sim)
     if len(log.events) != sim["eventCount"]:
         raise PolicySimulationError("Event count mismatch.")
+    return sim
+
+
+def _simulate_policy_core(*, initial_observation: PolicyObservation, entry_source_observation_id: str,
+                          steps: Sequence[Mapping[str, Any]], policy: ResearchPolicy,
+                          config: PolicySimulationConfig, source_schedule_type: str,
+                          force_extended_contract: bool, evaluation_end_ms: int,
+                          input_feature_sha256: str, input_derived_sha256: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    policy_hash = canonical_policy_config_hash(policy)
+    execution_hash = policy_execution_config_hash(config)
+    lifecycle_id = initial_observation.lifecycle_id
+    simulation_id = deterministic_simulation_id(lifecycle_id, policy_hash, execution_hash, source_schedule_type)
+    log = _EventLog(simulation_id, extended_contract=force_extended_contract)
+    state = _EngineState(
+        lifecycle_id=lifecycle_id, position_state=POSITION_LONG, remaining_fraction=1.0,
+        long_entry_price=initial_observation.entry_price, long_entry_time_ms=initial_observation.entry_time_ms,
+        execution_cost_pct=_entry_cost(config, 1.0),
+    )
+    log.add(
+        EVENT_POSITION_OPENED, initial_observation.entry_time_ms, path_snapshot_id=entry_source_observation_id,
+        execution_time_ms=initial_observation.entry_time_ms, before=POSITION_FLAT, after=POSITION_LONG,
+        side="LONG", price=initial_observation.entry_price, fraction=1.0, remaining_fraction=1.0,
+        reason="LIFECYCLE_ENTRY",
+    )
+    init_obs = initial_observation.with_execution_state(_execution_state_projection(state))
+    policy_state = policy.initialize(init_obs)
+    queued: PolicyDecision | None = _policy_decision_at_observation(
+        base_observation=initial_observation, state=state, policy=policy,
+        policy_state=policy_state, config=config, log=log,
+    ) if initial_observation.analysis_time_ms < evaluation_end_ms else None
+    decision_count = 1 if queued is not None else 0
+    resolved_through = initial_observation.analysis_time_ms
+    unresolved_reason: str | None = None
+    last_observation = initial_observation
+    last_analysis_price: float | None = None
+    if initial_observation.causal_payload:
+        value = initial_observation.causal_payload.get("analysisPrice")
+        last_analysis_price = None if value is None else float(value)
+
+    for index, step in enumerate(steps):
+        base_observation = step["observation"]
+        if not isinstance(base_observation, PolicyObservation):
+            raise PolicySimulationError("execution step observation PolicyObservation olmalıdır.")
+        bar = step.get("bar")
+        open_time = int(step["openTimeMs"])
+        close_boundary = int(step["closeBoundaryMs"])
+        if close_boundary != base_observation.analysis_time_ms:
+            raise PolicySimulationError("execution step close boundary observation time ile uyuşmuyor.")
+        if bar is not None:
+            bar_boundary = (
+                int(bar["closeBoundaryMs"]) if bar.get("closeBoundaryMs") is not None
+                else int(bar["closeTimeMs"]) + 1
+            )
+            if int(bar["openTimeMs"]) != open_time or bar_boundary != close_boundary:
+                raise PolicySimulationError("execution source bar timestamp contract bozuk.")
+        queued, unresolved = _process_execution_source_interval(
+            bar=bar, queued=queued, state=state, policy=policy, config=config, log=log,
+            effective_source_observation_id=base_observation.path_snapshot_id,
+            source_resolution=str(step["sourceResolution"]),
+        )
+        if unresolved is not None:
+            unresolved_reason = unresolved
+            resolved_through = open_time
+            break
+        if bar is not None:
+            resolved_through = close_boundary
+        legacy_feature = step.get("legacyFeatureRow")
+        if legacy_feature is not None and state.position_state == POSITION_LONG:
+            _legacy_time_stop_if_due(current_row=legacy_feature, state=state, policy=policy, config=config, log=log)
+        last_observation = base_observation
+        last_analysis_price = step.get("analysisPrice")
+        is_final = close_boundary >= evaluation_end_ms or index == len(steps) - 1 and close_boundary == evaluation_end_ms
+        if is_final:
+            if state.position_state in (POSITION_LONG, POSITION_SHORT):
+                if last_analysis_price is None:
+                    unresolved_reason = "TRACK_END_ENDPOINT_UNAVAILABLE"
+                else:
+                    _force_close_at_observation(
+                        observation=base_observation, analysis_price=float(last_analysis_price), state=state,
+                        policy=policy, config=config, log=log,
+                    )
+            break
+        # A queued action waiting for the next *actual* bar remains authoritative across
+        # missing no-risk intervals; do not overwrite it with a newer decision.
+        if queued is None:
+            decision = _policy_decision_at_observation(
+                base_observation=base_observation, state=state, policy=policy,
+                policy_state=policy_state, config=config, log=log,
+            )
+            if decision is not None:
+                queued = decision
+                decision_count += 1
+
+    if unresolved_reason is None and not steps and initial_observation.analysis_time_ms >= evaluation_end_ms:
+        if last_analysis_price is None:
+            unresolved_reason = "TRACK_END_ENDPOINT_UNAVAILABLE"
+        else:
+            _force_close_at_observation(
+                observation=initial_observation, analysis_price=last_analysis_price,
+                state=state, policy=policy, config=config, log=log,
+            )
+    if unresolved_reason is None and state.position_state != POSITION_FLAT:
+        # A schedule ending before the frozen evaluation endpoint is not exact.
+        unresolved_reason = "EXECUTION_SCHEDULE_ENDED_BEFORE_TRACK_END"
+        resolved_through = last_observation.analysis_time_ms
+
+    sim = _simulation_record(
+        log=log, state=state, policy=policy, config=config, policy_hash=policy_hash,
+        execution_hash=execution_hash, simulation_id=simulation_id, lifecycle_id=lifecycle_id,
+        symbol=initial_observation.symbol, source_direction=initial_observation.source_direction,
+        entry_time_ms=initial_observation.entry_time_ms, entry_price=initial_observation.entry_price,
+        decision_count=decision_count, input_feature_sha256=input_feature_sha256,
+        input_derived_sha256=input_derived_sha256, source_schedule_type=source_schedule_type,
+        execution_resolved_through_ms=resolved_through, unresolved_reason=unresolved_reason,
+        execution_validation_status=(
+            EXECUTION_VALIDATION_MIXED_SOURCE_V3 if source_schedule_type == SOURCE_SCHEDULE_MICRO_V3
+            else EXECUTION_VALIDATION_NOT_REPLAYED_1M
+        ),
+    )
     return sim, deepcopy(log.events)
 
+
+def simulate_policy_for_lifecycle(
+    feature_rows: Sequence[Mapping], derived_rows: Sequence[Mapping], policy: ResearchPolicy,
+    *, config: PolicySimulationConfig = DEFAULT_POLICY_SIMULATION_CONFIG,
+    input_feature_sha256: str = "UNBOUND", input_derived_sha256: str = "UNBOUND",
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Replay one legacy Stage4/5 lifecycle through the sole Stage7 execution core."""
+    validate_policy_source_lifecycle(feature_rows, derived_rows, config=config)
+    feature_rows = list(feature_rows); derived_rows = list(derived_rows)
+    initial = PolicyObservation.from_source_rows(feature_rows[0], derived_rows[0])
+    steps: list[dict[str, Any]] = []
+    for feature, derived in zip(feature_rows[1:], derived_rows[1:]):
+        observation = PolicyObservation.from_source_rows(feature, derived)
+        bar = feature["latestClosed15mBar"]
+        steps.append({
+            "observation": observation,
+            "bar": bar,
+            "openTimeMs": int(bar["openTimeMs"]),
+            "closeBoundaryMs": int(feature["analysisTimeMs"]),
+            "sourceResolution": "15m",
+            "analysisPrice": float(feature["features"]["analysisPrice"]),
+            "legacyFeatureRow": feature,
+        })
+    return _simulate_policy_core(
+        initial_observation=initial, entry_source_observation_id=str(feature_rows[0]["pathSnapshotId"]),
+        steps=steps, policy=policy, config=config, source_schedule_type=SOURCE_SCHEDULE_LEGACY_15M,
+        force_extended_contract=False, evaluation_end_ms=int(feature_rows[-1]["analysisTimeMs"]),
+        input_feature_sha256=input_feature_sha256, input_derived_sha256=input_derived_sha256,
+    )
+
+
+def simulate_policy_for_micro_schedule(schedule, policy: ResearchPolicy, *,
+                                       config: PolicySimulationConfig = DEFAULT_POLICY_SIMULATION_CONFIG,
+                                       input_feature_sha256: str = "UNBOUND",
+                                       input_derived_sha256: str = "UNBOUND") -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Run a validated Phase4->Universal mixed schedule through the same Stage7 core.
+
+    This API never opens Phase5 Y artifacts and performs no network requests.
+    """
+    from .micro_source import MICRO_EXECUTION_SCHEDULE_TYPE, MicroExecutionSchedule
+    if not isinstance(schedule, MicroExecutionSchedule) or schedule.schedule_type != MICRO_EXECUTION_SCHEDULE_TYPE:
+        raise TypeError("schedule canonical MicroExecutionSchedule olmalıdır.")
+    initial = PolicyObservation.from_causal_payload(
+        schedule.initial_payload, source_resolution=schedule.initial_source_resolution,
+        source_observation_id=schedule.initial_source_observation_id,
+    )
+    steps: list[dict[str, Any]] = []
+    for step in schedule.steps:
+        observation = PolicyObservation.from_causal_payload(
+            step.causal_payload, source_resolution=step.source_resolution,
+            source_observation_id=step.source_observation_id,
+        )
+        analysis_price = step.causal_payload.get("analysisPrice")
+        steps.append({
+            "observation": observation,
+            "bar": step.bar,
+            "openTimeMs": step.open_time_ms,
+            "closeBoundaryMs": step.close_boundary_ms,
+            "sourceResolution": step.source_resolution,
+            "analysisPrice": analysis_price,
+            "legacyFeatureRow": None,
+        })
+    return _simulate_policy_core(
+        initial_observation=initial, entry_source_observation_id=schedule.entry_source_observation_id,
+        steps=steps, policy=policy, config=config, source_schedule_type=SOURCE_SCHEDULE_MICRO_V3,
+        force_extended_contract=True, evaluation_end_ms=schedule.evaluation_end_ms,
+        input_feature_sha256=input_feature_sha256, input_derived_sha256=input_derived_sha256,
+    )
+
+
+
+class _PersistedDecisionReplayPolicy:
+    """Deterministic replay-only policy reconstructed from durable POLICY_DECISION events.
+
+    This is not a second execution engine or a trading policy.  It only returns the exact
+    already-persisted causal decisions so the sole Stage7 execution core can re-run them.
+    """
+    def __init__(self, sim: Mapping, events: Sequence[Mapping]) -> None:
+        self.policy_id = str(sim["policyId"])
+        self.policy_version = str(sim["policyVersion"])
+        self.capability = str(sim["policyCapability"])
+        self._policy_config = deepcopy(dict(sim["policyConfig"]))
+        self._decisions: dict[tuple[str, int], PolicyDecision] = {}
+        for event in events:
+            if event.get("eventType") != EVENT_POLICY_DECISION:
+                continue
+            meta = event.get("metadata")
+            if not isinstance(meta, Mapping):
+                raise PolicySourceIntegrityError("Persisted POLICY_DECISION metadata mapping olmalıdır.")
+            try:
+                decision = PolicyDecision(
+                    policy_id=str(meta["policyId"]),
+                    path_snapshot_id=str(meta["pathSnapshotId"]),
+                    analysis_time_ms=int(meta["analysisTimeMs"]),
+                    actions=tuple(PolicyAction.from_dict(action) for action in meta["actions"]),
+                    reason_codes=tuple(meta.get("reasonCodes", ())),
+                    policy_metadata=dict(meta.get("policyMetadata", {})),
+                )
+            except (KeyError, TypeError, ValueError) as error:
+                raise PolicySourceIntegrityError(f"Persisted POLICY_DECISION replay contract bozuk: {error}") from error
+            core_meta = {k: v for k, v in meta.items() if k not in {"sourceObservationId", "sourceResolution", "featureCutoffTimeMs"}}
+            if decision.to_dict() != core_meta:
+                raise PolicySourceIntegrityError("Persisted POLICY_DECISION deterministic payload mismatch.")
+            if "featureCutoffTimeMs" in meta:
+                cutoff = meta["featureCutoffTimeMs"]
+                if isinstance(cutoff, bool) or not isinstance(cutoff, int) or cutoff > decision.analysis_time_ms:
+                    raise PolicySourceIntegrityError("Persisted POLICY_DECISION feature cutoff causality bozuk.")
+            key = (decision.path_snapshot_id, decision.analysis_time_ms)
+            if key in self._decisions:
+                raise PolicySourceIntegrityError("Persisted duplicate POLICY_DECISION observation identity.")
+            self._decisions[key] = decision
+
+    @property
+    def policy_config(self) -> Mapping[str, Any]:
+        return deepcopy(self._policy_config)
+
+    def initialize(self, entry_observation: PolicyObservation) -> dict[str, Any]:
+        return {}
+
+    def decide(self, observation: PolicyObservation, state: Any) -> PolicyDecision:
+        key = (observation.path_snapshot_id, observation.analysis_time_ms)
+        decision = self._decisions.get(key)
+        if decision is None:
+            raise PolicySourceIntegrityError(
+                "Durable replay expected POLICY_DECISION missing for causal observation: "
+                f"{observation.path_snapshot_id}@{observation.analysis_time_ms}"
+            )
+        return decision
+
+
+def _execution_config_from_simulation(sim: Mapping) -> PolicySimulationConfig:
+    payload = dict(sim["executionConfig"])
+    payload.pop("executionConfigVersion", None)
+    try:
+        return PolicySimulationConfig(
+            source_interval_minutes=payload["sourceIntervalMinutes"],
+            tracked_horizon_minutes=payload["trackedHorizonMinutes"],
+            execution_mode=payload["executionMode"],
+            ambiguity_policy=payload["ambiguityPolicy"],
+            allow_partials=payload["allowPartials"],
+            allow_short=payload["allowShort"],
+            cost_model=payload["costModel"],
+            entry_bps=payload["entryBps"],
+            exit_bps=payload["exitBps"],
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise PolicySourceIntegrityError(f"Persisted executionConfig replay için geçersiz: {error}") from error
+
+
+def validate_micro_simulation_against_schedule(sim: Mapping, events: Sequence[Mapping], schedule) -> None:
+    """Re-run durable micro decisions through the sole Stage7 core and require exact parity.
+
+    A2: order/action identities are reconstructed exclusively from persisted causal
+    decision provenance and source identity.  No hidden in-memory identity is trusted.
+    A3: any gap under active resting risk deterministically replays the same terminal
+    PARTIAL boundary and therefore forbids later exact execution events.
+    """
+    from .micro_source import MICRO_EXECUTION_SCHEDULE_TYPE, MicroExecutionSchedule
+    if not isinstance(schedule, MicroExecutionSchedule) or schedule.schedule_type != MICRO_EXECUTION_SCHEDULE_TYPE:
+        raise TypeError("schedule canonical MicroExecutionSchedule olmalıdır.")
+    validate_policy_simulation_record(sim)
+    validate_policy_event_sequence(events, str(sim["simulationId"]))
+    if sim.get("sourceScheduleType") != SOURCE_SCHEDULE_MICRO_V3:
+        raise PolicySourceIntegrityError("Micro durable replay sourceScheduleType uyuşmuyor.")
+    if str(sim["lifecycleId"]) != str(schedule.initial_payload["lifecycleId"]):
+        raise PolicySourceIntegrityError("Micro durable replay lifecycleId schedule ile uyuşmuyor.")
+    policy = _PersistedDecisionReplayPolicy(sim, events)
+    config = _execution_config_from_simulation(sim)
+    replay_sim, replay_events = simulate_policy_for_micro_schedule(
+        schedule, policy, config=config,
+        input_feature_sha256=str(sim["inputFeatureArtifactSha256"]),
+        input_derived_sha256=str(sim["inputDerivedArtifactSha256"]),
+    )
+    if _canonical_json(replay_sim) != _canonical_json(sim):
+        raise PolicySourceIntegrityError("Micro durable replay simulation canonical mismatch.")
+    if len(replay_events) != len(events):
+        raise PolicySourceIntegrityError("Micro durable replay event count mismatch.")
+    for index, (actual, expected) in enumerate(zip(events, replay_events)):
+        if _canonical_json(actual) != _canonical_json(expected):
+            raise PolicySourceIntegrityError(f"Micro durable replay event mismatch at sequence {index}.")
+
+
+def reconstruct_order_id_from_decision_event(*, lifecycle_id: str, decision_event: Mapping,
+                                             action_index: int, order_type: str) -> str:
+    """Public audit helper: reconstruct a resting-order ID from persisted decision provenance."""
+    if decision_event.get("eventType") != EVENT_POLICY_DECISION:
+        raise ValueError("decision_event POLICY_DECISION olmalıdır.")
+    meta = decision_event.get("metadata")
+    if not isinstance(meta, Mapping):
+        raise ValueError("decision_event metadata mapping olmalıdır.")
+    decision_id = meta.get("decisionId")
+    if not isinstance(decision_id, str) or not decision_id.strip():
+        raise ValueError("Persisted decisionId non-empty str olmalıdır.")
+    simulation_id = decision_event.get("simulationId")
+    if not isinstance(simulation_id, str) or not simulation_id.strip():
+        raise ValueError("Persisted simulationId non-empty str olmalıdır.")
+    return deterministic_order_id(
+        lifecycle_id, decision_id, action_index, order_type, simulation_id=simulation_id
+    )
 
 
 def validate_simulation_against_source_events(sim: Mapping, events: Sequence[Mapping], feature_rows: Sequence[Mapping]) -> None:
@@ -757,6 +1258,7 @@ def validate_simulation_against_source_events(sim: Mapping, events: Sequence[Map
     last_exit_event: Mapping | None = None
     decision_actions: dict[str, list[Mapping[str, Any]]] = {}
     decision_times: dict[str, int] = {}
+    decision_ids: dict[str, str] = {}
     decision_count = 0
     # Stage 7B: simulation satırındaki bütün türetilmiş özet alanlarını durable
     # event log'dan yeniden kur.  Bu policy'yi yeniden çalıştırmaz; event/source
@@ -816,18 +1318,19 @@ def validate_simulation_against_source_events(sim: Mapping, events: Sequence[Map
         return actions, decision_time
 
     def require_action(path_id: str, action_type: str, *, price: float | None = None,
-                       fraction: float | None = None, event: Mapping | None = None) -> None:
+                       fraction: float | None = None, event: Mapping | None = None) -> tuple[Mapping[str, Any], int, int]:
         actions, decision_time = decision_for(path_id)
-        matches = [a for a in actions if a.get("type") == action_type]
+        matches = [(index, a) for index, a in enumerate(actions) if a.get("type") == action_type]
         if len(matches) != 1:
             raise PolicySourceIntegrityError(f"Execution event {action_type} decision action ile uyuşmuyor.")
-        action = matches[0]
+        action_index, action = matches[0]
         if price is not None and abs(float(action.get("price")) - float(price)) > 1e-12:
             raise PolicySourceIntegrityError(f"{action_type} action/event price mismatch.")
         if fraction is not None and abs(float(action.get("fraction")) - float(fraction)) > 1e-12:
             raise PolicySourceIntegrityError(f"{action_type} action/event fraction mismatch.")
         if event is not None and event.get("decisionObservedAtMs") != decision_time:
             raise PolicySourceIntegrityError(f"{action_type} decisionObservedAtMs source decision ile uyuşmuyor.")
+        return action, action_index, decision_time
 
     def next_bar_for_decision(path_id: str) -> Mapping:
         row = by_path.get(path_id)
@@ -865,11 +1368,18 @@ def validate_simulation_against_source_events(sim: Mapping, events: Sequence[Map
                 raise PolicySourceIntegrityError("POLICY_DECISION remainingFraction replay ile uyuşmuyor.")
             if event["reason"] != "POLICY_DECISION":
                 raise PolicySourceIntegrityError("POLICY_DECISION reason uyuşmuyor.")
-            expected_meta = {"decisionId", "policyId", "pathSnapshotId", "analysisTimeMs", "actions", "reasonCodes", "policyMetadata"}
-            if not isinstance(meta, Mapping) or set(meta) != expected_meta:
+            base_meta = {"decisionId", "policyId", "pathSnapshotId", "analysisTimeMs", "actions", "reasonCodes", "policyMetadata"}
+            extended_meta = base_meta | {"sourceObservationId", "sourceResolution", "featureCutoffTimeMs"}
+            if not isinstance(meta, Mapping) or set(meta) not in {frozenset(base_meta), frozenset(extended_meta)}:
                 raise PolicySourceIntegrityError("POLICY_DECISION metadata exact schema mismatch.")
             if meta.get("pathSnapshotId") != event["pathSnapshotId"] or meta.get("analysisTimeMs") != source_time or meta.get("policyId") != sim["policyId"]:
                 raise PolicySourceIntegrityError("POLICY_DECISION metadata identity mismatch.")
+            if set(meta) == extended_meta:
+                if meta.get("sourceObservationId") != event["pathSnapshotId"] or meta.get("sourceResolution") != "15m":
+                    raise PolicySourceIntegrityError("POLICY_DECISION extended source provenance mismatch.")
+                cutoff = meta.get("featureCutoffTimeMs")
+                if isinstance(cutoff, bool) or not isinstance(cutoff, int) or cutoff > source_time:
+                    raise PolicySourceIntegrityError("POLICY_DECISION extended feature cutoff causality bozuk.")
             if not isinstance(meta.get("actions"), list) or not meta["actions"]:
                 raise PolicySourceIntegrityError("POLICY_DECISION actions non-empty list olmalıdır.")
             if not isinstance(meta.get("reasonCodes"), list) or any(not isinstance(code, str) or not code.strip() for code in meta["reasonCodes"]):
@@ -877,7 +1387,7 @@ def validate_simulation_against_source_events(sim: Mapping, events: Sequence[Map
             if not isinstance(meta.get("policyMetadata"), Mapping):
                 raise PolicySourceIntegrityError("POLICY_DECISION policyMetadata mapping olmalıdır.")
             try:
-                actions = tuple(PolicyAction(**dict(action)) for action in meta["actions"])
+                actions = tuple(PolicyAction.from_dict(dict(action)) for action in meta["actions"])
                 rebuilt = PolicyDecision(
                     policy_id=str(meta["policyId"]),
                     path_snapshot_id=str(meta["pathSnapshotId"]),
@@ -888,7 +1398,8 @@ def validate_simulation_against_source_events(sim: Mapping, events: Sequence[Map
                 )
             except (TypeError, ValueError) as error:
                 raise PolicySourceIntegrityError(f"POLICY_DECISION canonical contract bozuk: {error}") from error
-            if rebuilt.to_dict() != dict(meta):
+            core_meta = {k: v for k, v in meta.items() if k not in {"sourceObservationId", "sourceResolution", "featureCutoffTimeMs"}}
+            if rebuilt.to_dict() != core_meta:
                 raise PolicySourceIntegrityError("POLICY_DECISION deterministic identity/payload mismatch.")
             validate_policy_decision_structure(rebuilt)
             path_id = str(event["pathSnapshotId"])
@@ -896,6 +1407,7 @@ def validate_simulation_against_source_events(sim: Mapping, events: Sequence[Map
                 raise PolicySourceIntegrityError("Aynı pathSnapshotId için duplicate POLICY_DECISION.")
             decision_actions[path_id] = [a.to_dict() for a in actions]
             decision_times[path_id] = source_time
+            decision_ids[path_id] = str(meta["decisionId"])
             decision_count += 1
             continue
 
@@ -914,16 +1426,73 @@ def validate_simulation_against_source_events(sim: Mapping, events: Sequence[Map
             mode = event["metadata"].get("executionMode")
             if mode not in {RESTING_GENERIC, RESTING_LEGACY_TPSL}:
                 raise PolicySourceIntegrityError("ORDER_UPDATED executionMode geçersiz.")
-            order = {"price": float(event["price"]), "mode": mode, "side": event["side"]}
             reason = str(event["reason"])
-            if reason == "SET_LONG_STOP": action_type = ACTION_SET_LONG_STOP; active_stop = order
-            elif reason == "SET_LONG_TAKE_PROFIT": action_type = ACTION_SET_LONG_TAKE_PROFIT; active_tp = order
-            elif reason == "SET_SHORT_STOP": action_type = ACTION_SET_SHORT_STOP; active_stop = order
-            elif reason == "SET_SHORT_TAKE_PROFIT": action_type = ACTION_SET_SHORT_TAKE_PROFIT; active_tp = order
+            if reason == "SET_LONG_STOP": action_type = ACTION_SET_LONG_STOP; order_type = "LONG_STOP"
+            elif reason == "SET_LONG_TAKE_PROFIT": action_type = ACTION_SET_LONG_TAKE_PROFIT; order_type = "LONG_TAKE_PROFIT"
+            elif reason == "SET_SHORT_STOP": action_type = ACTION_SET_SHORT_STOP; order_type = "SHORT_STOP"
+            elif reason == "SET_SHORT_TAKE_PROFIT": action_type = ACTION_SET_SHORT_TAKE_PROFIT; order_type = "SHORT_TAKE_PROFIT"
             else: raise PolicySourceIntegrityError("ORDER_UPDATED reason unknown.")
-            require_action(str(event["pathSnapshotId"]), action_type, price=float(event["price"]), event=event)
+            _, action_index, _ = require_action(str(event["pathSnapshotId"]), action_type, price=float(event["price"]), event=event)
+            decision_id = decision_ids[str(event["pathSnapshotId"])]
+            order = {
+                "price": float(event["price"]), "mode": mode, "side": event["side"],
+                "orderId": deterministic_order_id(
+                    str(sim["lifecycleId"]), decision_id, action_index, order_type,
+                    simulation_id=str(sim["simulationId"]),
+                ),
+                "originDecisionId": decision_id,
+            }
+            if action_type in {ACTION_SET_LONG_STOP, ACTION_SET_SHORT_STOP}: active_stop = order
+            else: active_tp = order
             if event["side"] != current_side:
                 raise PolicySourceIntegrityError("ORDER_UPDATED side current position ile uyuşmuyor.")
+            continue
+
+        if et == EVENT_ORDER_CANCELLED:
+            require_event_clock(event)
+            if event["positionStateBefore"] != POSITION_LONG or event["positionStateAfter"] != POSITION_LONG or current_side != "LONG":
+                raise PolicySourceIntegrityError("ORDER_CANCELLED LONG_OPEN state gerektirir.")
+            if event["fraction"] is not None or abs(float(event["remainingFraction"]) - remaining) > 1e-12:
+                raise PolicySourceIntegrityError("ORDER_CANCELLED fraction state mismatch.")
+            if event["reason"] != "CANCEL_LONG_STOP":
+                raise PolicySourceIntegrityError("ORDER_CANCELLED reason mismatch.")
+            meta = event["metadata"]
+            expected_cancel_meta = {
+                "actionId", "orderId", "requestedOrderId", "originDecisionId",
+                "cancelledOrderType", "cancelledStopPrice", "executionMode",
+                "effectiveSourceObservationId", "sourceResolution",
+            }
+            if not isinstance(meta, Mapping) or set(meta) != expected_cancel_meta:
+                raise PolicySourceIntegrityError("ORDER_CANCELLED metadata exact schema mismatch.")
+            action, action_index, decision_time = require_action(str(event["pathSnapshotId"]), ACTION_CANCEL_LONG_STOP, event=event)
+            if active_stop is None:
+                raise PolicySourceIntegrityError("ORDER_CANCELLED active stop yok.")
+            requested = action.get("requestedOrderId")
+            if requested != active_stop.get("orderId"):
+                raise PolicySourceIntegrityError("ORDER_CANCELLED requestedOrderId stale/mismatch.")
+            decision_id = decision_ids[str(event["pathSnapshotId"])]
+            expected_action_id = deterministic_action_id(decision_id, action_index)
+            if meta["actionId"] != expected_action_id or meta["orderId"] != active_stop["orderId"] or meta["requestedOrderId"] != requested:
+                raise PolicySourceIntegrityError("ORDER_CANCELLED durable order/action identity mismatch.")
+            if meta["originDecisionId"] != active_stop["originDecisionId"] or meta["cancelledOrderType"] != "LONG_STOP":
+                raise PolicySourceIntegrityError("ORDER_CANCELLED origin/type mismatch.")
+            if abs(float(meta["cancelledStopPrice"]) - float(active_stop["price"])) > 1e-12 or abs(float(event["price"]) - float(active_stop["price"])) > 1e-12:
+                raise PolicySourceIntegrityError("ORDER_CANCELLED stop price mismatch.")
+            if meta["executionMode"] != active_stop["mode"]:
+                raise PolicySourceIntegrityError("ORDER_CANCELLED execution mode mismatch.")
+            nxt = next_bar_for_decision(str(event["pathSnapshotId"])); bar = nxt["latestClosed15mBar"]
+            if event["executionTimeMs"] != bar["openTimeMs"]:
+                raise PolicySourceIntegrityError("ORDER_CANCELLED next-bar-open activation mismatch.")
+            try:
+                expected_source = _effective_source_provenance(str(nxt["pathSnapshotId"]), "15m")
+            except PolicySimulationError as error:
+                raise PolicySourceIntegrityError(str(error)) from error
+            if (
+                meta["effectiveSourceObservationId"] != expected_source["effectiveSourceObservationId"]
+                or meta["sourceResolution"] != expected_source["sourceResolution"]
+            ):
+                raise PolicySourceIntegrityError("ORDER_CANCELLED effective source provenance mismatch.")
+            active_stop = None
             continue
 
         if et == EVENT_POSITION_OPENED and event["side"] == "SHORT":
@@ -1158,8 +1727,43 @@ def validate_policy_event_record(event: Mapping) -> None:
     }
     if set(event) != expected:
         raise ValueError("Stage7 event exact schema uyuşmuyor.")
-    if event["schemaVersion"] != POST_ENTRY_POLICY_SCHEMA_VERSION or event["engineVersion"] != POST_ENTRY_POLICY_ENGINE_VERSION:
+    version_pair = (event["schemaVersion"], event["engineVersion"])
+    if version_pair not in {
+        (POST_ENTRY_POLICY_LEGACY_SCHEMA_VERSION, POST_ENTRY_POLICY_LEGACY_ENGINE_VERSION),
+        (POST_ENTRY_POLICY_EXTENDED_SCHEMA_VERSION, POST_ENTRY_POLICY_EXTENDED_ENGINE_VERSION),
+    }:
         raise ValueError("Stage7 event version uyuşmuyor.")
+    legacy_pair = (POST_ENTRY_POLICY_LEGACY_SCHEMA_VERSION, POST_ENTRY_POLICY_LEGACY_ENGINE_VERSION)
+    extended_pair = (POST_ENTRY_POLICY_EXTENDED_SCHEMA_VERSION, POST_ENTRY_POLICY_EXTENDED_ENGINE_VERSION)
+    event_type = event.get("eventType")
+    metadata = event.get("metadata")
+    if event_type == EVENT_ORDER_CANCELLED and version_pair != extended_pair:
+        raise ValueError("ORDER_CANCELLED yalnız Stage7 extended 1.1 contract altında geçerlidir.")
+    if event_type == EVENT_POLICY_DECISION:
+        if not isinstance(metadata, Mapping):
+            raise ValueError("POLICY_DECISION metadata mapping olmalıdır.")
+        base_meta = {
+            "decisionId", "policyId", "pathSnapshotId", "analysisTimeMs",
+            "actions", "reasonCodes", "policyMetadata",
+        }
+        extended_meta = base_meta | {"sourceObservationId", "sourceResolution", "featureCutoffTimeMs"}
+        if version_pair == legacy_pair:
+            if set(metadata) != base_meta:
+                raise ValueError("Legacy 1.0 POLICY_DECISION extended provenance taşıyamaz.")
+        elif version_pair == extended_pair:
+            if set(metadata) != extended_meta:
+                raise ValueError("Extended 1.1 POLICY_DECISION source provenance zorunludur.")
+            source_observation_id = metadata.get("sourceObservationId")
+            if not isinstance(source_observation_id, str) or not source_observation_id.strip():
+                raise ValueError("Extended POLICY_DECISION sourceObservationId non-empty str olmalıdır.")
+            if metadata.get("sourceResolution") not in {"1m", "5m", "15m"}:
+                raise ValueError("Extended POLICY_DECISION sourceResolution 1m/5m/15m olmalıdır.")
+            cutoff = metadata.get("featureCutoffTimeMs")
+            decision_time = event.get("decisionObservedAtMs")
+            if isinstance(cutoff, bool) or not isinstance(cutoff, int):
+                raise ValueError("Extended POLICY_DECISION featureCutoffTimeMs int olmalıdır.")
+            if decision_time is not None and cutoff > int(decision_time):
+                raise ValueError("Extended POLICY_DECISION featureCutoffTimeMs gelecekte olamaz.")
     for key in ("eventId", "simulationId", "eventType"):
         if not isinstance(event[key], str) or not event[key].strip():
             raise ValueError(f"event.{key} non-empty str olmalıdır.")
@@ -1205,7 +1809,7 @@ def validate_policy_event_sequence(events: Sequence[Mapping], simulation_id: str
 
 
 def validate_policy_simulation_record(sim: Mapping) -> None:
-    expected = {
+    base_expected = {
         "schemaVersion", "engineVersion", "simulationId", "policyId", "policyVersion",
         "policyCapability", "policyConfig", "policyConfigHash", "executionConfig", "executionConfigHash", "lifecycleId", "symbol",
         "sourceDirection", "entryTimeMs", "entryPrice", "finalPositionState", "exitTimeMs",
@@ -1215,10 +1819,17 @@ def validate_policy_simulation_record(sim: Mapping) -> None:
         "fundingCostIncluded", "executionValidationStatus", "evaluationAnchorPathSnapshotId",
         "excludedFromStatistics", "legSummaries",
     }
+    version_pair = (sim.get("schemaVersion"), sim.get("engineVersion"))
+    if version_pair == (POST_ENTRY_POLICY_LEGACY_SCHEMA_VERSION, POST_ENTRY_POLICY_LEGACY_ENGINE_VERSION):
+        expected = base_expected
+        extended = False
+    elif version_pair == (POST_ENTRY_POLICY_EXTENDED_SCHEMA_VERSION, POST_ENTRY_POLICY_EXTENDED_ENGINE_VERSION):
+        expected = base_expected | {"sourceScheduleType", "executionResolvedThroughMs", "unresolvedReason"}
+        extended = True
+    else:
+        raise ValueError("Stage7 simulation version uyuşmuyor.")
     if set(sim) != expected:
         raise ValueError("Stage7 simulation exact schema uyuşmuyor.")
-    if sim["schemaVersion"] != POST_ENTRY_POLICY_SCHEMA_VERSION or sim["engineVersion"] != POST_ENTRY_POLICY_ENGINE_VERSION:
-        raise ValueError("Stage7 simulation version uyuşmuyor.")
     for key in ("simulationId", "policyId", "policyVersion", "policyConfigHash", "executionConfigHash", "lifecycleId", "symbol", "sourceDirection", "inputFeatureArtifactSha256", "inputDerivedArtifactSha256"):
         if not isinstance(sim[key], str) or not sim[key].strip():
             raise ValueError(f"simulation.{key} non-empty str olmalıdır.")
@@ -1250,31 +1861,44 @@ def validate_policy_simulation_record(sim: Mapping) -> None:
     if sim["executionConfigHash"] != policy_execution_config_hash(cfg):
         raise ValueError("executionConfigHash payload ile uyuşmuyor.")
     expected_simulation_id = deterministic_simulation_id(
-        str(sim["lifecycleId"]), str(sim["policyConfigHash"]), str(sim["executionConfigHash"])
+        str(sim["lifecycleId"]), str(sim["policyConfigHash"]), str(sim["executionConfigHash"]),
+        str(sim.get("sourceScheduleType", SOURCE_SCHEDULE_LEGACY_15M)),
     )
     if sim["simulationId"] != expected_simulation_id:
         raise ValueError("simulationId deterministic lifecycle/policy/execution hash ile uyuşmuyor.")
     if sim["sourceDirection"] != "LONG":
         raise ValueError("Stage7 v1 sourceDirection LONG olmalıdır.")
-    if sim["finalPositionState"] != POSITION_FLAT:
+    quality = sim.get("simulationQuality")
+    if quality == SIM_COMPLETE and sim["finalPositionState"] != POSITION_FLAT:
         raise ValueError("Completed simulation finalPositionState FLAT olmalıdır.")
-    for key in ("entryTimeMs", "exitTimeMs", "eventCount", "decisionCount"):
+    if quality == SIM_PARTIAL and sim["finalPositionState"] not in {POSITION_LONG, POSITION_SHORT, POSITION_FLAT}:
+        raise ValueError("PARTIAL simulation finalPositionState geçersiz.")
+    for key in ("entryTimeMs", "eventCount", "decisionCount"):
         if isinstance(sim[key], bool) or not isinstance(sim[key], int):
             raise ValueError(f"simulation.{key} int olmalıdır.")
-    if sim["eventCount"] < 2 or sim["decisionCount"] < 0:
+    for key in ("exitTimeMs",):
+        if sim[key] is not None and (isinstance(sim[key], bool) or not isinstance(sim[key], int)):
+            raise ValueError(f"simulation.{key} int/null olmalıdır.")
+    if sim["eventCount"] < 1 or sim["decisionCount"] < 0:
         raise ValueError("event/decision count geçersiz.")
     _finite(sim["entryPrice"], "entryPrice", positive=True)
-    _finite(sim["exitPrice"], "exitPrice", positive=True)
+    if sim["exitPrice"] is not None:
+        _finite(sim["exitPrice"], "exitPrice", positive=True)
     for key in ("grossReturnPct", "realizedGrossReturnPct", "executionCostPct", "netReturnPct", "maxPositionFraction", "finalPositionFraction"):
         _finite(sim[key], key, non_negative=(key in {"executionCostPct", "maxPositionFraction", "finalPositionFraction"}))
     if abs(float(sim["grossReturnPct"]) - float(sim["realizedGrossReturnPct"])) > 1e-9:
         raise ValueError("Final simulation gross == realized gross olmalıdır.")
     if abs(float(sim["netReturnPct"]) - (float(sim["grossReturnPct"]) - float(sim["executionCostPct"]))) > 1e-9:
         raise ValueError("netReturnPct gross-cost ile eşleşmiyor.")
-    if float(sim["finalPositionFraction"]) != 0.0:
+    if float(sim["finalPositionFraction"]) > 1.0 + 1e-12:
+        raise ValueError("finalPositionFraction <= 1 olmalıdır.")
+    if quality == SIM_COMPLETE and float(sim["finalPositionFraction"]) != 0.0:
         raise ValueError("Completed simulation final fraction 0 olmalıdır.")
-    if not isinstance(sim["rawExitReason"], str) or not sim["rawExitReason"].strip():
-        raise ValueError("rawExitReason non-empty str olmalıdır.")
+    if quality == SIM_COMPLETE:
+        if not isinstance(sim["rawExitReason"], str) or not sim["rawExitReason"].strip():
+            raise ValueError("rawExitReason non-empty str olmalıdır.")
+    elif sim["rawExitReason"] is not None and not isinstance(sim["rawExitReason"], str):
+        raise ValueError("PARTIAL rawExitReason str/null olmalıdır.")
     if type(sim["ambiguousBothHit"]) is not bool:
         raise ValueError("ambiguousBothHit bool olmalıdır.")
     if sim["simulationQuality"] not in {SIM_COMPLETE, SIM_PARTIAL, SIM_FAILED}:
@@ -1285,14 +1909,23 @@ def validate_policy_simulation_record(sim: Mapping) -> None:
         raise ValueError("simulation.error str/null olmalıdır.")
     if type(sim["fundingCostIncluded"]) is not bool or sim["fundingCostIncluded"]:
         raise ValueError("Stage7 fundingCostIncluded false olmalıdır.")
-    if sim["executionValidationStatus"] != EXECUTION_VALIDATION_NOT_REPLAYED_1M:
+    if sim["executionValidationStatus"] not in {EXECUTION_VALIDATION_NOT_REPLAYED_1M, EXECUTION_VALIDATION_MIXED_SOURCE_V3}:
         raise ValueError("executionValidationStatus geçersiz.")
+    if extended:
+        if sim["sourceScheduleType"] not in {SOURCE_SCHEDULE_LEGACY_15M, SOURCE_SCHEDULE_MICRO_V3}:
+            raise ValueError("sourceScheduleType geçersiz.")
+        if isinstance(sim["executionResolvedThroughMs"], bool) or not isinstance(sim["executionResolvedThroughMs"], int):
+            raise ValueError("executionResolvedThroughMs int olmalıdır.")
+        if sim["simulationQuality"] == SIM_COMPLETE and sim["unresolvedReason"] is not None:
+            raise ValueError("COMPLETE unresolvedReason=null gerektirir.")
+        if sim["simulationQuality"] == SIM_PARTIAL and (not isinstance(sim["unresolvedReason"], str) or not sim["unresolvedReason"].strip()):
+            raise ValueError("PARTIAL unresolvedReason non-empty str gerektirir.")
     if sim["evaluationAnchorPathSnapshotId"] is not None and not isinstance(sim["evaluationAnchorPathSnapshotId"], str):
         raise ValueError("evaluationAnchorPathSnapshotId str/null olmalıdır.")
     if type(sim["excludedFromStatistics"]) is not bool:
         raise ValueError("excludedFromStatistics bool olmalıdır.")
-    if not isinstance(sim["legSummaries"], list) or not sim["legSummaries"]:
-        raise ValueError("legSummaries non-empty list olmalıdır.")
+    if not isinstance(sim["legSummaries"], list) or (quality == SIM_COMPLETE and not sim["legSummaries"]):
+        raise ValueError("COMPLETE legSummaries non-empty list olmalıdır.")
     sides: list[str] = []
     leg_gross = 0.0
     previous_exit_time: int | None = None
@@ -1316,27 +1949,38 @@ def validate_policy_simulation_record(sim: Mapping) -> None:
         if not isinstance(leg["exitReason"], str) or not leg["exitReason"].strip():
             raise ValueError("leg.exitReason non-empty str olmalıdır.")
         leg_gross += float(leg["grossReturnContributionPct"])
-    if sides not in (["LONG"], ["LONG", "SHORT"]):
-        raise ValueError("Stage7 v1 leg sequence LONG veya LONG->SHORT olmalıdır.")
-    if abs(leg_gross - float(sim["grossReturnPct"])) > 1e-8:
-        raise ValueError("legSummaries gross toplamı simulation gross ile uyuşmuyor.")
-    last_leg = sim["legSummaries"][-1]
-    if int(last_leg["exitTimeMs"]) != int(sim["exitTimeMs"]):
-        raise ValueError("Final leg exitTime simulation exitTime ile uyuşmuyor.")
-    if abs(float(last_leg["exitPrice"]) - float(sim["exitPrice"])) > 1e-12:
-        raise ValueError("Final leg exitPrice simulation exitPrice ile uyuşmuyor.")
-    if str(last_leg["exitReason"]) != str(sim["exitReason"]):
-        raise ValueError("Final leg exitReason simulation exitReason ile uyuşmuyor.")
+    if quality == SIM_COMPLETE:
+        if sides not in (["LONG"], ["LONG", "SHORT"]):
+            raise ValueError("Stage7 v1 leg sequence LONG veya LONG->SHORT olmalıdır.")
+        if abs(leg_gross - float(sim["grossReturnPct"])) > 1e-8:
+            raise ValueError("legSummaries gross toplamı simulation gross ile uyuşmuyor.")
+        last_leg = sim["legSummaries"][-1]
+        if int(last_leg["exitTimeMs"]) != int(sim["exitTimeMs"]):
+            raise ValueError("Final leg exitTime simulation exitTime ile uyuşmuyor.")
+        if abs(float(last_leg["exitPrice"]) - float(sim["exitPrice"])) > 1e-12:
+            raise ValueError("Final leg exitPrice simulation exitPrice ile uyuşmuyor.")
+        if str(last_leg["exitReason"]) != str(sim["exitReason"]):
+            raise ValueError("Final leg exitReason simulation exitReason ile uyuşmuyor.")
+    else:
+        if sides not in ([], ["LONG"], ["LONG", "SHORT"]):
+            raise ValueError("PARTIAL leg sequence geçersiz.")
+        if abs(leg_gross - float(sim["grossReturnPct"])) > 1e-8 and sim["legSummaries"]:
+            # A partially closed current leg may have realized PnL not yet materialized as a completed leg summary.
+            if sim["finalPositionState"] == POSITION_FLAT:
+                raise ValueError("PARTIAL FLAT leg gross mismatch.")
     _canonical_json(sim)
 
 
 __all__ = [
     "PolicySimulationError", "PolicySourceIntegrityError", "validate_policy_source_lifecycle",
-    "simulate_policy_for_lifecycle", "validate_policy_event_record", "validate_policy_event_sequence",
-    "validate_simulation_against_source_events",
+    "simulate_policy_for_lifecycle", "simulate_policy_for_micro_schedule",
+    "validate_policy_event_record", "validate_policy_event_sequence",
+    "validate_simulation_against_source_events", "validate_micro_simulation_against_schedule",
     "validate_policy_simulation_record", "deterministic_simulation_id",
+    "deterministic_action_id", "deterministic_order_id", "reconstruct_order_id_from_decision_event",
     "EXIT_TRACK_END_FORCE_CLOSE", "EXIT_POLICY_MARKET", "EXIT_POLICY_PARTIAL_COMPLETE",
-    "EVENT_POSITION_OPENED", "EVENT_POLICY_DECISION", "EVENT_ORDER_UPDATED", "EVENT_MARKET_EXIT",
-    "EVENT_PARTIAL_EXIT", "EVENT_TAKE_PROFIT_HIT", "EVENT_STOP_LOSS_HIT",
+    "EVENT_POSITION_OPENED", "EVENT_POLICY_DECISION", "EVENT_ORDER_UPDATED", "EVENT_ORDER_CANCELLED",
+    "EVENT_MARKET_EXIT", "EVENT_PARTIAL_EXIT", "EVENT_TAKE_PROFIT_HIT", "EVENT_STOP_LOSS_HIT",
     "EVENT_FORCED_TRACK_END_CLOSE", "EVENT_POSITION_CLOSED",
+    "SOURCE_SCHEDULE_LEGACY_15M", "SOURCE_SCHEDULE_MICRO_V3",
 ]

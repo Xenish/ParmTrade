@@ -18,6 +18,11 @@ from typing import Any, Mapping, Sequence
 import main
 from feature_snapshot import FEATURE_SNAPSHOT_CORE_VERSION, FEATURE_SNAPSHOT_FIELDS
 from post_entry_phase_adapter import MainMarketPhaseReplayAdapter
+from market_structure_research.payload_store import (
+    ResearchPayloadStore,
+    read_jsonl as read_storage_jsonl,
+    validate_artifact_storage_contract,
+)
 
 from .acquisition import FrozenMarketDataProvider
 from .analysis_lab.config import AnalysisConfig, POST_ENTRY_ANALYSIS_ENGINE_VERSION, POST_ENTRY_ANALYSIS_SCHEMA_VERSION, stable_hash
@@ -70,6 +75,26 @@ def _sha_file(path: Path) -> str:
 
 
 def _jsonl(path: Path) -> list[dict[str, Any]]:
+    metadata_path = path.parent / "run_metadata.json"
+    if metadata_path.exists():
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise ReleaseIntegrityError(
+                f"Run metadata okunamadı: {metadata_path}: {error}"
+            ) from error
+        contract = metadata.get("artifactStorage") if isinstance(metadata, Mapping) else None
+        if contract is not None:
+            validate_artifact_storage_contract(contract)
+            return read_storage_jsonl(
+                path,
+                payload_store=ResearchPayloadStore(path.parent, create=False),
+                hydrate=True,
+            )
+        if metadata.get("mode") == "BATCH_HISTORICAL":
+            raise ReleaseIntegrityError(
+                "BATCH_HISTORICAL release input legacy inline storage kullanıyor."
+            )
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 

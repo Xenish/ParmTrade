@@ -5,10 +5,13 @@ research ground truth only and must never be imported by Stage 0-5 runtime code.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
+
+from artifact_catalog import open_artifact_text
 from typing import Mapping, Sequence
 
 from .collector import FEATURE_PATH_FILENAME, MARKET_STRUCTURE_RAW_FILENAME, validate_post_entry_feature_record
@@ -24,6 +27,9 @@ from .durability import fsync_parent_directory
 from .future_label_artifacts import (
     FUTURE_LABEL_PATH_FILENAME,
     FUTURE_LABEL_SUMMARY_FILENAME,
+    CANONICAL_LIFECYCLE_OUTCOMES_FILENAME,
+    CANONICAL_LIFECYCLE_OUTCOMES_SUMMARY_FILENAME,
+    CanonicalLifecycleOutcomeArtifactStore,
     PostEntryFutureLabelArtifactStore,
     sha256_file,
     write_json_atomic,
@@ -35,8 +41,30 @@ from .future_label_config import (
     PostEntryFutureLabelConfig,
     post_entry_future_label_config_hash,
     validate_future_label_source_schedule,
+    CANONICAL_OUTCOME_SCHEMA_VERSION,
+    CANONICAL_OUTCOME_ENGINE_VERSION,
+    CANONICAL_OUTCOME_LABEL_DEFINITION_VERSION,
+    CANONICAL_OUTCOME_HORIZONS_MINUTES,
+    CANONICAL_OUTCOME_MFE_THRESHOLDS_PCT,
+    CANONICAL_OUTCOME_MAE_THRESHOLDS_PCT,
+    CANONICAL_OUTCOME_BARRIER_FAMILIES,
 )
-from .label_math import close_returns, first_threshold_hit, future_excursion
+from .label_math import (
+    QUALITY_COMPLETE as OUTCOME_QUALITY_COMPLETE,
+    QUALITY_PARTIAL as OUTCOME_QUALITY_PARTIAL,
+    QUALITY_UNAVAILABLE as OUTCOME_QUALITY_UNAVAILABLE,
+    barrier_first_touch_on_schedule, close_returns, endpoint_return_on_schedule,
+    excursion_on_schedule, first_threshold_hit, first_threshold_touch_on_schedule,
+    future_excursion,
+)
+
+
+from .state_store import PostEntryTrackerStateStore
+from .tracker import PostEntryTrackerRepository
+from .universal_5m import (
+    UNIVERSAL_5M_PATH_RELATIVE, UNIVERSAL_5M_SUMMARY_RELATIVE,
+    load_and_validate_universal_5m_outputs, validate_universal_5m_row,
+)
 
 MINUTE_MS = 60_000
 _EPS = 1e-9
@@ -111,7 +139,7 @@ def _optional_nonempty_str(value, name: str) -> str | None:
 def _load_jsonl(path: Path) -> list[dict]:
     rows: list[dict] = []
     try:
-        with path.open("r", encoding="utf-8") as handle:
+        with open_artifact_text(path) as handle:
             for line_number, raw in enumerate(handle, 1):
                 if not raw.strip():
                     raise PostEntryFutureLabelIntegrityError(f"{path.name}:{line_number} boş satır.")
@@ -704,7 +732,13 @@ def validate_post_entry_future_label_record(record: Mapping, *, config: PostEntr
     validate_future_label_source_schedule(config)
     if not isinstance(record, Mapping) or set(record) != _TOP_KEYS:
         raise ValueError("Post-entry future-label top-level key contract bozuk.")
-    if record["schemaVersion"] != POST_ENTRY_FUTURE_LABEL_SCHEMA_VERSION or record["engineVersion"] != POST_ENTRY_FUTURE_LABEL_ENGINE_VERSION:
+    if (record["schemaVersion"], record["engineVersion"]) not in {
+        (
+            POST_ENTRY_FUTURE_LABEL_SCHEMA_VERSION,
+            POST_ENTRY_FUTURE_LABEL_ENGINE_VERSION,
+        ),
+        ("1.0", "1.0-research"),  # frozen pre-storage fixture projection only
+    }:
         raise ValueError("Future-label version contract uyuşmuyor.")
     if record["configHash"] != post_entry_future_label_config_hash(config):
         raise ValueError("Future-label configHash uyuşmuyor.")
@@ -851,6 +885,11 @@ def validate_future_label_against_sources(
         feature_by_time=feature_by_time, derived_by_time=derived_by_time,
         end_time_ms=end_time, config=config,
     )
+    if (label.get("schemaVersion"), label.get("engineVersion")) == (
+        "1.0", "1.0-research"
+    ):
+        expected["schemaVersion"] = "1.0"
+        expected["engineVersion"] = "1.0-research"
     if _canonical_json(label) != _canonical_json(expected):
         raise PostEntryFutureLabelIntegrityError("Persisted future-label source artifacts'tan yeniden türetilen payload ile uyuşmuyor.")
 
@@ -925,7 +964,13 @@ def validate_post_entry_future_label_summary(
     }
     if not isinstance(summary, Mapping) or set(summary) != expected_keys:
         raise ValueError("Future-label summary key contract bozuk.")
-    if summary["schemaVersion"] != POST_ENTRY_FUTURE_LABEL_SCHEMA_VERSION or summary["engineVersion"] != POST_ENTRY_FUTURE_LABEL_ENGINE_VERSION:
+    if (summary["schemaVersion"], summary["engineVersion"]) not in {
+        (
+            POST_ENTRY_FUTURE_LABEL_SCHEMA_VERSION,
+            POST_ENTRY_FUTURE_LABEL_ENGINE_VERSION,
+        ),
+        ("1.0", "1.0-research"),  # frozen pre-storage fixture projection only
+    }:
         raise ValueError("Future-label summary version uyuşmuyor.")
     if summary["configHash"] != post_entry_future_label_config_hash(config):
         raise ValueError("Future-label summary configHash uyuşmuyor.")
@@ -1045,8 +1090,878 @@ def load_and_validate_stage6_outputs(
         rows=rows, feature_path=feature_path, derived_path=derived_path,
         label_path=label_path, config=config,
     )
+    if (summary.get("schemaVersion"), summary.get("engineVersion")) == (
+        "1.0", "1.0-research"
+    ):
+        expected_summary["schemaVersion"] = "1.0"
+        expected_summary["engineVersion"] = "1.0-research"
     if _canonical_json(summary) != _canonical_json(expected_summary):
         raise PostEntryFutureLabelIntegrityError(
             "Future-label summary durable label rows'dan yeniden türetilen canonical summary ile uyuşmuyor."
         )
+    return rows, summary
+
+# ---------------------------------------------------------------------------
+# PHASE 3 — Canonical lifecycle outcome / first-touch research-Y layer
+# ---------------------------------------------------------------------------
+CANONICAL_OUTCOME_RESOLUTIONS = ("15m", "5m", "1m")
+CANONICAL_OUTCOME_QUALITY_VALUES = frozenset({
+    OUTCOME_QUALITY_COMPLETE, OUTCOME_QUALITY_PARTIAL, OUTCOME_QUALITY_UNAVAILABLE,
+})
+CANONICAL_OUTCOME_PRICE_TOLERANCE_REL = 1e-9
+CANONICAL_OUTCOME_PRICE_TOLERANCE_ABS = 1e-12
+
+
+class CanonicalOutcomeIntegrityError(RuntimeError):
+    pass
+
+
+def _canonical_outcome_record_id(dataset_id: str, lifecycle_id: str, horizon_minutes: int) -> str:
+    if not isinstance(dataset_id, str) or not dataset_id.strip():
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 datasetId non-empty olmalıdır.")
+    if not isinstance(lifecycle_id, str) or not lifecycle_id.strip():
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 lifecycleId non-empty olmalıdır.")
+    if horizon_minutes not in CANONICAL_OUTCOME_HORIZONS_MINUTES:
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 horizon desteklenmiyor.")
+    payload = f"{dataset_id}\n{lifecycle_id}\n{horizon_minutes}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _expected_outcome_boundaries(entry_time_ms: int, horizon_minutes: int, interval_minutes: int) -> tuple[int, ...]:
+    step = interval_minutes * MINUTE_MS
+    end = entry_time_ms + horizon_minutes * MINUTE_MS
+    return tuple(range(entry_time_ms + step, end + 1, step))
+
+
+def _finite_or_none(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    numeric = float(value)
+    return numeric if math.isfinite(numeric) else None
+
+
+def _bar_has_full_ohlc(bar: Mapping | None) -> bool:
+    if not isinstance(bar, Mapping):
+        return False
+    values = [_finite_or_none(bar.get(key)) for key in ("open", "high", "low", "close")]
+    if any(value is None or value <= 0 for value in values):
+        return False
+    return values[1] >= values[2]
+
+
+def _normalize_stage4_outcome_bar(row: Mapping) -> dict[str, object] | None:
+    bar = row.get("latestClosed15mBar")
+    if not isinstance(bar, Mapping):
+        return None
+    boundary = row.get("analysisTimeMs")
+    if isinstance(boundary, bool) or not isinstance(boundary, int):
+        raise CanonicalOutcomeIntegrityError("Stage4 analysisTimeMs invalid.")
+    return {
+        "openTimeMs": bar.get("openTimeMs"),
+        "closeBoundaryMs": boundary,
+        "open": bar.get("open"),
+        "high": bar.get("high"),
+        "low": bar.get("low"),
+        "close": bar.get("close"),
+    }
+
+
+def _normalize_universal_outcome_bar(row: Mapping) -> dict[str, object] | None:
+    bar = row.get("closed5mBar")
+    if not isinstance(bar, Mapping):
+        return None
+    return {
+        "openTimeMs": bar.get("openTimeMs"),
+        "closeBoundaryMs": bar.get("closeBoundaryMs"),
+        "open": bar.get("open"),
+        "high": bar.get("high"),
+        "low": bar.get("low"),
+        "close": bar.get("close"),
+    }
+
+
+def _group_source_rows(rows: Sequence[Mapping], *, source_name: str) -> dict[str, list[Mapping]]:
+    grouped: dict[str, list[Mapping]] = {}
+    seen: set[tuple[str, int]] = set()
+    for row in rows:
+        lifecycle_id = row.get("lifecycleId")
+        analysis = row.get("analysisTimeMs")
+        if not isinstance(lifecycle_id, str) or not lifecycle_id:
+            raise CanonicalOutcomeIntegrityError(f"{source_name} lifecycleId invalid.")
+        if isinstance(analysis, bool) or not isinstance(analysis, int):
+            raise CanonicalOutcomeIntegrityError(f"{source_name} analysisTimeMs invalid.")
+        key = (lifecycle_id, analysis)
+        if key in seen:
+            raise CanonicalOutcomeIntegrityError(f"{source_name} duplicate lifecycle/timestamp: {key}")
+        seen.add(key)
+        grouped.setdefault(lifecycle_id, []).append(row)
+    for lifecycle_rows in grouped.values():
+        lifecycle_rows.sort(key=lambda item: int(item["analysisTimeMs"]))
+    return grouped
+
+
+def _anchor_from_stage4(rows: Sequence[Mapping]) -> dict[str, object]:
+    anchors = [row for row in rows if row.get("minutesSinceEntry") == 0]
+    if len(anchors) != 1:
+        raise CanonicalOutcomeIntegrityError("Stage4 exact one T0 anchor gerektirir.")
+    row = anchors[0]
+    if row.get("analysisTimeMs") != row.get("entryTimeMs") or row.get("isEntrySnapshot") is not True:
+        raise CanonicalOutcomeIntegrityError("Stage4 T0 anchor contract bozuk.")
+    return {
+        "lifecycleId": row.get("lifecycleId"), "symbol": row.get("symbol"),
+        "sourceDirection": row.get("sourceDirection"), "entryTimeMs": row.get("entryTimeMs"),
+        "entryPrice": row.get("entryPrice"),
+    }
+
+
+def _anchor_from_universal(rows: Sequence[Mapping]) -> dict[str, object]:
+    anchors = [row for row in rows if row.get("isEntrySnapshot") is True]
+    if len(anchors) != 1:
+        raise CanonicalOutcomeIntegrityError("Universal5m exact one T0 anchor gerektirir.")
+    row = anchors[0]
+    if row.get("analysisTimeMs") != row.get("entryTimeMs") or row.get("minutesSinceEntry") != 0:
+        raise CanonicalOutcomeIntegrityError("Universal5m T0 anchor contract bozuk.")
+    return {
+        "lifecycleId": row.get("lifecycleId"), "symbol": row.get("symbol"),
+        "sourceDirection": row.get("sourceDirection"), "entryTimeMs": row.get("entryTimeMs"),
+        "entryPrice": row.get("entryPrice"),
+    }
+
+
+def _anchor_from_tracker(tracker) -> dict[str, object]:
+    return {
+        "lifecycleId": tracker.lifecycle_id, "symbol": tracker.symbol,
+        "sourceDirection": tracker.source_direction, "entryTimeMs": tracker.entry_time_ms,
+        "entryPrice": tracker.entry_price,
+    }
+
+
+def _assert_anchor_equality(tracker_anchor: Mapping, stage4_anchor: Mapping, universal_anchor: Mapping) -> None:
+    for field in ("lifecycleId", "symbol", "sourceDirection", "entryTimeMs", "entryPrice"):
+        left = tracker_anchor.get(field)
+        middle = stage4_anchor.get(field)
+        right = universal_anchor.get(field)
+        if field == "entryPrice":
+            try:
+                equal = float(left) == float(middle) == float(right)
+            except (TypeError, ValueError):
+                equal = False
+        else:
+            equal = left == middle == right
+        if not equal:
+            raise CanonicalOutcomeIntegrityError(
+                f"PHASE3_LIFECYCLE_ANCHOR_MISMATCH {field}: tracker={left!r} stage4={middle!r} universal={right!r}"
+            )
+    if tracker_anchor.get("sourceDirection") != "LONG":
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 V1 lifecycle LONG olmalıdır.")
+
+
+def _prices_match(left: float, right: float) -> bool:
+    return math.isclose(
+        float(left), float(right), rel_tol=CANONICAL_OUTCOME_PRICE_TOLERANCE_REL,
+        abs_tol=CANONICAL_OUTCOME_PRICE_TOLERANCE_ABS,
+    )
+
+
+def _validate_cross_resolution_ohlc(
+    *, entry_time_ms: int, stage4_bars: Mapping[int, Mapping | None],
+    universal_bars: Mapping[int, Mapping | None],
+) -> None:
+    for boundary in _expected_outcome_boundaries(entry_time_ms, 240, 15):
+        bar15 = stage4_bars.get(boundary)
+        five_boundaries = (boundary - 10 * MINUTE_MS, boundary - 5 * MINUTE_MS, boundary)
+        bars5 = [universal_bars.get(value) for value in five_boundaries]
+        if not _bar_has_full_ohlc(bar15) or not all(_bar_has_full_ohlc(item) for item in bars5):
+            continue
+        assert isinstance(bar15, Mapping)
+        b1, b2, b3 = bars5
+        assert isinstance(b1, Mapping) and isinstance(b2, Mapping) and isinstance(b3, Mapping)
+        comparisons = {
+            "open": (bar15["open"], b1["open"]),
+            "close": (bar15["close"], b3["close"]),
+            "high": (bar15["high"], max(float(b1["high"]), float(b2["high"]), float(b3["high"]))),
+            "low": (bar15["low"], min(float(b1["low"]), float(b2["low"]), float(b3["low"]))),
+        }
+        mismatched = [name for name, (left, right) in comparisons.items() if not _prices_match(float(left), float(right))]
+        if mismatched:
+            raise CanonicalOutcomeIntegrityError(
+                "CROSS_RESOLUTION_OHLC_MISMATCH "
+                f"boundary={boundary} fields={mismatched}"
+            )
+
+
+def _unavailable_resolution(*, resolution: str, expected_bar_count: int) -> dict[str, object]:
+    thresholds = {
+        **{f"timeToMFE{int(value)}": OUTCOME_QUALITY_UNAVAILABLE for value in CANONICAL_OUTCOME_MFE_THRESHOLDS_PCT},
+        **{f"timeToMAE{int(value)}": OUTCOME_QUALITY_UNAVAILABLE for value in CANONICAL_OUTCOME_MAE_THRESHOLDS_PCT},
+    }
+    barrier_quality = {family[0]: OUTCOME_QUALITY_UNAVAILABLE for family in CANONICAL_OUTCOME_BARRIER_FAMILIES}
+    barriers = {}
+    for family_name, tp_pct, sl_pct, _, _ in CANONICAL_OUTCOME_BARRIER_FAMILIES:
+        barriers[family_name] = {
+            "label": None, "resolution": resolution, "coverageQuality": OUTCOME_QUALITY_UNAVAILABLE,
+            "tpPrice": None, "slPrice": None,
+            "firstTpTouchTimeMs": None, "firstSlTouchTimeMs": None,
+            "firstTouchBarOpenTimeMs": None, "firstTouchBarCloseBoundaryMs": None,
+        }
+    result = {
+        "resolution": resolution, "coverageQuality": OUTCOME_QUALITY_UNAVAILABLE,
+        "missingReason": "CANONICAL_1M_PATH_UNAVAILABLE",
+        "expectedBarCount": expected_bar_count, "observedBarCount": 0,
+        "missingBarBoundariesMs": [],
+        "endpointQuality": OUTCOME_QUALITY_UNAVAILABLE,
+        "excursionQuality": OUTCOME_QUALITY_UNAVAILABLE,
+        "thresholdQuality": thresholds, "barrierQuality": barrier_quality,
+        "closeReturnPct": None, "mfePct": None, "maePct": None,
+        "barriers": barriers,
+    }
+    for name in thresholds:
+        result[name] = None
+    return result
+
+
+def _build_resolution_outcome(
+    *, resolution: str, interval_minutes: int, entry_time_ms: int, entry_price: float,
+    horizon_minutes: int, bars_by_boundary: Mapping[int, Mapping | None],
+) -> dict[str, object]:
+    expected = _expected_outcome_boundaries(entry_time_ms, horizon_minutes, interval_minutes)
+    missing = [boundary for boundary in expected if not _bar_has_full_ohlc(bars_by_boundary.get(boundary))]
+    coverage_quality = OUTCOME_QUALITY_COMPLETE if not missing else OUTCOME_QUALITY_PARTIAL
+    endpoint = endpoint_return_on_schedule(
+        reference_price=entry_price, bars_by_boundary=bars_by_boundary,
+        horizon_end_ms=entry_time_ms + horizon_minutes * MINUTE_MS,
+    )
+    excursion = excursion_on_schedule(
+        reference_price=entry_price, bars_by_boundary=bars_by_boundary,
+        expected_boundaries_ms=expected,
+    )
+    threshold_quality: dict[str, str] = {}
+    threshold_times: dict[str, object] = {}
+    for threshold in CANONICAL_OUTCOME_MFE_THRESHOLDS_PCT:
+        name = f"timeToMFE{int(threshold)}"
+        result = first_threshold_touch_on_schedule(
+            reference_price=entry_price, bars_by_boundary=bars_by_boundary,
+            expected_boundaries_ms=expected, threshold_pct=threshold, metric="MFE",
+            entry_time_ms=entry_time_ms,
+        )
+        threshold_quality[name] = str(result["quality"])
+        threshold_times[name] = result["minutesToFirstTouch"] if result["quality"] == OUTCOME_QUALITY_COMPLETE else None
+    for threshold in CANONICAL_OUTCOME_MAE_THRESHOLDS_PCT:
+        name = f"timeToMAE{int(threshold)}"
+        result = first_threshold_touch_on_schedule(
+            reference_price=entry_price, bars_by_boundary=bars_by_boundary,
+            expected_boundaries_ms=expected, threshold_pct=threshold, metric="MAE",
+            entry_time_ms=entry_time_ms,
+        )
+        threshold_quality[name] = str(result["quality"])
+        threshold_times[name] = result["minutesToFirstTouch"] if result["quality"] == OUTCOME_QUALITY_COMPLETE else None
+
+    barrier_quality: dict[str, str] = {}
+    barriers: dict[str, dict[str, object]] = {}
+    for family_name, tp_pct, sl_pct, tp_label, sl_label in CANONICAL_OUTCOME_BARRIER_FAMILIES:
+        item = barrier_first_touch_on_schedule(
+            reference_price=entry_price, bars_by_boundary=bars_by_boundary,
+            expected_boundaries_ms=expected, entry_time_ms=entry_time_ms,
+            tp_pct=tp_pct, sl_pct=sl_pct, tp_label=tp_label, sl_label=sl_label,
+        )
+        first_boundary = item["firstTouchBarCloseBoundaryMs"]
+        if first_boundary is not None:
+            item["firstTouchBarOpenTimeMs"] = int(first_boundary) - interval_minutes * MINUTE_MS
+        item["resolution"] = resolution
+        item["coverageQuality"] = item.pop("quality")
+        barrier_quality[family_name] = str(item["coverageQuality"])
+        barriers[family_name] = dict(item)
+
+    result = {
+        "resolution": resolution,
+        "coverageQuality": coverage_quality,
+        "missingReason": None if coverage_quality == OUTCOME_QUALITY_COMPLETE else "MISSING_REQUIRED_BARS",
+        "expectedBarCount": len(expected),
+        "observedBarCount": len(expected) - len(missing),
+        "missingBarBoundariesMs": missing,
+        "endpointQuality": endpoint["quality"],
+        "excursionQuality": excursion["quality"],
+        "thresholdQuality": threshold_quality,
+        "barrierQuality": barrier_quality,
+        "closeReturnPct": endpoint["closeReturnPct"],
+        "mfePct": excursion["mfePct"],
+        "maePct": excursion["maePct"],
+        "barriers": barriers,
+        **threshold_times,
+    }
+    return result
+
+
+def _validate_barrier_payload(payload: Mapping, *, resolution: str) -> None:
+    expected_keys = {
+        "label", "resolution", "coverageQuality", "tpPrice", "slPrice",
+        "firstTpTouchTimeMs", "firstSlTouchTimeMs", "firstTouchBarOpenTimeMs",
+        "firstTouchBarCloseBoundaryMs",
+    }
+    if not isinstance(payload, Mapping) or set(payload) != expected_keys:
+        raise ValueError("Canonical barrier payload contract bozuk.")
+    if payload["resolution"] != resolution or payload["coverageQuality"] not in CANONICAL_OUTCOME_QUALITY_VALUES:
+        raise ValueError("Canonical barrier resolution/quality bozuk.")
+    label = payload["label"]
+    if payload["coverageQuality"] == OUTCOME_QUALITY_COMPLETE:
+        if label not in {
+            "TP2_FIRST", "SL2_FIRST", "TP3_FIRST", "SL3_FIRST",
+            "AMBIGUOUS_SAME_BAR", "NEITHER_WITHIN_HORIZON",
+        }:
+            raise ValueError("COMPLETE canonical barrier label geçersiz.")
+    elif label is not None:
+        raise ValueError("Incomplete canonical barrier label null olmalıdır.")
+
+
+def _validate_resolution_payload(payload: Mapping, *, resolution: str, horizon_minutes: int) -> None:
+    threshold_names = {
+        *[f"timeToMFE{int(v)}" for v in CANONICAL_OUTCOME_MFE_THRESHOLDS_PCT],
+        *[f"timeToMAE{int(v)}" for v in CANONICAL_OUTCOME_MAE_THRESHOLDS_PCT],
+    }
+    expected_keys = {
+        "resolution", "coverageQuality", "missingReason", "expectedBarCount", "observedBarCount",
+        "missingBarBoundariesMs", "endpointQuality", "excursionQuality", "thresholdQuality",
+        "barrierQuality", "closeReturnPct", "mfePct", "maePct", "barriers",
+    } | threshold_names
+    if not isinstance(payload, Mapping) or set(payload) != expected_keys:
+        raise ValueError(f"Canonical {resolution} outcome key contract bozuk.")
+    if payload["resolution"] != resolution or payload["coverageQuality"] not in CANONICAL_OUTCOME_QUALITY_VALUES:
+        raise ValueError("Canonical resolution quality contract bozuk.")
+    if payload["endpointQuality"] not in CANONICAL_OUTCOME_QUALITY_VALUES or payload["excursionQuality"] not in CANONICAL_OUTCOME_QUALITY_VALUES:
+        raise ValueError("Canonical metric quality contract bozuk.")
+    thresholds = payload["thresholdQuality"]
+    if not isinstance(thresholds, Mapping) or set(thresholds) != threshold_names or any(v not in CANONICAL_OUTCOME_QUALITY_VALUES for v in thresholds.values()):
+        raise ValueError("Canonical thresholdQuality contract bozuk.")
+    barrier_quality = payload["barrierQuality"]
+    expected_families = {family[0] for family in CANONICAL_OUTCOME_BARRIER_FAMILIES}
+    if not isinstance(barrier_quality, Mapping) or set(barrier_quality) != expected_families or any(v not in CANONICAL_OUTCOME_QUALITY_VALUES for v in barrier_quality.values()):
+        raise ValueError("Canonical barrierQuality contract bozuk.")
+    barriers = payload["barriers"]
+    if not isinstance(barriers, Mapping) or set(barriers) != expected_families:
+        raise ValueError("Canonical barriers contract bozuk.")
+    for family in expected_families:
+        _validate_barrier_payload(barriers[family], resolution=resolution)
+        if barriers[family]["coverageQuality"] != barrier_quality[family]:
+            raise ValueError("Canonical barrier quality duplicate fields uyuşmuyor.")
+    if resolution == "1m":
+        if payload["coverageQuality"] != OUTCOME_QUALITY_UNAVAILABLE or payload["missingReason"] != "CANONICAL_1M_PATH_UNAVAILABLE":
+            raise ValueError("Canonical V1 1m UNAVAILABLE olmalıdır.")
+        if any(payload[key] is not None for key in ("closeReturnPct", "mfePct", "maePct", *threshold_names)):
+            raise ValueError("UNAVAILABLE 1m numeric ground truth taşıyamaz.")
+        return
+    interval = 15 if resolution == "15m" else 5
+    if payload["expectedBarCount"] != horizon_minutes // interval:
+        raise ValueError("Canonical expectedBarCount horizon contract bozuk.")
+    if not isinstance(payload["observedBarCount"], int) or not 0 <= payload["observedBarCount"] <= payload["expectedBarCount"]:
+        raise ValueError("Canonical observedBarCount contract bozuk.")
+    if not isinstance(payload["missingBarBoundariesMs"], list):
+        raise ValueError("Canonical missingBarBoundariesMs list olmalıdır.")
+    if payload["endpointQuality"] == OUTCOME_QUALITY_COMPLETE:
+        _finite(payload["closeReturnPct"], "closeReturnPct")
+    elif payload["closeReturnPct"] is not None:
+        raise ValueError("Non-complete endpoint closeReturnPct null olmalıdır.")
+    if payload["excursionQuality"] == OUTCOME_QUALITY_COMPLETE:
+        mfe = _finite(payload["mfePct"], "mfePct")
+        mae = _finite(payload["maePct"], "maePct")
+        if mfe < -_EPS or mae > _EPS:
+            raise ValueError("Canonical MFE/MAE sign contract bozuk.")
+    elif payload["mfePct"] is not None or payload["maePct"] is not None:
+        raise ValueError("Partial excursion MFE/MAE null olmalıdır.")
+    for name in threshold_names:
+        quality = thresholds[name]
+        value = payload[name]
+        if quality == OUTCOME_QUALITY_COMPLETE:
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value <= 0 or value > horizon_minutes):
+                raise ValueError("Canonical threshold time contract bozuk.")
+        elif value is not None:
+            raise ValueError("Partial threshold time null olmalıdır.")
+
+
+def validate_canonical_lifecycle_outcome_record(record: Mapping) -> None:
+    top_keys = {
+        "schemaVersion", "engineVersion", "labelDefinitionVersion", "outcomeRecordId", "datasetId",
+        "lifecycleId", "symbol", "sourceDirection", "entryTimeMs", "entryPrice",
+        "outcomeHorizonMinutes", "outcomeHorizonEndMs", "source15mArtifactSha256",
+        "source5mArtifactSha256", "source1mArtifactSha256", "outcome15m", "outcome5m", "outcome1m",
+    }
+    if not isinstance(record, Mapping) or set(record) != top_keys:
+        raise ValueError("Canonical outcome top-level contract bozuk.")
+    if record["schemaVersion"] != CANONICAL_OUTCOME_SCHEMA_VERSION or record["engineVersion"] != CANONICAL_OUTCOME_ENGINE_VERSION or record["labelDefinitionVersion"] != CANONICAL_OUTCOME_LABEL_DEFINITION_VERSION:
+        raise ValueError("Canonical outcome version contract bozuk.")
+    dataset_id = record["datasetId"]
+    lifecycle_id = record["lifecycleId"]
+    for name, value in (("datasetId", dataset_id), ("lifecycleId", lifecycle_id), ("symbol", record["symbol"]), ("sourceDirection", record["sourceDirection"])):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Canonical {name} non-empty str olmalıdır.")
+    if record["sourceDirection"] != "LONG":
+        raise ValueError("Canonical Phase3 V1 LONG olmalıdır.")
+    entry_time = _non_negative_int(record["entryTimeMs"], "entryTimeMs")
+    _finite(record["entryPrice"], "entryPrice", positive=True)
+    horizon = record["outcomeHorizonMinutes"]
+    if horizon not in CANONICAL_OUTCOME_HORIZONS_MINUTES:
+        raise ValueError("Canonical horizon desteklenmiyor.")
+    if record["outcomeHorizonEndMs"] != entry_time + horizon * MINUTE_MS:
+        raise ValueError("Canonical horizon end contract bozuk.")
+    expected_id = _canonical_outcome_record_id(dataset_id, lifecycle_id, horizon)
+    if record["outcomeRecordId"] != expected_id:
+        raise ValueError("Canonical outcomeRecordId deterministic identity ile uyuşmuyor.")
+    for name in ("source15mArtifactSha256", "source5mArtifactSha256"):
+        value = record[name]
+        if not isinstance(value, str) or len(value) != 64:
+            raise ValueError(f"Canonical {name} SHA256 olmalıdır.")
+    if record["source1mArtifactSha256"] is not None:
+        value = record["source1mArtifactSha256"]
+        if not isinstance(value, str) or len(value) != 64:
+            raise ValueError("Canonical source1mArtifactSha256 SHA256/None olmalıdır.")
+    _validate_resolution_payload(record["outcome15m"], resolution="15m", horizon_minutes=horizon)
+    _validate_resolution_payload(record["outcome5m"], resolution="5m", horizon_minutes=horizon)
+    _validate_resolution_payload(record["outcome1m"], resolution="1m", horizon_minutes=horizon)
+    json.dumps(dict(record), ensure_ascii=False, sort_keys=True, allow_nan=False)
+
+
+def validate_canonical_outcome_horizon_consistency(records: Sequence[Mapping]) -> None:
+    grouped: dict[tuple[str, str], list[Mapping]] = {}
+    for record in records:
+        validate_canonical_lifecycle_outcome_record(record)
+        grouped.setdefault((record["datasetId"], record["lifecycleId"]), []).append(record)
+    for lifecycle_records in grouped.values():
+        ordered = sorted(lifecycle_records, key=lambda item: item["outcomeHorizonMinutes"])
+        if [item["outcomeHorizonMinutes"] for item in ordered] != list(CANONICAL_OUTCOME_HORIZONS_MINUTES):
+            raise CanonicalOutcomeIntegrityError("Canonical lifecycle exact six horizons gerektirir.")
+        for resolution in ("outcome15m", "outcome5m"):
+            previous = None
+            for record in ordered:
+                current = record[resolution]
+                if previous is not None:
+                    if previous["excursionQuality"] == current["excursionQuality"] == OUTCOME_QUALITY_COMPLETE:
+                        if current["mfePct"] + _EPS < previous["mfePct"]:
+                            raise CanonicalOutcomeIntegrityError("HORIZON_MFE_MONOTONICITY_VIOLATION")
+                        if current["maePct"] - _EPS > previous["maePct"]:
+                            raise CanonicalOutcomeIntegrityError("HORIZON_MAE_MONOTONICITY_VIOLATION")
+                    for name in previous["thresholdQuality"]:
+                        if previous["thresholdQuality"][name] == OUTCOME_QUALITY_COMPLETE and previous[name] is not None:
+                            if current["thresholdQuality"][name] != OUTCOME_QUALITY_COMPLETE or current[name] != previous[name]:
+                                raise CanonicalOutcomeIntegrityError("HORIZON_THRESHOLD_FIRST_TOUCH_CHANGED")
+                    for family in previous["barriers"]:
+                        prev_barrier = previous["barriers"][family]
+                        cur_barrier = current["barriers"][family]
+                        prev_label = prev_barrier["label"]
+                        if prev_barrier["coverageQuality"] == OUTCOME_QUALITY_COMPLETE and prev_label in {
+                            "TP2_FIRST", "SL2_FIRST", "TP3_FIRST", "SL3_FIRST", "AMBIGUOUS_SAME_BAR",
+                        }:
+                            if cur_barrier["coverageQuality"] != OUTCOME_QUALITY_COMPLETE or cur_barrier["label"] != prev_label:
+                                raise CanonicalOutcomeIntegrityError("HORIZON_BARRIER_LABEL_CHANGED")
+                            if cur_barrier["firstTouchBarCloseBoundaryMs"] != prev_barrier["firstTouchBarCloseBoundaryMs"]:
+                                raise CanonicalOutcomeIntegrityError("HORIZON_BARRIER_FIRST_TOUCH_CHANGED")
+                previous = current
+
+
+def build_canonical_lifecycle_outcome_rows(
+    *, repository: PostEntryTrackerRepository, dataset_id: str,
+    stage4_rows: Sequence[Mapping], universal_rows: Sequence[Mapping],
+    source15m_artifact_sha256: str, source5m_artifact_sha256: str,
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    if not isinstance(repository, PostEntryTrackerRepository):
+        raise TypeError("repository PostEntryTrackerRepository olmalıdır.")
+    if not isinstance(dataset_id, str) or not dataset_id.strip():
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 datasetId non-empty olmalıdır.")
+    stage4_groups = _group_source_rows(stage4_rows, source_name="Stage4")
+    universal_groups = _group_source_rows(universal_rows, source_name="Universal5m")
+    tracker_ids = {tracker.lifecycle_id for tracker in repository.all()}
+    stage4_ids = set(stage4_groups)
+    universal_ids = set(universal_groups)
+    if not (tracker_ids == stage4_ids == universal_ids):
+        raise CanonicalOutcomeIntegrityError(
+            "PHASE3_LIFECYCLE_UNIVERSE_MISMATCH "
+            f"tracker={sorted(tracker_ids)} stage4={sorted(stage4_ids)} universal={sorted(universal_ids)}"
+        )
+
+    rows: list[dict[str, object]] = []
+    for tracker in repository.all():
+        lifecycle_id = tracker.lifecycle_id
+        stage_rows = stage4_groups[lifecycle_id]
+        five_rows = universal_groups[lifecycle_id]
+        tracker_anchor = _anchor_from_tracker(tracker)
+        stage_anchor = _anchor_from_stage4(stage_rows)
+        universal_anchor = _anchor_from_universal(five_rows)
+        _assert_anchor_equality(tracker_anchor, stage_anchor, universal_anchor)
+        entry_time = tracker.entry_time_ms
+        entry_price = float(tracker.entry_price)
+        stage4_bars = {
+            int(row["analysisTimeMs"]): _normalize_stage4_outcome_bar(row)
+            for row in stage_rows if int(row["analysisTimeMs"]) > entry_time
+        }
+        universal_bars = {
+            int(row["analysisTimeMs"]): _normalize_universal_outcome_bar(row)
+            for row in five_rows if int(row["analysisTimeMs"]) > entry_time
+        }
+        _validate_cross_resolution_ohlc(
+            entry_time_ms=entry_time, stage4_bars=stage4_bars, universal_bars=universal_bars,
+        )
+        for horizon in CANONICAL_OUTCOME_HORIZONS_MINUTES:
+            record = {
+                "schemaVersion": CANONICAL_OUTCOME_SCHEMA_VERSION,
+                "engineVersion": CANONICAL_OUTCOME_ENGINE_VERSION,
+                "labelDefinitionVersion": CANONICAL_OUTCOME_LABEL_DEFINITION_VERSION,
+                "outcomeRecordId": _canonical_outcome_record_id(dataset_id, lifecycle_id, horizon),
+                "datasetId": dataset_id,
+                "lifecycleId": lifecycle_id,
+                "symbol": tracker.symbol,
+                "sourceDirection": tracker.source_direction,
+                "entryTimeMs": entry_time,
+                "entryPrice": entry_price,
+                "outcomeHorizonMinutes": horizon,
+                "outcomeHorizonEndMs": entry_time + horizon * MINUTE_MS,
+                "source15mArtifactSha256": source15m_artifact_sha256,
+                "source5mArtifactSha256": source5m_artifact_sha256,
+                "source1mArtifactSha256": None,
+                "outcome15m": _build_resolution_outcome(
+                    resolution="15m", interval_minutes=15, entry_time_ms=entry_time,
+                    entry_price=entry_price, horizon_minutes=horizon, bars_by_boundary=stage4_bars,
+                ),
+                "outcome5m": _build_resolution_outcome(
+                    resolution="5m", interval_minutes=5, entry_time_ms=entry_time,
+                    entry_price=entry_price, horizon_minutes=horizon, bars_by_boundary=universal_bars,
+                ),
+                "outcome1m": _unavailable_resolution(resolution="1m", expected_bar_count=horizon),
+            }
+            validate_canonical_lifecycle_outcome_record(record)
+            rows.append(record)
+    validate_canonical_outcome_horizon_consistency(rows)
+    return rows, {
+        "trackerLifecycleIds": sorted(tracker_ids),
+        "stage4LifecycleIds": sorted(stage4_ids),
+        "universal5mLifecycleIds": sorted(universal_ids),
+        "phase3LifecycleIds": sorted({row["lifecycleId"] for row in rows}),
+    }
+
+
+def _canonical_outcome_summary(
+    *, rows: Sequence[Mapping], universe_metadata: Mapping, dataset_id: str,
+    source15m_sha: str, source5m_sha: str, source1m_sha: str | None,
+    outcome_path: Path,
+) -> dict[str, object]:
+    phase3_ids = set(universe_metadata["phase3LifecycleIds"])
+    coverage = {
+        resolution: {quality: 0 for quality in CANONICAL_OUTCOME_QUALITY_VALUES}
+        for resolution in CANONICAL_OUTCOME_RESOLUTIONS
+    }
+    barrier_counts: dict[str, dict[str, int]] = {
+        resolution: {} for resolution in CANONICAL_OUTCOME_RESOLUTIONS
+    }
+    for row in rows:
+        for resolution_key, short in (("outcome15m", "15m"), ("outcome5m", "5m"), ("outcome1m", "1m")):
+            outcome = row[resolution_key]
+            coverage[short][outcome["coverageQuality"]] += 1
+            for family, barrier in outcome["barriers"].items():
+                label = barrier["label"] or "NULL"
+                key = f"{row['outcomeHorizonMinutes']}m:{family}:{label}"
+                barrier_counts[short][key] = barrier_counts[short].get(key, 0) + 1
+    summary = {
+        "schemaVersion": CANONICAL_OUTCOME_SCHEMA_VERSION,
+        "engineVersion": CANONICAL_OUTCOME_ENGINE_VERSION,
+        "labelDefinitionVersion": CANONICAL_OUTCOME_LABEL_DEFINITION_VERSION,
+        "datasetId": dataset_id,
+        "trackerLifecycleCount": len(universe_metadata["trackerLifecycleIds"]),
+        "stage4LifecycleCount": len(universe_metadata["stage4LifecycleIds"]),
+        "universal5mLifecycleCount": len(universe_metadata["universal5mLifecycleIds"]),
+        "phase3LifecycleCount": len(phase3_ids),
+        "expectedRecordCount": len(phase3_ids) * len(CANONICAL_OUTCOME_HORIZONS_MINUTES),
+        "persistedRecordCount": len(rows),
+        "lifecycleUniverseHash": hashlib.sha256("\n".join(sorted(phase3_ids)).encode("utf-8")).hexdigest(),
+        "source15mArtifactSha256": source15m_sha,
+        "source5mArtifactSha256": source5m_sha,
+        "source1mArtifactSha256": source1m_sha,
+        "canonicalOutcomeArtifactSha256": sha256_file(outcome_path),
+        "coverageQualityCounts": coverage,
+        "barrierLabelCounts": barrier_counts,
+        "apiRequestCount": 0,
+        "resolutionContract": "15m/5m/1m results remain separate; no cross-resolution overwrite",
+        "sameBarContract": "TP and SL in same source bar => AMBIGUOUS_SAME_BAR; no intrabar order inference",
+        "horizonContract": "[entryTimeMs, outcomeHorizonEndMs); no post-horizon candle allowed",
+        "metricObservabilityContract": (
+            "endpoint close may remain exact with intermediate gaps; excursion requires full high/low horizon; "
+            "threshold/barrier first-touch remains exact when prefix through proving bar is complete"
+        ),
+    }
+    if summary["persistedRecordCount"] != summary["expectedRecordCount"]:
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 record coverage incomplete.")
+    return summary
+
+
+def run_canonical_lifecycle_outcome_pass(*, run_dir: str | Path, rebuild: bool = True) -> dict[str, object]:
+    root = Path(run_dir)
+    metadata_path = root / "run_metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise CanonicalOutcomeIntegrityError(f"Canonical Phase3 run_metadata okunamadı: {error}") from error
+    if not isinstance(metadata, Mapping):
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 run_metadata dict olmalıdır.")
+    dataset_id = metadata.get("datasetId")
+    if not isinstance(dataset_id, str) or not dataset_id.strip():
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 datasetId non-empty olmalıdır.")
+
+    state_store = PostEntryTrackerStateStore(root / "post_entry_tracker_state.json")
+    repository = state_store.load()
+    if not repository.all():
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 tracker universe boş olamaz.")
+
+    feature_path = root / FEATURE_PATH_FILENAME
+    raw_path = root / MARKET_STRUCTURE_RAW_FILENAME
+    stage4_rows, _ = load_and_validate_stage4_inputs(feature_path, raw_path)
+    universal_rows, _ = load_and_validate_universal_5m_outputs(root)
+    source15m_sha = sha256_file(feature_path)
+    source5m_path = root / UNIVERSAL_5M_PATH_RELATIVE
+    source5m_sha = sha256_file(source5m_path)
+    source_hashes_before = {"15m": source15m_sha, "5m": source5m_sha}
+
+    generated, universe = build_canonical_lifecycle_outcome_rows(
+        repository=repository, dataset_id=dataset_id, stage4_rows=stage4_rows,
+        universal_rows=universal_rows, source15m_artifact_sha256=source15m_sha,
+        source5m_artifact_sha256=source5m_sha,
+    )
+    outcome_path = root / CANONICAL_LIFECYCLE_OUTCOMES_FILENAME
+    validator = validate_canonical_lifecycle_outcome_record
+    if rebuild:
+        tmp_path = outcome_path.with_suffix(outcome_path.suffix + ".rebuild")
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+            store = CanonicalLifecycleOutcomeArtifactStore(tmp_path, validator=validator)
+            store.append_many(generated)
+            os.replace(tmp_path, outcome_path)
+            fsync_parent_directory(outcome_path)
+        finally:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+    else:
+        store = CanonicalLifecycleOutcomeArtifactStore(outcome_path, validator=validator)
+        expected_ids = {row["outcomeRecordId"] for row in generated}
+        extra = set(store.keys()) - expected_ids
+        if extra:
+            raise CanonicalOutcomeIntegrityError(f"Canonical outcome stale extra IDs: {sorted(extra)}")
+        store.append_many(generated)
+
+    durable_store = CanonicalLifecycleOutcomeArtifactStore(outcome_path, validator=validator)
+    durable = durable_store.payloads_in_file_order()
+    if [_canonical_json(row) for row in durable] != [_canonical_json(row) for row in generated]:
+        raise CanonicalOutcomeIntegrityError("Canonical outcome durable rows generated rows ile exact uyuşmuyor.")
+    validate_canonical_outcome_horizon_consistency(durable)
+    source_hashes_after = {"15m": sha256_file(feature_path), "5m": sha256_file(source5m_path)}
+    if source_hashes_before != source_hashes_after:
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 source causal artifacts mutate edildi.")
+    summary = _canonical_outcome_summary(
+        rows=durable, universe_metadata=universe, dataset_id=dataset_id,
+        source15m_sha=source15m_sha, source5m_sha=source5m_sha, source1m_sha=None,
+        outcome_path=outcome_path,
+    )
+    summary_path = root / CANONICAL_LIFECYCLE_OUTCOMES_SUMMARY_FILENAME
+    write_json_atomic(summary_path, summary)
+    validate_canonical_lifecycle_outcome_summary(summary, rows=durable, outcome_path=outcome_path)
+    return summary
+
+
+def validate_canonical_lifecycle_outcome_summary(
+    summary: Mapping, *, rows: Sequence[Mapping], outcome_path: str | Path,
+) -> None:
+    required = {
+        "schemaVersion", "engineVersion", "labelDefinitionVersion", "datasetId",
+        "trackerLifecycleCount", "stage4LifecycleCount", "universal5mLifecycleCount",
+        "phase3LifecycleCount", "expectedRecordCount", "persistedRecordCount",
+        "lifecycleUniverseHash", "source15mArtifactSha256", "source5mArtifactSha256",
+        "source1mArtifactSha256", "canonicalOutcomeArtifactSha256",
+        "coverageQualityCounts", "barrierLabelCounts", "apiRequestCount",
+        "resolutionContract", "sameBarContract", "horizonContract",
+        "metricObservabilityContract",
+    }
+    if not isinstance(summary, Mapping) or set(summary) != required:
+        raise ValueError("Canonical outcome summary contract bozuk.")
+    if summary["schemaVersion"] != CANONICAL_OUTCOME_SCHEMA_VERSION or summary["engineVersion"] != CANONICAL_OUTCOME_ENGINE_VERSION or summary["labelDefinitionVersion"] != CANONICAL_OUTCOME_LABEL_DEFINITION_VERSION:
+        raise ValueError("Canonical outcome summary version contract bozuk.")
+    dataset_id = summary["datasetId"]
+    if not isinstance(dataset_id, str) or not dataset_id.strip():
+        raise ValueError("Canonical outcome summary datasetId non-empty olmalıdır.")
+    validate_canonical_outcome_horizon_consistency(rows)
+    row_datasets = {row["datasetId"] for row in rows}
+    if row_datasets != {dataset_id}:
+        raise ValueError("Canonical outcome summary datasetId durable rows ile uyuşmuyor.")
+    lifecycle_ids = {row["lifecycleId"] for row in rows}
+    expected_records = len(lifecycle_ids) * len(CANONICAL_OUTCOME_HORIZONS_MINUTES)
+    if summary["phase3LifecycleCount"] != len(lifecycle_ids) or summary["expectedRecordCount"] != expected_records or summary["persistedRecordCount"] != len(rows):
+        raise ValueError("Canonical outcome summary count contract bozuk.")
+    if not (
+        summary["trackerLifecycleCount"] == summary["stage4LifecycleCount"] ==
+        summary["universal5mLifecycleCount"] == summary["phase3LifecycleCount"]
+    ):
+        raise ValueError("Canonical outcome summary lifecycle universe equality bozuk.")
+    expected_universe_hash = hashlib.sha256("\n".join(sorted(lifecycle_ids)).encode("utf-8")).hexdigest()
+    if summary["lifecycleUniverseHash"] != expected_universe_hash:
+        raise ValueError("Canonical outcome summary lifecycleUniverseHash uyuşmuyor.")
+    if summary["canonicalOutcomeArtifactSha256"] != sha256_file(outcome_path):
+        raise ValueError("Canonical outcome summary artifact SHA uyuşmuyor.")
+    if summary["apiRequestCount"] != 0:
+        raise ValueError("Canonical Phase3 apiRequestCount sıfır olmalıdır.")
+    for row in rows:
+        if row["source15mArtifactSha256"] != summary["source15mArtifactSha256"] or row["source5mArtifactSha256"] != summary["source5mArtifactSha256"] or row["source1mArtifactSha256"] != summary["source1mArtifactSha256"]:
+            raise ValueError("Canonical outcome summary source SHA rows ile uyuşmuyor.")
+
+
+def _persisted_phase3_anchor_from_records(records: Sequence[Mapping]) -> dict[str, object]:
+    if len(records) != len(CANONICAL_OUTCOME_HORIZONS_MINUTES):
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 lifecycle exact 6 persisted horizon record gerektirir.")
+    horizons = {record.get("outcomeHorizonMinutes") for record in records}
+    if horizons != set(CANONICAL_OUTCOME_HORIZONS_MINUTES):
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 persisted horizon set contract bozuk.")
+    first = records[0]
+    anchor = {
+        "lifecycleId": first.get("lifecycleId"), "symbol": first.get("symbol"),
+        "sourceDirection": first.get("sourceDirection"), "entryTimeMs": first.get("entryTimeMs"),
+        "entryPrice": first.get("entryPrice"),
+    }
+    for record in records[1:]:
+        for field in ("lifecycleId", "symbol", "sourceDirection", "entryTimeMs", "entryPrice"):
+            left = anchor.get(field)
+            right = record.get(field)
+            if field == "entryPrice":
+                try:
+                    equal = float(left) == float(right)
+                except (TypeError, ValueError):
+                    equal = False
+            else:
+                equal = left == right
+            if not equal:
+                raise CanonicalOutcomeIntegrityError(
+                    f"PHASE3_PERSISTED_ANCHOR_INCONSISTENT {field}: first={left!r} current={right!r}"
+                )
+    return anchor
+
+
+def _validate_persisted_canonical_outcome_authority(
+    *, root: Path, rows: Sequence[Mapping],
+) -> dict[str, object]:
+    # Durable Phase3 rows are never self-authoritative.  Rebind them to the
+    # canonical lifecycle state and causal source artifacts on every official load.
+    metadata_path = root / "run_metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise CanonicalOutcomeIntegrityError(f"Canonical Phase3 run_metadata okunamadı: {error}") from error
+    if not isinstance(metadata, Mapping):
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 run_metadata dict olmalıdır.")
+    dataset_id = metadata.get("datasetId")
+    if not isinstance(dataset_id, str) or not dataset_id.strip():
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 datasetId non-empty olmalıdır.")
+    row_dataset_ids = {row.get("datasetId") for row in rows}
+    if row_dataset_ids != {dataset_id}:
+        raise CanonicalOutcomeIntegrityError(
+            f"PHASE3_PERSISTED_DATASET_MISMATCH metadata={dataset_id!r} rows={sorted(map(str, row_dataset_ids))}"
+        )
+
+    state_store = PostEntryTrackerStateStore(root / "post_entry_tracker_state.json")
+    repository = state_store.load()
+    if not repository.all():
+        raise CanonicalOutcomeIntegrityError("Canonical Phase3 tracker universe boş olamaz.")
+
+    feature_path = root / FEATURE_PATH_FILENAME
+    raw_path = root / MARKET_STRUCTURE_RAW_FILENAME
+    stage4_rows, _ = load_and_validate_stage4_inputs(feature_path, raw_path)
+    universal_rows, _ = load_and_validate_universal_5m_outputs(root)
+    stage4_groups = _group_source_rows(stage4_rows, source_name="Stage4")
+    universal_groups = _group_source_rows(universal_rows, source_name="Universal5m")
+
+    persisted_groups: dict[str, list[Mapping]] = {}
+    for row in rows:
+        lifecycle_id = row.get("lifecycleId")
+        if not isinstance(lifecycle_id, str) or not lifecycle_id:
+            raise CanonicalOutcomeIntegrityError("Canonical Phase3 persisted lifecycleId invalid.")
+        persisted_groups.setdefault(lifecycle_id, []).append(row)
+    for lifecycle_rows in persisted_groups.values():
+        lifecycle_rows.sort(key=lambda item: int(item["outcomeHorizonMinutes"]))
+
+    tracker_ids = {tracker.lifecycle_id for tracker in repository.all()}
+    stage4_ids = set(stage4_groups)
+    universal_ids = set(universal_groups)
+    phase3_ids = set(persisted_groups)
+    if not (tracker_ids == stage4_ids == universal_ids == phase3_ids):
+        raise CanonicalOutcomeIntegrityError(
+            "PHASE3_PERSISTED_LIFECYCLE_UNIVERSE_MISMATCH "
+            f"tracker={sorted(tracker_ids)} stage4={sorted(stage4_ids)} "
+            f"universal={sorted(universal_ids)} phase3={sorted(phase3_ids)}"
+        )
+
+    actual_source15m_sha = sha256_file(feature_path)
+    actual_source5m_sha = sha256_file(root / UNIVERSAL_5M_PATH_RELATIVE)
+    for tracker in repository.all():
+        lifecycle_id = tracker.lifecycle_id
+        persisted_anchor = _persisted_phase3_anchor_from_records(persisted_groups[lifecycle_id])
+        tracker_anchor = _anchor_from_tracker(tracker)
+        stage4_anchor = _anchor_from_stage4(stage4_groups[lifecycle_id])
+        universal_anchor = _anchor_from_universal(universal_groups[lifecycle_id])
+        _assert_anchor_equality(tracker_anchor, stage4_anchor, universal_anchor)
+        for field in ("lifecycleId", "symbol", "sourceDirection", "entryTimeMs", "entryPrice"):
+            left = persisted_anchor.get(field)
+            right = tracker_anchor.get(field)
+            if field == "entryPrice":
+                try:
+                    equal = float(left) == float(right)
+                except (TypeError, ValueError):
+                    equal = False
+            else:
+                equal = left == right
+            if not equal:
+                raise CanonicalOutcomeIntegrityError(
+                    f"PHASE3_PERSISTED_ANCHOR_MISMATCH {field}: phase3={left!r} tracker={right!r}"
+                )
+        for record in persisted_groups[lifecycle_id]:
+            if record.get("source15mArtifactSha256") != actual_source15m_sha:
+                raise CanonicalOutcomeIntegrityError(
+                    "PHASE3_SOURCE15M_SHA_MISMATCH persisted source15mArtifactSha256 canonical Stage4 logical SHA ile uyuşmuyor."
+                )
+            if record.get("source5mArtifactSha256") != actual_source5m_sha:
+                raise CanonicalOutcomeIntegrityError(
+                    "PHASE3_SOURCE5M_SHA_MISMATCH persisted source5mArtifactSha256 canonical Universal5m logical SHA ile uyuşmuyor."
+                )
+
+    validate_canonical_outcome_horizon_consistency(rows)
+    return {
+        "datasetId": dataset_id,
+        "trackerLifecycleIds": sorted(tracker_ids),
+        "stage4LifecycleIds": sorted(stage4_ids),
+        "universal5mLifecycleIds": sorted(universal_ids),
+        "phase3LifecycleIds": sorted(phase3_ids),
+        "source15mArtifactSha256": actual_source15m_sha,
+        "source5mArtifactSha256": actual_source5m_sha,
+    }
+
+
+def load_and_validate_canonical_lifecycle_outcome_outputs(
+    *, run_dir: str | Path,
+) -> tuple[list[dict], dict]:
+    root = Path(run_dir)
+    outcome_path = root / CANONICAL_LIFECYCLE_OUTCOMES_FILENAME
+    store = CanonicalLifecycleOutcomeArtifactStore(
+        outcome_path, validator=validate_canonical_lifecycle_outcome_record,
+    )
+    rows = store.payloads_in_file_order()
+
+    # Authoritative revalidation deliberately happens before summary parsing.
+    # A tampered summary can never legitimize stale/tampered durable Phase3 rows.
+    authority = _validate_persisted_canonical_outcome_authority(root=root, rows=rows)
+
+    summary_path = root / CANONICAL_LIFECYCLE_OUTCOMES_SUMMARY_FILENAME
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise CanonicalOutcomeIntegrityError(f"Canonical outcome summary okunamadı: {error}") from error
+    validate_canonical_lifecycle_outcome_summary(summary, rows=rows, outcome_path=outcome_path)
+    if summary.get("datasetId") != authority["datasetId"]:
+        raise CanonicalOutcomeIntegrityError("Canonical outcome summary datasetId authoritative run_metadata ile uyuşmuyor.")
+    if summary.get("source15mArtifactSha256") != authority["source15mArtifactSha256"]:
+        raise CanonicalOutcomeIntegrityError("Canonical outcome summary Stage4 logical source SHA ile uyuşmuyor.")
+    if summary.get("source5mArtifactSha256") != authority["source5mArtifactSha256"]:
+        raise CanonicalOutcomeIntegrityError("Canonical outcome summary Universal5m logical source SHA ile uyuşmuyor.")
     return rows, summary

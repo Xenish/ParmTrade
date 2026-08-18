@@ -23,7 +23,7 @@ class Stage5FrozenFixtureTest(unittest.TestCase):
         metadata=json.loads((STAGE5/'fixture_metadata.json').read_text())
         self.assertEqual(metadata['fixtureVersion'],'post-entry-stage5-derived-v1.1')
         self.assertEqual(metadata['inputFeatureArtifactSha256'],sha256_file(STAGE4/'post_entry_feature_path.jsonl'))
-        self.assertEqual(metadata['inputMarketStructureArtifactSha256'],sha256_file(STAGE4/'post_entry_market_structure_raw.jsonl'))
+        self.assertEqual(metadata['inputMarketStructureIndexSha256'],sha256_file(STAGE4/'post_entry_market_structure_raw.jsonl'))
         for name, expected in metadata['fileSha256'].items():
             self.assertEqual(sha256_file(STAGE5/name),expected)
 

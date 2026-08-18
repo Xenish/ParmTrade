@@ -12,6 +12,8 @@ import json
 import math
 import os
 from pathlib import Path
+
+from artifact_catalog import artifact_exists, open_artifact_text
 from typing import Iterable, Mapping
 
 from .collector import FEATURE_PATH_FILENAME, validate_post_entry_feature_record
@@ -386,12 +388,13 @@ def run_v02_reversal_producer(
     """Validate the durable source, replay V0.2, and atomically write its sidecar."""
     source = Path(feature_path)
     rows = []
-    for number, raw in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
-        if not raw.strip():
-            raise V02ReversalContractError(f"Feature path {number}: boş satır")
-        row = json.loads(raw)
-        validate_post_entry_feature_record(row)
-        rows.append(row)
+    with open_artifact_text(source) as handle:
+        for number, raw in enumerate(handle, 1):
+            if not raw.strip():
+                raise V02ReversalContractError(f"Feature path {number}: boş satır")
+            row = json.loads(raw)
+            validate_post_entry_feature_record(row)
+            rows.append(row)
     produced = build_v02_reversal_path(rows)
     _atomic_jsonl(Path(output_path), produced)
     return produced
@@ -400,7 +403,7 @@ def run_v02_reversal_producer(
 def run_v02_reversal_producer_for_run(run_dir: str | Path) -> list[dict[str, object]]:
     root = Path(run_dir)
     feature_path = root / FEATURE_PATH_FILENAME
-    if not feature_path.exists():
+    if not artifact_exists(feature_path):
         return []
     return run_v02_reversal_producer(
         feature_path=feature_path, output_path=root / V02_PATH_FILENAME,

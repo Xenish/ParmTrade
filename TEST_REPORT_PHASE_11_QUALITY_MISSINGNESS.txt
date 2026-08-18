@@ -1,0 +1,89 @@
+ParmTrade Phase 11 — Independent Audit M1/M2 Fix Test Report
+Date: 2026-08-18
+
+SCOPE
+- M1 strict source-native reason validation only
+- M2 exact boolean applicability evidence only
+- A1/A5 regression reconfirmation
+- A2/A3/A4/A6/A7 unchanged
+- No Phase12 / Phase9 / full Phase10 work
+
+CONTRACT VERSION DECISION
+schemaVersion = 1.0 (unchanged)
+engineVersion = 1.0-source-native-reprojection (unchanged)
+qualityContractVersion = 1.0 (unchanged)
+qualityContractSpecHash = e8800eb806615657028acb8304cdde86f82f94bdb7db0306e1ebe2d054cb47cb (unchanged)
+Reason: valid persisted row shape and frozen in-code semantic manifest are unchanged; invalid input handling is corrected to frozen source-native/no-coercion intent.
+
+M1 STRICT NATIVE REASON VALIDATION
+PASS
+Valid exact preservation: [], ["A"], ["A","B"], ["B","A"]
+Invalid fail-closed: duplicate, int element, null element, object element, scalar string, scalar int, object, null, missing field.
+No stringify / sort / dedupe / normalize / drop / repair.
+
+M2 EXACT BOOLEAN APPLICABILITY
+PASS
+Accept exact JSON booleans true/false.
+Reject "true", "false", 1, 0, null, [], {}, missing key.
+No bool(value), parsing, inference, fallback.
+
+A1 NATIVE APPLICABILITY
+PASS
+Stage4 spot / Phase4 native tri-state / Phase5 no new enum / Phase6 optional absence / Q10 native chosenEntry / Phase8 Genesis / Phase2 exact boolean reconfirmed.
+
+A5 SOURCE SEMANTIC IDENTITY
+PASS
+Phase3 labelDefinitionVersion
+Phase4 stateVersion/stateSpecHash
+Phase5 labelDefinitionVersion/policySpecHash
+Q10 outcome labelDefinitionVersion
+Phase8 bindingDefinitionVersion/bindingSpecHash
+Missing/stale fail closed. Present malformed semantic identities are not string-coerced.
+
+TARGETED PHASE11 SUITE
+42 PASS
+
+AUTHORITY REGRESSION
+241 PASS + 117 subtests PASS
+
+STAGE4/STAGE5/EXECUTION/OUTCOME REGRESSION
+251 PASS + 107 subtests PASS
+
+NONE VS UNAVAILABLE
+unchanged PASS
+
+MANDATORY SOURCE REJECTION
+unchanged PASS
+
+SOURCE PRE/POST SHA PARITY
+unchanged PASS
+
+ROW + SUMMARY COORDINATED TAMPER
+unchanged PASS
+
+NO NETWORK
+unchanged PASS; marketDataRequestCount = 0
+
+PHASE0 M3
+Python zstandard runtime unavailable. Repository-external system-zstd-backed test shim used only for codec-dependent local tests and excluded from delivery.
+PHASE_0_RELEASE_GATE_M3 = PENDING_EXTERNAL_RUNTIME
+
+PACKAGING HYGIENE
+PASS
+release tree hygiene = PASS
+baseline path parity / no new unrelated path drift = PASS
+existing #U... opaque path preservation = PASS
+delivery ZIP banned-member scan = PASS
+duplicate ZIP members = 0
+test_release_packaging_hygiene.py = 5 PASS
+
+FINAL FIX DISPOSITION
+PHASE_11_FIX_COMPLETE
+M1 = FIXED
+M2 = FIXED
+STRICT_NATIVE_REASON_VALIDATION = PASS
+EXACT_BOOLEAN_APPLICABILITY_EVIDENCE = PASS
+PHASE_12_NOT_STARTED
+PHASE_9 = DEFERRED_NONBLOCKING
+PHASE_10 = DEFERRED_IMPLEMENTATION
+PHASE_0_RELEASE_GATE_M3 = PENDING_EXTERNAL_RUNTIME

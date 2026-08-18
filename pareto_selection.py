@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, MutableMapping, Sequence
 
+from market_structure_research.lifecycle_storage import normalize_lifecycle_tree
+
 
 PARETO_SELECTION_ENGINE_VERSION = "1.1"
 PARETO_SELECTION_SCHEMA_VERSION = "1.1"
@@ -955,12 +957,20 @@ def _file_sha256(path: Path) -> str:
 def write_pareto_artifacts(run_dir: str | Path, result: Mapping[str, Any],
                            first_touch_rows: Sequence[Mapping[str, Any]], *,
                            artifact_mode: str = "BATCH_HISTORICAL",
-                           source_run_id: str | None = None) -> dict[str, Any]:
+                           source_run_id: str | None = None,
+                           payload_store=None) -> dict[str, Any]:
     root = Path(run_dir) / "pareto_selection"
     root.mkdir(parents=True, exist_ok=True)
     timeline_rows = sorted(
         result.get("timeline", []), key=lambda row: row.get("effectiveTimeUtc") or ""
     )
+    if payload_store is not None:
+        timeline_rows = [
+            payload_store.compact_copy(
+                normalize_lifecycle_tree(row, payload_store)
+            )
+            for row in timeline_rows
+        ]
     _atomic_text(root / "timeline.jsonl", "".join(
         json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n"
         for row in timeline_rows
@@ -976,6 +986,10 @@ def write_pareto_artifacts(run_dir: str | Path, result: Mapping[str, Any],
         history = copy.deepcopy(
             result.get("histories", {}).get(variant_id, {"signals": []})
         )
+        if payload_store is not None:
+            history = payload_store.compact_copy(
+                normalize_lifecycle_tree(history, payload_store)
+            )
         _atomic_json(root / variant_id / "lifecycle_history.json", history)
     summary = build_pareto_summary(result, ordered_first_touch)
     _atomic_json(root / "summary.json", summary)

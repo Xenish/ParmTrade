@@ -6,6 +6,8 @@ from pathlib import Path
 import json
 from typing import Any, Mapping, Sequence
 
+from artifact_catalog import artifact_exists
+
 from ..collector import FEATURE_PATH_FILENAME, MARKET_STRUCTURE_RAW_FILENAME
 from ..derived import DERIVED_PATH_FILENAME, DERIVED_SUMMARY_FILENAME, load_and_validate_stage4_inputs, load_and_validate_stage5_outputs
 from ..future_label_artifacts import FUTURE_LABEL_PATH_FILENAME
@@ -55,7 +57,7 @@ def _hashes(run_dir: Path, names: Sequence[str]) -> dict[str, str]:
     result: dict[str, str] = {}
     for name in names:
         path = run_dir / name
-        if not path.exists():
+        if not artifact_exists(path):
             raise AnalysisSourceIntegrityError(f"Stage8 source artifact eksik: {path}")
         result[name] = sha256_file(path)
     return result

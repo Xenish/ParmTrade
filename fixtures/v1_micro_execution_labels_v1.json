@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "1.1",
+  "engineVersion": "1.0-static-peaklock50-y",
+  "labelDefinitionVersion": "1.0",
+  "policyLabelFamily": "PEAK_FRACTION_PROTECT_50_V2",
+  "protectedPeakFraction": 0.5,
+  "examples": {
+    "runningMfe8": {
+      "entryPrice": 100.0,
+      "decisionRunningMfePct": 8.0,
+      "lockedReturnPct": 4.0,
+      "protectionPrice": 104.0
+    },
+    "third1mIntrabarTouch": {
+      "preTouchObservationCount": 2,
+      "preTouchMicroObservationCount": 2
+    },
+    "firstPostBurst5mGapOpen": {
+      "preTouchObservationCount": 14,
+      "preTouchMicroObservationCount": 14
+    },
+    "t240ZeroWindow": {
+      "expectedSourceIntervalCount": 0,
+      "preTouchObservationCount": 0,
+      "preTouchMicroObservationCount": 0,
+      "preTouchCompletePriceObservationCount": 0,
+      "preTouchCompleteFlowObservationCount": 0,
+      "remainingLongMfePct": 0.0,
+      "remainingLongMaePct": 0.0,
+      "remainingCloseReturnPct": 0.0,
+      "exitReason": "HOLD_TO_T240",
+      "holdToT240EntryReturnPct": 1.2
+    }
+  },
+  "deferredPolicyFamilies": {
+    "RATCHET_PEAK_LOCK_50": "DEFERRED_NO_FROZEN_DEFINITION"
+  },
+  "specUnresolvedLabelFamilies": {
+    "AFTER_TOUCH_REMAINING": "SPEC_UNRESOLVED",
+    "POST_TOUCH_NEW_PEAK": "SPEC_UNRESOLVED",
+    "POST_TOUCH_FINAL_RETURN": "SPEC_UNRESOLVED",
+    "MINUTES_UNTIL_NEW_PEAK": "SPEC_UNRESOLVED"
+  }
+}

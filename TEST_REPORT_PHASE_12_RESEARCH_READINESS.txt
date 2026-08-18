@@ -1,0 +1,122 @@
+PHASE 12 FINAL TARGETED FIX — M2 TEST REPORT
+============================================
+
+Scope
+-----
+Only M2 runtime provenance representation strictness changed.
+No M3 gate redefinition, readiness-policy change, OOS logic change, architecture change,
+backtest, smoke, OOS, or actual external M3/M4 execution occurred.
+
+Frozen M3/M4 contract preserved
+--------------------------------
+1. test_phase0_fix_audit.py::test_m3_actual_python_zstandard_codec_acceptance
+2. test_phase0_fix_audit.py::test_m4_frozen_fixture_two_fresh_compressions_are_physically_deterministic
+
+Frozen fixture:
+fixtures/append_only_phase2_full_stage_v1.zip
+SHA256 a50f32168b9a0e2d26af2e42423dcafe141d8e012751e31cc921f650cc553468
+
+Version/spec decision
+---------------------
+PHASE12_READINESS_SCHEMA_VERSION       = 1.0
+PHASE12_READINESS_CONTRACT_VERSION     = 1.0
+M3_EVIDENCE_SCHEMA_VERSION             = 1.1
+old PHASE12_READINESS_CONTRACT_SPEC_HASH = 45dae1317402a42fcec6e9f6c22654c834a32f29be383c58ebb01838e1ed2b9f
+new PHASE12_READINESS_CONTRACT_SPEC_HASH = cf920253bc2fa852ae31127d8d5717aa57cb4c06a7715c248271a12561a175a3
+
+M2 platform hardening
+---------------------
+Accepted exact values only:
+- linux
+- darwin
+- win32
+
+Hash-valid rejected examples include:
+- linux-FAKE_RUNTIME
+- linux-x86_64-anything-goes
+- darwin-arm64-garbage
+- win32-anything
+
+M2 executable hardening
+-----------------------
+Absolute path plus full-string canonical basename grammar is required.
+
+CPython accepted basename forms:
+python, python3, python3.X, and exact .exe equivalents.
+
+PyPy accepted basename forms:
+pypy, pypy3, pypy3.X, and exact .exe equivalents.
+
+Hash-valid rejected examples include:
+- /tmp/python-malware
+- /opt/pypy-evil
+- /usr/bin/python3.11-hacked
+- /usr/bin/pypy3evil
+
+Cross-field rejects:
+- CPython + pypy executable
+- PyPy + python executable
+- explicit executable 3.X suffix that disagrees with pythonVersion major/minor
+
+Existing backend contract preserved:
+- CPython + cext = valid
+- CPython + cffi = valid
+- PyPy + cffi = valid
+- PyPy + cext = reject
+
+Targeted Phase12 suite
+----------------------
+pytest -q -p no:cacheprovider test_phase12_research_readiness.py
+71 passed
+
+Regression suite
+----------------
+pytest -q -p no:cacheprovider \
+  test_phase11_quality_attestation.py \
+  test_structural_provenance_phase8.py \
+  test_role_policy_core.py \
+  test_role_lifecycle_kernel.py \
+  test_artifact_catalog_phase0.py
+
+162 passed, 19 subtests passed
+
+Phase0 non-external-gate audit regression
+-----------------------------------------
+pytest -q -p no:cacheprovider test_phase0_fix_audit.py \
+  -k 'not test_m3_actual_python_zstandard_codec_acceptance and not test_m4_frozen_fixture_two_fresh_compressions_are_physically_deterministic'
+
+8 passed, 2 deselected
+
+The 2 deselected nodes are exactly the real frozen external acceptance pair and were NOT executed.
+
+Runtime note
+------------
+The environment does not provide the required real Python zstandard runtime. A repository-external,
+test-only system-zstd shim was used only for codec-dependent non-M3 regressions. It is excluded from
+the delivery tree/ZIP and does not close PHASE_0_RELEASE_GATE_M3.
+
+Final
+-----
+PHASE_12_FINAL_FIX_COMPLETE
+M1 = CLOSED
+M2 = FIXED
+M3 = CLOSED
+M4 = CLOSED
+PHASE_0_RELEASE_GATE_M3 = PENDING_EXTERNAL_RUNTIME
+
+Final packaging acceptance
+--------------------------
+Delivery tree banned artifacts: 0
+Baseline existing non-cache paths removed: 0
+New unrelated paths: 0 (only PHASE_12_FINAL_FIX_COMPLETION_HANDOFF.md is the intentional new handoff path)
+Opaque #U paths preserved.
+
+Delivery ZIP:
+members = 2803
+unique = 2803
+duplicates = 0
+banned members = 0
+
+Extracted SHA256SUMS: 2802/2802 OK
+Extracted Phase12 targeted suite: 71 passed
+Extracted packaging tree/ZIP acceptance: 2 passed, 3 deselected

@@ -10,7 +10,10 @@ import json
 import math
 import os
 from pathlib import Path
+
+from artifact_catalog import open_artifact_text
 import re
+from collections.abc import Mapping as MappingABC
 from typing import Mapping, Protocol
 
 from .artifacts import (
@@ -60,6 +63,10 @@ from .structure_interaction import (
     initialize_structure_interaction,
     initialize_unavailable_structure_interaction,
     validate_structure_interaction_snapshot,
+)
+from market_structure_research.payload_store import (
+    ResearchPayloadStore,
+    validate_artifact_storage_contract,
 )
 
 _EPS = 1e-9
@@ -193,7 +200,7 @@ def find_forbidden_derived_paths(value, path: str = "$") -> tuple[str, ...]:
 
 def _load_jsonl(path: Path) -> list[dict]:
     rows = []
-    with path.open("r", encoding="utf-8") as handle:
+    with open_artifact_text(path) as handle:
         for line_number, raw in enumerate(handle, 1):
             if not raw.strip():
                 raise PostEntryArtifactCorruptionError(f"{path.name}:{line_number} boş JSONL satırı.")
@@ -207,28 +214,172 @@ def _load_jsonl(path: Path) -> list[dict]:
     return rows
 
 
-def load_and_validate_stage4_inputs(feature_path: str | Path, raw_path: str | Path) -> tuple[list[dict], dict[str, dict]]:
+class LazyHydratedMarketStructureMapping(MappingABC):
+    """Stage-5 view that resolves compact Stage-4 rows on demand."""
+
+    def __init__(
+        self,
+        compact_rows,
+        payload_store,
+        *,
+        validator=None,
+        expected_summaries=None,
+    ):
+        self._rows = {row["marketStructureRef"]: copy.deepcopy(row) for row in compact_rows}
+        self._payload_store = payload_store
+        self._validator = validator
+        self._expected_summaries = copy.deepcopy(expected_summaries or {})
+
+    def __getitem__(self, key):
+        try:
+            row = self._rows[key]
+        except KeyError:
+            raise KeyError(key) from None
+        hydrated = self._payload_store.hydrate_stage4_raw_record(row)
+        if self._validator is not None:
+            self._validator(hydrated)
+        expected_summary = self._expected_summaries.get(key)
+        if (
+            expected_summary is not None
+            and market_structure_summary_from_raw_record(hydrated)
+            != expected_summary
+        ):
+            raise PostEntryDerivedIntegrityError(
+                f"Stage-4 feature/raw summary uyuşmuyor: {key}"
+            )
+        return hydrated
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __len__(self):
+        return len(self._rows)
+
+    def __contains__(self, key):
+        return key in self._rows
+
+
+_FEATURE_REF_TO_FIELD = {
+    "marketStructureResearchRef": "marketStructureResearch",
+    "marketStructurePayloadRef": "marketStructure",
+    "targetAwareStructureRef": "targetAwareStructure",
+    "downsideTargetAwareStructureRef": "downsideTargetAwareStructure",
+}
+_FEATURE_FIELD_TO_REF = {
+    field: ref_key for ref_key, field in _FEATURE_REF_TO_FIELD.items()
+}
+
+
+class LazyHydratedFeatureRow(MappingABC):
+    """Expose one compact Stage-4 feature row with subtree-level hydration."""
+
+    def __init__(self, compact_row, payload_store):
+        self._row = copy.deepcopy(dict(compact_row))
+        self._payload_store = payload_store
+
+    def __getitem__(self, key):
+        ref_key = _FEATURE_FIELD_TO_REF.get(key)
+        if ref_key is not None and ref_key in self._row:
+            return self._payload_store.resolve(self._row[ref_key])
+        if key in _FEATURE_REF_TO_FIELD and key in self._row:
+            raise KeyError(key)
+        if key not in self._row:
+            raise KeyError(key)
+        return self._payload_store.hydrate_copy(self._row[key])
+
+    def __iter__(self):
+        for key in self._row:
+            yield _FEATURE_REF_TO_FIELD.get(key, key)
+
+    def __len__(self):
+        return len(self._row)
+
+
+def _stage4_payload_store(raw_path: Path):
+    metadata_path = raw_path.parent / "run_metadata.json"
+    if not metadata_path.exists():
+        return None
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise PostEntryDerivedIntegrityError(
+            f"Stage-4 run metadata okunamadı: {error}"
+        ) from error
+    contract = metadata.get("artifactStorage") if isinstance(metadata, Mapping) else None
+    if contract is None:
+        if metadata.get("mode") == "BATCH_HISTORICAL":
+            raise PostEntryDerivedIntegrityError(
+                "BATCH_HISTORICAL Stage-5 input referanslı artifactStorage "
+                "gerektirir; legacy inline run desteklenmiyor."
+            )
+        return None
+    validate_artifact_storage_contract(contract)
+    # Stage-5/6 already retain compact row indexes and lifecycle grouping.
+    # Keep only a small lifecycle-local working set; the compact row indexes
+    # already form this consumer's primary state.
+    return ResearchPayloadStore(
+        raw_path.parent, create=False, cache_bytes=8 * 1024 * 1024
+    )
+
+
+def load_and_validate_stage4_inputs(feature_path: str | Path, raw_path: str | Path) -> tuple[list[dict], Mapping[str, Mapping]]:
     feature_path = Path(feature_path)
     raw_path = Path(raw_path)
+    payload_store = _stage4_payload_store(raw_path)
     # Opening stores revalidates every persisted row and duplicate identity contract.
     feature_store = PostEntryFeatureArtifactStore(
-        feature_path, validator=validate_post_entry_feature_record
+        feature_path,
+        validator=validate_post_entry_feature_record,
+        payload_store=payload_store,
     )
-    raw_store = PostEntryMarketStructureArtifactStore(raw_path, validator=validate_market_structure_raw_record)
-    feature_rows = feature_store.payloads_in_file_order()
-    raw_rows = raw_store.payloads_in_file_order()
-    raw_by_ref = {row["marketStructureRef"]: row for row in raw_rows}
+    raw_store = PostEntryMarketStructureArtifactStore(
+        raw_path,
+        validator=validate_market_structure_raw_record,
+        payload_store=payload_store,
+    )
+    if payload_store is not None:
+        # Constructor preflight validates semantics one row at a time.  Do not
+        # retain that scan's hydrated values; downstream rows hydrate lazily.
+        payload_store.clear_cache()
+    compact_feature_rows = feature_store.compact_payloads_in_file_order()
+    feature_rows = (
+        [
+            LazyHydratedFeatureRow(row, payload_store)
+            for row in compact_feature_rows
+        ]
+        if payload_store is not None else feature_store.payloads_in_file_order()
+    )
+    raw_rows = (
+        raw_store.compact_payloads_in_file_order()
+        if payload_store is not None else raw_store.payloads_in_file_order()
+    )
+    expected_summaries = {
+        row["marketStructureRef"]: copy.deepcopy(row["marketStructureSummary"])
+        for row in feature_rows
+        if row.get("marketStructureRef") is not None
+    }
+    raw_by_ref = (
+        LazyHydratedMarketStructureMapping(
+            raw_rows,
+            payload_store,
+            validator=validate_market_structure_raw_record,
+            expected_summaries=expected_summaries,
+        )
+        if payload_store is not None
+        else {row["marketStructureRef"]: row for row in raw_rows}
+    )
     if len(raw_by_ref) != len(raw_rows):
         raise PostEntryDerivedIntegrityError("Raw MarketStructure duplicate ref içeriyor.")
     for row in feature_rows:
         ref = row.get("marketStructureRef")
         if ref is None:
             continue
-        raw = raw_by_ref.get(ref)
-        if raw is None:
+        if ref not in raw_by_ref:
             raise PostEntryDerivedIntegrityError(f"Stage-4 feature ref raw artifact'te yok: {ref}")
-        if row["marketStructureSummary"] != market_structure_summary_from_raw_record(raw):
-            raise PostEntryDerivedIntegrityError(f"Stage-4 feature/raw summary uyuşmuyor: {ref}")
+        if payload_store is None:
+            raw = raw_by_ref[ref]
+            if row["marketStructureSummary"] != market_structure_summary_from_raw_record(raw):
+                raise PostEntryDerivedIntegrityError(f"Stage-4 feature/raw summary uyuşmuyor: {ref}")
     return feature_rows, raw_by_ref
 
 
@@ -1020,7 +1171,7 @@ def _derived_summary(
         "finalMfeParityCheckedCount": parity_checked,
         "finalMfeParityMismatchCount": parity_mismatch,
         "inputFeatureArtifactSha256": sha256_file(feature_path),
-        "inputMarketStructureArtifactSha256": sha256_file(raw_path),
+        "inputMarketStructureIndexSha256": sha256_file(raw_path),
         "derivedArtifactSha256": sha256_file(derived_path),
     }
 
@@ -1089,7 +1240,7 @@ def validate_post_entry_derived_summary(
         "derivedRowCount", "completeRunningStateCount", "deltaAvailabilityCounts",
         "marketPhaseReplayCount", "marketPhaseReplayPartialCount",
         "finalMfeParityCheckedCount", "finalMfeParityMismatchCount",
-        "inputFeatureArtifactSha256", "inputMarketStructureArtifactSha256",
+        "inputFeatureArtifactSha256", "inputMarketStructureIndexSha256",
         "derivedArtifactSha256",
     }
     if not isinstance(summary, Mapping) or set(summary) != required:
@@ -1127,7 +1278,7 @@ def validate_post_entry_derived_summary(
             raise TypeError(f"Derived summary delta count {key} non-negative int olmalıdır.")
     expected_hashes = {
         "inputFeatureArtifactSha256": sha256_file(feature_path),
-        "inputMarketStructureArtifactSha256": sha256_file(raw_path),
+        "inputMarketStructureIndexSha256": sha256_file(raw_path),
         "derivedArtifactSha256": sha256_file(derived_path),
     }
     for key, expected in expected_hashes.items():

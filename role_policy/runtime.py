@@ -8,7 +8,12 @@ from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from .episodes import close_policy_episode, open_policy_episode, reduce_policy_observation
+from .episodes import (
+    ROLE_POLICY_OBSERVATION_SCHEMA_VERSION,
+    close_policy_episode,
+    open_policy_episode,
+    reduce_policy_observation,
+)
 from .outcomes import FOUR_HOURS_MS, evaluate_original_and_delayed
 from .validation import (
     build_reject_four_day_blocks,
@@ -128,6 +133,11 @@ def _policy_observation(
         policy = {}
     selected = policy.get("selectedSupport")
     selected = selected if isinstance(selected, Mapping) else {}
+    selector_telemetry = policy.get("selectorTelemetry")
+    selector_telemetry = (
+        selector_telemetry if isinstance(selector_telemetry, Mapping) else {}
+    )
+
     def valid_price(value: Any) -> bool:
         return (
             isinstance(value, (int, float))
@@ -186,6 +196,9 @@ def _policy_observation(
             price_source = "SIGNAL_PRICE_LEGACY_FALLBACK"
             price_evidence_eligible = False
     return {
+        "rolePolicyObservationSchemaVersion": (
+            ROLE_POLICY_OBSERVATION_SCHEMA_VERSION
+        ),
         "timeMs": time_ms,
         "batchEffectiveTimeMs": batch_effective_time_ms,
         "observationTimeMatchesBatchEffective": (
@@ -200,6 +213,11 @@ def _policy_observation(
             "currentPriceObservedAtMs"
         ),
         "selectedSupportId": policy.get("selectedSupportId"),
+        "selectedTimeframe": selected.get("timeframe"),
+        "selectedDistancePct": selected.get("distancePct"),
+        "selectedSignedDistancePct": selected.get("signedDistancePct"),
+        "selectedInsideZone": selected.get("insideZone"),
+        "candidateCount": selector_telemetry.get("candidateCount"),
         "roleLifecycleStage": policy.get(
             "roleLifecycleStage", selected.get("roleLifecycleStage")
         ),
@@ -226,6 +244,13 @@ def _policy_observation(
         "roleLifecycleKernelSemanticManifestHash": policy.get(
             "roleLifecycleKernelSemanticManifestHash"
         ),
+        "geometricSupportSelectorVersion": selector_telemetry.get(
+            "selectorVersion"
+        ),
+        "geometricSupportSelectorSemanticManifestHash": selector_telemetry.get(
+            "selectorSemanticManifestHash"
+        ),
+        "rolePolicyVersion": policy.get("policyVersion"),
         "rawSignalStatus": candidate.get(
             "rawSignalStatus", policy.get("rawSignalStatus", candidate.get("signalStatus"))
         ),
@@ -1038,6 +1063,7 @@ def build_policy_validation_report(
 
 
 __all__ = [
+    "ROLE_POLICY_OBSERVATION_SCHEMA_VERSION",
     "ROLE_POLICY_EPISODE_SCHEMA_VERSION",
     "ROLE_POLICY_OUTCOME_SCHEMA_VERSION",
     "ROLE_POLICY_VALIDATION_SCHEMA_VERSION",

@@ -1,0 +1,47 @@
+{
+  "artifactStorage": {
+    "canonicalJsonVersion": "canonical-json-v1",
+    "chunkedArtifactRefs": {
+      "preEntryMarketPanel": {
+        "grouping": "EFFECTIVE_TIME",
+        "payloadKind": "preEntryMarketPanelChunk",
+        "refField": "marketPanelChunkRef"
+      }
+    },
+    "codec": "zstd",
+    "codecVersionConstraint": ">=0.23,<1",
+    "compressionLevel": 6,
+    "externalizedFields": {
+      "downsideTargetAwareStructure": {
+        "payloadKind": "downsideTargetAwareStructure",
+        "refField": "downsideTargetAwareStructureRef"
+      },
+      "marketStructure": {
+        "payloadKind": "marketStructure",
+        "refField": "marketStructurePayloadRef"
+      },
+      "marketStructureResearch": {
+        "payloadKind": "marketStructureResearch",
+        "refField": "marketStructureResearchRef"
+      },
+      "targetAwareStructure": {
+        "payloadKind": "targetAwareStructure",
+        "refField": "targetAwareStructureRef"
+      }
+    },
+    "frameChecksum": true,
+    "frameContentSize": true,
+    "heavyPayloadMinimumRawBytes": 4096,
+    "legacyInlineSupported": false,
+    "manifestFile": "research_payload_store/manifest.json",
+    "manifestJournalFile": "research_payload_store/manifest_journal.jsonl",
+    "manifestJournalSchemaVersion": "2.0",
+    "manifestPersistence": "APPEND_ONLY_DELTA_WITH_BOUNDARY_MATERIALIZATION",
+    "mixedInlineAndReferenceAllowed": false,
+    "storageImplementationVersion": "2.0.0",
+    "storageSchemaVersion": "2.0",
+    "storeDirectory": "research_payload_store"
+  },
+  "fixtureKind": "FROZEN_COMPACT_STAGE_4_5_6",
+  "mode": "BATCH_HISTORICAL"
+}

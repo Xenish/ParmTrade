@@ -10,8 +10,8 @@ from post_entry_research.label_math import future_excursion, close_returns, firs
 
 class Stage6ConfigMathTest(unittest.TestCase):
     def test_version_contract(self):
-        self.assertEqual(POST_ENTRY_FUTURE_LABEL_SCHEMA_VERSION,'1.0')
-        self.assertEqual(POST_ENTRY_FUTURE_LABEL_ENGINE_VERSION,'1.0-research')
+        self.assertEqual(POST_ENTRY_FUTURE_LABEL_SCHEMA_VERSION,'1.1')
+        self.assertEqual(POST_ENTRY_FUTURE_LABEL_ENGINE_VERSION,'1.1-research')
 
     def test_default_config(self):
         c=DEFAULT_POST_ENTRY_FUTURE_LABEL_CONFIG

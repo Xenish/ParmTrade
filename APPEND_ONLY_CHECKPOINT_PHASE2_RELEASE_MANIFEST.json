@@ -1,0 +1,105 @@
+{
+  "release": "append-only-checkpoint-phase2-v2.0.0",
+  "status": "IMPLEMENTED_AUTOMATED_FULL_STAGE_ACCEPTANCE_PASSED",
+  "consumerScope": "BATCH_HISTORICAL_AND_EVALUATION_ONLY_RUN_STORAGE",
+  "productionDecisionImpact": "NONE",
+  "storage": {
+    "implementationVersion": "2.0.0",
+    "runStorageSchemaVersion": "2.0",
+    "payloadRefSchemaVersion": "1.0",
+    "lifecycleStorageSchemaVersion": "2.0",
+    "artifactStorageContractHash": "82283beb913e8362a4867a1a80a624db6b2313a20497ede50e87933cb05657e0",
+    "authoritativePointSource": "timeline_journal.jsonl",
+    "timelinePersistence": "APPEND_ONLY_SHA256_CHAIN",
+    "payloadManifestPersistence": "APPEND_ONLY_DELTA_WITH_BOUNDARY_MATERIALIZATION",
+    "codec": "zstd",
+    "codecConstraint": ">=0.23,<1",
+    "compressionLevel": 6,
+    "legacyPhase1ResumeSupported": false,
+    "legacyPhase1EvaluationSourceSupported": false,
+    "mixedInlineAndNormalizedLifecycleAllowed": false
+  },
+  "domainVersions": {
+    "productionConfigHash": "420ae9c84a71f781fe6b6297d62f0bc4de9d2f47bd9899256288570d9689318b",
+    "stage4": {
+      "schemaVersion": "1.0",
+      "engineVersion": "1.0-shadow"
+    },
+    "stage5": {
+      "schemaVersion": "1.4",
+      "engineVersion": "1.4-shadow"
+    },
+    "stage6": {
+      "schemaVersion": "1.1",
+      "engineVersion": "1.1-research"
+    }
+  },
+  "actual25PointFullStageAcceptance": {
+    "archive": "fixtures/append_only_phase2_full_stage_v1.zip",
+    "archiveSha256": "a50f32168b9a0e2d26af2e42423dcafe141d8e012751e31cc921f650cc553468",
+    "archiveBytes": 14839401,
+    "codeSourceHash": "e77ebc23b67c181aab7d44fd73f0e909cd3be20877f9da03b74b9a5de838bba6",
+    "datasetId": "APPEND_ONLY_PHASE2_FULL_STAGE_25_V1",
+    "datasetRole": "SMOKE_INTEGRITY_RERUN",
+    "benchmarkScope": "FULL_RUN",
+    "finalStatus": "COMPLETED",
+    "pointCount": 25,
+    "interruptedAfterDurablePointCount": 10,
+    "resumeCount": 3,
+    "timelineJournalEntryCount": 25,
+    "retryAttemptCount": 0,
+    "pointLinkedManifestEntryCount": 25,
+    "checkpointMetricsEntryCount": 25,
+    "checkedReferenceOccurrenceCount": 1742,
+    "stage4FeatureRowCount": 255,
+    "stage4RawRowCount": 231,
+    "stage5DerivedRowCount": 255,
+    "stage6LabelRowCount": 255,
+    "marketPanelLogicalRowCount": 13250,
+    "marketPanelChunkCount": 25,
+    "compactRunBytes": 44869281,
+    "estimatedInlineRunBytes": 948725796,
+    "measurementMethod": "STREAMED_SERIALIZED_REF_EXPANSION_BASELINE",
+    "reductionRatio": 0.9527057436519835,
+    "reductionPercent": 95.27057436519834,
+    "projected385PointBytes": 690986927,
+    "projected385PointGiB": 0.6435317238792777,
+    "normalizedLifecycleRecordCount": 103,
+    "initialSnapshotCoreRefOccurrenceCount": 103,
+    "uniqueInitialSnapshotCoreBlobCount": 46,
+    "deduplicatedInitialSnapshotCoreOccurrenceCount": 57,
+    "timelineJournalSha256": "0e98af75cdf2504990709b4d6fbeb463e703c7e9ae31de61b96a006d0ecdc891",
+    "manifestJournalSha256": "44d250ca9e3c3a7165cdac0e6e3de2fb6e87c2dbf04c93f449cbbed9c7a3aa8c",
+    "checkpointMetricsSha256": "a3143906f5e265a3e9c42e9c8fc0cfc9f8b087e6f79b7cc9a7d45ceb02e650d3"
+  },
+  "acceptanceLocks": {
+    "minimum25PointReduction": 0.85,
+    "maximumProjected385PointBytes": 1073741824,
+    "timelineInternalCorruption": "FAIL_CLOSED",
+    "payloadManifestInternalCorruption": "FAIL_CLOSED",
+    "missingOrCorruptBlob": "FAIL_CLOSED",
+    "onlyIncompleteTailRecoverable": true,
+    "completedPointSupersedeAllowed": false,
+    "retryAllowedOnlyAfterFailedAttempt": true,
+    "metricsMissingBehavior": "PARTIAL_METRICS_NO_POINT_RERUN",
+    "pointManifestLink": "EXACTLY_ONE_DELTA_WITH_MATCHING_TIMELINE_ENTRY_SHA256",
+    "resumeSource": "TIMELINE_JOURNAL_ONLY",
+    "materializedTimelineAuthoritative": false,
+    "preEntryCoreResolverCalls": 0,
+    "preEntryHeavyPayloadResolverCalls": 0,
+    "stage4FeatureAndDerivedCompression": "OUT_OF_SCOPE_PHASE3"
+  },
+  "finalizationStagesRequired": [
+    "PRE_ENTRY_MARKET_CONTEXT",
+    "POST_ENTRY_STAGE_4",
+    "POST_ENTRY_STAGE_5",
+    "POST_ENTRY_STAGE_6"
+  ],
+  "reproducer": "generate_append_only_phase2_acceptance_fixture.py",
+  "primaryTest": "test_append_only_checkpoint_phase2_release.py",
+  "storageTests": [
+    "test_phase2_append_only_storage.py",
+    "test_research_payload_store.py"
+  ],
+  "implementationReport": "IMPLEMENTATION_REPORT_APPEND_ONLY_CHECKPOINT_PHASE2.md"
+}

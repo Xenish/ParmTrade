@@ -8,8 +8,8 @@ import math
 
 from .config import DEFAULT_POST_ENTRY_CONFIG, PostEntryConfig
 
-POST_ENTRY_FUTURE_LABEL_SCHEMA_VERSION = "1.0"
-POST_ENTRY_FUTURE_LABEL_ENGINE_VERSION = "1.0-research"
+POST_ENTRY_FUTURE_LABEL_SCHEMA_VERSION = "1.1"
+POST_ENTRY_FUTURE_LABEL_ENGINE_VERSION = "1.1-research"
 DEFAULT_FUTURE_LABEL_HORIZONS_MINUTES = (15, 30, 60, 120, 240)
 DEFAULT_FUTURE_LABEL_THRESHOLDS_PCT = (1.0, 2.0, 3.0)
 
@@ -102,3 +102,16 @@ def post_entry_future_label_config_hash(config: PostEntryFutureLabelConfig) -> s
         ensure_ascii=False, allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+# PHASE 3 canonical lifecycle outcome contract. These are research-only Y labels
+# and deliberately do not alter the frozen Stage-6 per-snapshot defaults above.
+CANONICAL_OUTCOME_SCHEMA_VERSION = "1.0"
+CANONICAL_OUTCOME_ENGINE_VERSION = "1.0-research"
+CANONICAL_OUTCOME_LABEL_DEFINITION_VERSION = "1.0"
+CANONICAL_OUTCOME_HORIZONS_MINUTES = (15, 30, 60, 120, 180, 240)
+CANONICAL_OUTCOME_MFE_THRESHOLDS_PCT = (1.0, 2.0, 3.0, 5.0)
+CANONICAL_OUTCOME_MAE_THRESHOLDS_PCT = (1.0, 2.0, 3.0, 5.0, 10.0)
+CANONICAL_OUTCOME_BARRIER_FAMILIES = (
+    ("TP2_SL2", 2.0, 2.0, "TP2_FIRST", "SL2_FIRST"),
+    ("TP3_SL3", 3.0, 3.0, "TP3_FIRST", "SL3_FIRST"),
+)

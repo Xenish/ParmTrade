@@ -44,7 +44,8 @@ EXPECTED_PROTECTED_SHA = {
     "candidate_variants.py": "9c7e017825c3d778b0e09355671c52951cc26ffc100bbed9907b45b1024e99d4",
     "mfe_path.py": "93e2bf356bf670bdfe0844f9f1eacd8857403b1d17a86f062f2584c938fedc0c",
     "tp_sl.py": "baddab675c6c735e66a3f75d155bfecdacd986e376eca35a874ab7db91d74eac",
-    "backtest_lab.py": "e426d96243b96f7e531473dae95cbd8d8e815b9ce62daf5315c63c6e3ff60ada",
+    # PHASE 0 accepted resolver-compatible baseline; PHASE 1 must preserve it.
+    "backtest_lab.py": "594788eaa7f054923cb89b6b331adf0609fabd1d08b69cfb55ca41ce98481ff3",
     "stage0_baseline.py": "62888bb1a3fd82361a031640f84da6ebc764913ab0744fdc81067a815c0a1bce",
     "fixtures/post_entry_stage0_baseline_v1_1.json": "aa242801f6abfb7246c72204a7c36dd29e13814fb922ace5bf1f77737fa1ad80",
     "test_post_entry_stage0.py": "9060312aa19984327e4874c7a42bb406e7f1191b0ca167167ff41a0d47af04f9",
@@ -460,7 +461,11 @@ class DependencyAndRegressionContractTest(unittest.TestCase):
     def test_package_import_has_no_filesystem_side_effect(self):
         with TemporaryDirectory() as directory:
             env = os.environ.copy()
-            env["PYTHONPATH"] = str(BASE_DIR)
+            inherited_pythonpath = env.get("PYTHONPATH")
+            env["PYTHONPATH"] = (
+                str(BASE_DIR) if not inherited_pythonpath
+                else os.pathsep.join((str(BASE_DIR), inherited_pythonpath))
+            )
             before = sorted(Path(directory).iterdir())
             subprocess.run(
                 [sys.executable, "-c", "import post_entry_research; print(post_entry_research.POST_ENTRY_SCHEMA_VERSION)"],

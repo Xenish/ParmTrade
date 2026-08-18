@@ -1,0 +1,80 @@
+{
+  "blobCount": 16,
+  "featureRowCount": 17,
+  "fileSha256": {
+    "post_entry_derived_path.jsonl": "820e91bcab2e584be69ab1464805879576b1e68c5dce7d3faff849c7a76b261c",
+    "post_entry_derived_summary.json": "6dac4bdc4198fbad8be87c1b55079706f45279d5809c0a9f0557b5d44677900b",
+    "post_entry_feature_path.jsonl": "7e1ba8336d1ae0a8d104322998ad7f8250527b38e16341147f89a3f8932dad1c",
+    "post_entry_future_labels.jsonl": "9baf857d530915df437f5a4e654f95b893d4e759abc8a8aa0ef6a95bcf61617d",
+    "post_entry_future_labels_summary.json": "6bc2a9ce4539f30520e22879bc32cd3f86c75fb8bcd4958159d3fe208c5fd80a",
+    "post_entry_market_structure_raw.jsonl": "a65783afa5562689deb9dadf4103d4ea6a2f7fa0669ed3e800d2cdc906175a9e",
+    "research_payload_store/blobs/01/014c1e0a3f503fd45008d98cad9239ee46e84b4ac010b866991e21fe0db3e468.json.zst": "4fd1be4098f11bfeb722515c4b1fd51f72d6cc974752c4d6553b8d395b97dcdd",
+    "research_payload_store/blobs/39/392fb584b1c96a3e034bb82d7d5ae5f25791f3d2ea2c8485cb73212df02f2daa.json.zst": "1c5f5d9adea020c0603283375bafc418584f3563e400acd5d0d1c0fe4815dbd8",
+    "research_payload_store/blobs/66/66b5ef8eded12f1525c02d16fa87fd28929830aa9415f9a54931b9076e3883a7.json.zst": "1a3b9bffde91df930fd8bdbd34580cd9635dcf21bca2b0920c73fa1000ca2348",
+    "research_payload_store/blobs/76/760a4ce180a8054a2f099a505906a1de64a333a1fa97ae15bbec2a57018e56f9.json.zst": "db6952872cfa0115de3315179b2cc5fea810cf66b9d36ad67ba9af6eb88606a6",
+    "research_payload_store/blobs/76/76ca1dee31cd0b02d3ce1108b55f6594d77fe97dd8911e34551369c577083fd0.json.zst": "a237bc9f2ca6a2ab3915433a2d5f2607e447aca04f1118ae1b968e37b6c131a7",
+    "research_payload_store/blobs/78/787e20923bd04600d3356b6f9e8c52c1998e2d09cb45bf888e89309b75d9ebaa.json.zst": "5a9897e6d12dba7e706965fce3869d6e1f0b5d6ab4b3987961feee5c7e02431e",
+    "research_payload_store/blobs/82/8249d756b3c51e6ad4202b15a591cd0c7cf66b2790920c9642a1293c4512bb75.json.zst": "7aab1de513ccd5aa9c0a92a410851c3e2de9a110c0ffb23d16f2b42ab991c218",
+    "research_payload_store/blobs/89/8980688178bfd2f00d899b442ab5bef567b7ae43c5ad758cb0b11086ca928900.json.zst": "e794533b41ce2fefdd644287a2651fa0dc71013663519db1a0a530b9edd76af7",
+    "research_payload_store/blobs/aa/aad87cdb7befee825955d77266aa2f56f40417f286b272c6338776b8afaa4542.json.zst": "382591ee4364efb7bd51e611196cfe1871cd89184f83c3d6dd41e9a51c8ebefc",
+    "research_payload_store/blobs/b0/b03997d3ed219a1f7f7a01187e4d46fef59cf02af02845a863570a2ba789e693.json.zst": "20c9c1c28004887bf3680ee642ee605d5cc9cbaca03a31f8d9182ec5624dff66",
+    "research_payload_store/blobs/b6/b6116b4bc616e352854ae7384007fe962f62694bb468782e6c58b31712c34d9d.json.zst": "5cac027f21ccd756be7cbef2b882b11377f233bc048ee6570c1eb5be0cd083db",
+    "research_payload_store/blobs/c1/c16464794eb1642858ec8a006baf9b1b9afcf04226d50b6917e7d0a279aa6309.json.zst": "10c755d88f917d62fbbded2c5f9e0aef966a54bb0e3f4db5f0d29a277eda05de",
+    "research_payload_store/blobs/c8/c8e569eb61fdf5381ea05a3f2989a9434cffdc14471c9f45482512d93c263492.json.zst": "a00cee3f8f4b5cbfb7831d0cb0dbada0294fe945480d56294eed753ebcf1e48d",
+    "research_payload_store/blobs/ec/ec4f0f61c39b9634763cc64a4b1c51669938416eb59b770caac700e1501415a4.json.zst": "92bafb3cc0a9f34ff83734556dbaadd334af1be2f5f2fbff711e0ccf4c4894fa",
+    "research_payload_store/blobs/ee/eed2b8be9fa72b66cebeaea60646adf1f1e1656b385dcb53435790346f773be0.json.zst": "48314bf09b716979ed18b791ca00ff7e42ce8b3ddf3878d80b75318d54205838",
+    "research_payload_store/blobs/f7/f7c593cdb95e29f93eca42309867fe77ce93778ed05aabe2982e7a68bc6de1c6.json.zst": "c930460c26de3fa04850194342a8c23ab8bd486998d736b708e99a0266747232",
+    "research_payload_store/manifest.json": "5a71b7353b571962a423b7ce83ec63f16660ee4054e7d0d9917fcbb849ed77be",
+    "research_payload_store/manifest_journal.jsonl": "0abe94ef6af4a2d180358100bfe08d1cf1c8e8defb6e380cb730714e7c6903be",
+    "run_metadata.json": "0ffb237daacb039c0e71651a00493e8d69d56a9aa8d2537d4bf3dbe75e7715c1"
+  },
+  "fixtureVersion": "post-entry-compact-stage456-v2.0.0",
+  "offline": true,
+  "rawIndexRowCount": 16,
+  "sourceFixture": "post_entry_stage4_example_v1",
+  "stage4EngineVersion": "1.0-shadow",
+  "stage4SchemaVersion": "1.0",
+  "storageContract": {
+    "canonicalJsonVersion": "canonical-json-v1",
+    "chunkedArtifactRefs": {
+      "preEntryMarketPanel": {
+        "grouping": "EFFECTIVE_TIME",
+        "payloadKind": "preEntryMarketPanelChunk",
+        "refField": "marketPanelChunkRef"
+      }
+    },
+    "codec": "zstd",
+    "codecVersionConstraint": ">=0.23,<1",
+    "compressionLevel": 6,
+    "externalizedFields": {
+      "downsideTargetAwareStructure": {
+        "payloadKind": "downsideTargetAwareStructure",
+        "refField": "downsideTargetAwareStructureRef"
+      },
+      "marketStructure": {
+        "payloadKind": "marketStructure",
+        "refField": "marketStructurePayloadRef"
+      },
+      "marketStructureResearch": {
+        "payloadKind": "marketStructureResearch",
+        "refField": "marketStructureResearchRef"
+      },
+      "targetAwareStructure": {
+        "payloadKind": "targetAwareStructure",
+        "refField": "targetAwareStructureRef"
+      }
+    },
+    "frameChecksum": true,
+    "frameContentSize": true,
+    "heavyPayloadMinimumRawBytes": 4096,
+    "legacyInlineSupported": false,
+    "manifestFile": "research_payload_store/manifest.json",
+    "manifestJournalFile": "research_payload_store/manifest_journal.jsonl",
+    "manifestJournalSchemaVersion": "2.0",
+    "manifestPersistence": "APPEND_ONLY_DELTA_WITH_BOUNDARY_MATERIALIZATION",
+    "mixedInlineAndReferenceAllowed": false,
+    "storageImplementationVersion": "2.0.0",
+    "storageSchemaVersion": "2.0",
+    "storeDirectory": "research_payload_store"
+  }
+}

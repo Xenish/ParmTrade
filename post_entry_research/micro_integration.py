@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+
+from artifact_catalog import artifact_exists
 from typing import Mapping, Sequence
 
 from .collector import FEATURE_PATH_FILENAME
@@ -108,7 +110,7 @@ def run_micro_reversal_research_pass(
     Feature Path; scanner lifecycle results are never a fallback source.
     """
     root = Path(run_dir)
-    full_path_exists = (root / FEATURE_PATH_FILENAME).exists()
+    full_path_exists = artifact_exists(root / FEATURE_PATH_FILENAME)
     source_timeline = _full_path_bridge_timeline(root)
     if not full_path_exists and allow_timeline_bridge_fallback:
         source_timeline = list(timeline)
@@ -131,6 +133,25 @@ def run_micro_reversal_research_pass(
         "research5mWrittenRowCount": 0,
         "research5mUnavailableEpisodeCount": 0,
     }
+
+    # PHASE 7 source-adapter hook: when the provider supports canonical range
+    # planning, union/coalesce all DECELERATION episode windows before the
+    # legacy per-episode readers touch the cache.  Generic providers keep the
+    # exact legacy behavior because this hook is optional.
+    prepare_windows = getattr(provider, "prepare_episode_windows", None)
+    if (
+        getattr(provider, "is_q10_canonical_source_adapter", False) is True
+        and callable(prepare_windows)
+        and outcome_as_of_time_ms is not None
+    ):
+        windows: set[tuple[str, int]] = set()
+        for point in source_timeline:
+            if point.get("status") != "COMPLETED":
+                continue
+            for result, bridge in _bridge_rows(point.get("lifecycleResults") or ()):
+                if bridge.get("decelerationStarted") is True:
+                    windows.add((str(_required(result, "symbol")), int(_required(bridge, "episodeTimeMs"))))
+        prepare_windows(sorted(windows), as_of_time_ms=outcome_as_of_time_ms)
 
     for point in sorted(source_timeline, key=lambda row: str(row.get("effectiveTimeUtc") or "")):
         if point.get("status") != "COMPLETED":

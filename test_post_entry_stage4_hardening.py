@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import feature_snapshot
 import main
+from artifact_catalog import artifact_exists, read_jsonl_rows
 from post_entry_research.acquisition import (
     PostEntryCollectionIrrecoverableError, PostEntryMarketDataProvider,
 )
@@ -653,18 +654,32 @@ class BatchEndToEndStage4Test(unittest.TestCase):
                  patch("main.get_evaluation_candles", return_value=[]), \
                  patch("main.build_mfe_path_analysis", return_value=None), \
                  patch("main.get_market_structure_backtest_history", return_value={"15m": [], "1h": []}), \
+                 patch("main.run_pre_entry_market_context_artifacts", return_value={"status": "COMPLETE"}), \
+                 patch("main.run_post_entry_phase4_v1_micro_artifacts", return_value={"status": "COMPLETE"}), \
+                 patch("main.run_post_entry_phase5_v1_execution_labels", return_value={"status": "COMPLETE"}), \
                  patch("main.run_micro_reversal_research_pass", return_value={}), \
+                 patch("main.run_q10_reversal_native_artifacts", return_value={"status": "COMPLETE"}), \
+                 patch("main.run_phase8_genesis_sr_provenance_artifacts", return_value={"status": "COMPLETE"}), \
+                 patch("main.run_phase11_quality_missingness_attestation", return_value={"status": "COMPLETE"}), \
+                 patch("main.get_micro_reversal_5m_klines", return_value=[]) as universal_5m, \
                  patch("main.build_post_entry_point_in_time_observation", side_effect=lambda s, t, **k: point_calls.append((s, t)) or observation(s, t)):
                 code = main.run_batch_historical(
                     context, enable_tp_sl=False, parallel_profile="P0"
                 )
             network.assert_not_called()
+            universal_5m.assert_called_once()
             self.assertEqual(code, 0)
             self.assertEqual(scan.call_count, 1)
             # T0 preserves the scanner decision while refetching missing OHLC/OI.
             self.assertEqual(len(point_calls), 17)
             run_dir = next(root.iterdir())
-            rows = [json.loads(x) for x in (run_dir / FEATURE_PATH_FILENAME).read_text().splitlines()]
+            metadata = json.loads((run_dir / "run_metadata.json").read_text())
+            finalization_stages = list(metadata["finalization"]["stages"])
+            self.assertLess(
+                finalization_stages.index("PRE_ENTRY_MARKET_CONTEXT"),
+                finalization_stages.index("POST_ENTRY_V1_MICRO_1M"),
+            )
+            rows = read_jsonl_rows(run_dir / FEATURE_PATH_FILENAME)
             self.assertEqual(len(rows), 17)
             self.assertEqual(len({row["pathSnapshotId"] for row in rows}), 17)
             self.assertEqual(rows[0]["observationSource"], OBSERVATION_TIMELINE_REUSE)
@@ -678,16 +693,38 @@ class BatchEndToEndStage4Test(unittest.TestCase):
             self.assertEqual(summary["timelineReuseCount"], 1)
             self.assertEqual(summary["pointInTimeFetchCount"], 16)
             self.assertEqual(summary["timelineEnrichmentFetchCount"], 1)
-            self.assertTrue((run_dir / "post_entry_derived_path.jsonl").exists())
+            self.assertTrue(artifact_exists(run_dir / "post_entry_derived_path.jsonl"))
             self.assertTrue((run_dir / "post_entry_derived_summary.json").exists())
-            self.assertTrue((run_dir / "post_entry_future_labels.jsonl").exists())
+            self.assertTrue(artifact_exists(run_dir / "post_entry_future_labels.jsonl"))
             self.assertTrue((run_dir / "post_entry_future_labels_summary.json").exists())
+            self.assertTrue(artifact_exists(run_dir / "canonical_lifecycle_outcomes.jsonl"))
+            canonical_summary = json.loads((run_dir / "canonical_lifecycle_outcomes_summary.json").read_text())
+            self.assertEqual(canonical_summary["persistedRecordCount"], 6)
+            self.assertEqual(canonical_summary["apiRequestCount"], 0)
+            self.assertTrue(artifact_exists(run_dir / "universal_5m" / "universal_5m_path.jsonl"))
+            universal_summary = json.loads((run_dir / "universal_5m" / "universal_5m_summary.json").read_text())
+            self.assertEqual(universal_summary["trackerLifecycleCount"], 1)
+            self.assertEqual(universal_summary["stage4LifecycleCount"], 1)
+            self.assertEqual(universal_summary["universalLifecycleCount"], 1)
+            self.assertEqual(universal_summary["plannedRowCount"], 49)
+            self.assertEqual(universal_summary["persistedRowCount"], 49)
             metadata = json.loads((run_dir / "run_metadata.json").read_text())
             self.assertEqual(metadata["status"], "COMPLETED")
             stage4_record = metadata["finalization"]["stages"][
                 "POST_ENTRY_STAGE_4"
             ]
             self.assertEqual(stage4_record["status"], "COMPLETED")
+            finalization_stage_names = list(metadata["finalization"]["stages"])
+            self.assertLess(finalization_stage_names.index("POST_ENTRY_STAGE_4"), finalization_stage_names.index("POST_ENTRY_UNIVERSAL_5M"))
+            self.assertLess(finalization_stage_names.index("POST_ENTRY_UNIVERSAL_5M"), finalization_stage_names.index("POST_ENTRY_STAGE_5"))
+            self.assertLess(finalization_stage_names.index("POST_ENTRY_STAGE_5"), finalization_stage_names.index("POST_ENTRY_STAGE_6"))
+            self.assertLess(finalization_stage_names.index("POST_ENTRY_STAGE_6"), finalization_stage_names.index("POST_ENTRY_V1_EXECUTION_LABELS"))
+            self.assertLess(finalization_stage_names.index("MICRO_REVERSAL"), finalization_stage_names.index("Q10_REVERSAL_NATIVE"))
+            self.assertLess(finalization_stage_names.index("Q10_REVERSAL_NATIVE"), finalization_stage_names.index("GENESIS_SR_PROVENANCE"))
+            self.assertEqual(
+                metadata["finalization"]["stages"]["POST_ENTRY_UNIVERSAL_5M"]["status"],
+                "COMPLETED",
+            )
             self.assertGreaterEqual(stage4_record["durationSeconds"], 0)
             benchmark = json.loads(
                 (run_dir / "parallel_benchmark.json").read_text()
@@ -699,6 +736,9 @@ class BatchEndToEndStage4Test(unittest.TestCase):
             self.assertEqual(
                 metadata["finalization"]["stages"]["POST_ENTRY_STAGE_6"]["status"],
                 "COMPLETED",
+            )
+            self.assertTrue(
+                metadata["finalization"]["stages"]["PHASE_0_ARTIFACT_SEAL"]["result"]["phase1Universal5mAdded"]
             )
 
     def test_incomplete_stage4_coverage_cannot_finalize_run(self):
@@ -738,6 +778,7 @@ class BatchEndToEndStage4Test(unittest.TestCase):
                  patch("main.get_evaluation_candles", return_value=[]), \
                  patch("main.build_mfe_path_analysis", return_value=None), \
                  patch("main.run_movement_viability", return_value={}), \
+                 patch("main.run_pre_entry_market_context_artifacts", return_value={"status": "COMPLETE"}), \
                  patch("main.get_market_structure_backtest_history", return_value={"15m": [], "1h": []}), \
                  patch("main.build_post_entry_point_in_time_observation", side_effect=point_observation):
                 with self.assertRaisesRegex(RuntimeError, "written=1/17"):

@@ -20,6 +20,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import requests
 from requests.adapters import HTTPAdapter
 
+from artifact_catalog import (
+    artifact_catalog_contract, artifact_exists, logical_artifact_sha256, open_artifact_text,
+    recover_incomplete_artifact_seals, resolve_artifact_path,
+    rollback_artifact_seals_for_resume, seal_completed_run_artifacts,
+)
+
 from market_structure import (
     ENGINE_VERSION as MARKET_STRUCTURE_ENGINE_VERSION,
     SCHEMA_VERSION as MARKET_STRUCTURE_SCHEMA_VERSION,
@@ -74,6 +80,7 @@ from market_structure_research import (
     MarketStructureResearchConfig,
     build_explicit_zone_timestamp_sidecar,
     build_market_structure_memory_research_csv,
+    iter_market_structure_memory_research_csv,
     build_pending_market_structure_first_touch_rows,
     build_market_structure_research_context,
     build_market_structure_validation,
@@ -81,6 +88,26 @@ from market_structure_research import (
     validation_csv,
 )
 from market_structure_research.cache import HistoricalCandleCache
+from market_structure_research.payload_store import (
+    LazyHydratedMappingView,
+    ResearchPayloadStore,
+    artifact_storage_contract,
+    validate_artifact_storage_contract,
+    validate_run_artifact_references,
+)
+from market_structure_research.journal import (
+    RUN_STORAGE_SCHEMA_VERSION,
+    TIMELINE_JOURNAL_FILENAME,
+    TIMELINE_METRICS_FILENAME,
+    TimelineJournal,
+)
+from market_structure_research.lifecycle_storage import (
+    LIFECYCLE_STORAGE_SCHEMA_VERSION,
+    is_normalized_lifecycle_record,
+    materialize_lifecycle_record,
+    materialize_lifecycle_tree,
+    normalize_lifecycle_tree,
+)
 from long_entry_policy import (
     CANDIDATE_OBSERVATION_VERSION,
     LONG_ELIGIBILITY_VERSION,
@@ -187,9 +214,18 @@ from post_entry_research.temporal_prefetch import (
     POST_ENTRY_CACHE_DEFAULT_MODE, PostEntryTemporalPrefetch,
     normalize_post_entry_cache_mode,
 )
-from post_entry_research.artifact_conflicts import assert_no_numbered_conflict_copies
+from post_entry_research.artifact_conflicts import (
+    assert_no_artifact_conflicts, assert_no_numbered_conflict_copies,
+)
 from post_entry_research.durability import fsync_parent_directory
 from post_entry_research.micro_integration import run_micro_reversal_research_pass
+from post_entry_research.universal_5m import run_universal_5m_artifacts
+from post_entry_research.profit_management.v1_state import run_v1_trigger_projection
+from post_entry_research.profit_management.micro_burst import run_v1_micro_1m_artifacts
+from post_entry_research.profit_management.micro_labels import run_v1_micro_execution_label_artifacts
+from post_entry_research.q10_reversal_native import Q10FiveMinuteSource, run_q10_reversal_native_artifacts
+from post_entry_research.structural_provenance import run_structural_provenance_artifacts
+from post_entry_research.quality_attestation import run_phase11_quality_attestation_artifacts
 
 STAGE20_VERSION = "1.1"
 MARKET_STRUCTURE_INTEGRATION_VERSION = MARKET_STRUCTURE_PROJECTION_VERSION
@@ -954,6 +990,7 @@ OI_SEMAPHORE = threading.BoundedSemaphore(OI_CONCURRENCY)
 SPOT_SEMAPHORE = threading.BoundedSemaphore(SPOT_CONCURRENCY)
 REQUEST_COUNT_FIELDS = (
     "historicalTickerRequestCount", "futures15mRequestCount",
+    "futures5mRequestCount", "futures1mRequestCount",
     "fundingRequestCount", "openInterestRequestCount",
     "spotKlineRequestCount", "outcomeRequestCount", "retryCount",
     "rateLimitCount",
@@ -3386,6 +3423,23 @@ def build_initial_snapshot(item, model_metadata_ref=None):
         snapshot["marketStructureResearch"] = copy.deepcopy(
             item.get("marketStructureResearch")
         )
+    elif "marketStructureResearchRef" in item:
+        snapshot["marketStructureResearchRef"] = copy.deepcopy(
+            item.get("marketStructureResearchRef")
+        )
+    ref_to_inline_field = {
+        "marketStructurePayloadRef": "marketStructure",
+        "targetAwareStructureRef": "targetAwareStructure",
+        "downsideTargetAwareStructureRef": "downsideTargetAwareStructure",
+    }
+    for ref_field, inline_field in ref_to_inline_field.items():
+        if ref_field in item:
+            # The legacy snapshot projection initializes every pre-existing
+            # field to null.  A compact record must not retain even that null
+            # placeholder beside its content-addressed ref: mixed-form
+            # detection is intentionally exact and fail-closed.
+            snapshot.pop(inline_field, None)
+            snapshot[ref_field] = copy.deepcopy(item.get(ref_field))
     # These additive consumer sidecars are persisted only when present.  This
     # keeps pre-PROD-4 snapshots byte-stable while ensuring a LONG suppression
     # never disappears from the durable canonical market episode.  None of the
@@ -3867,7 +3921,13 @@ def record_logical_request(path, params):
         return
     params = params or {}
     if path == "/fapi/v1/klines":
-        if "startTime" in params:
+        # 5m research requests also carry startTime; classify by interval first
+        # so Universal/Micro traffic cannot inflate the 15m history fallback.
+        if params.get("interval") == "1m":
+            metrics.increment("futures1mRequestCount")
+        elif params.get("interval") == "5m":
+            metrics.increment("futures5mRequestCount")
+        elif "startTime" in params:
             metrics.increment("outcomeRequestCount")
         elif params.get("interval") == "1h":
             metrics.increment("historicalTickerRequestCount")
@@ -4986,6 +5046,29 @@ def get_micro_reversal_5m_klines(symbol, start_time_ms, end_time_ms, as_of_time_
     return [
         candle for candle in data
         if int(candle[0]) >= start_time_ms and int(candle[6]) < as_of_time_ms
+    ]
+
+
+def get_v1_micro_1m_klines(symbol, start_time_ms, end_time_ms, as_of_time_ms):
+    """Fetch the exact V1 burst source opens [T*, T*+15m), never full-horizon 1m."""
+    start_time_ms = int(start_time_ms)
+    requested_end_ms = int(end_time_ms)
+    as_of_time_ms = int(as_of_time_ms)
+    if requested_end_ms <= start_time_ms:
+        return []
+    # Provider contract is exact/open-exclusive. A not-yet-closed scheduled bar
+    # remains a null micro row rather than being rounded or forward-filled.
+    data = get_json(FUTURES_BASE_URL, "/fapi/v1/klines", {
+        "symbol": symbol,
+        "interval": "1m",
+        "startTime": start_time_ms,
+        "endTime": requested_end_ms - 1,
+        "limit": min(1000, max(1, (requested_end_ms - start_time_ms) // 60_000)),
+    })
+    return [
+        candle for candle in data
+        if start_time_ms <= int(candle[0]) < requested_end_ms
+        and (int(candle[0]) + 60_000) <= as_of_time_ms
     ]
 
 
@@ -6684,6 +6767,8 @@ def _post_entry_request_counts(metrics):
     logical = (
         snapshot.get("historicalTickerRequestCount", 0)
         + snapshot.get("futures15mRequestCount", 0)
+        + snapshot.get("futures5mRequestCount", 0)
+        + snapshot.get("futures1mRequestCount", 0)
         + snapshot.get("fundingRequestCount", 0)
         + snapshot.get("openInterestRequestCount", 0)
         + snapshot.get("spotKlineRequestCount", 0)
@@ -6692,6 +6777,8 @@ def _post_entry_request_counts(metrics):
     return {
         "postEntryRequestCount": logical,
         "postEntry15mRequestCount": snapshot.get("futures15mRequestCount", 0),
+        "postEntry5mRequestCount": snapshot.get("futures5mRequestCount", 0),
+        "postEntry1mRequestCount": snapshot.get("futures1mRequestCount", 0),
         "postEntry1hRequestCount": snapshot.get("historicalTickerRequestCount", 0),
         "postEntryOiRequestCount": snapshot.get("openInterestRequestCount", 0),
         "postEntryFundingRequestCount": snapshot.get("fundingRequestCount", 0),
@@ -6712,6 +6799,8 @@ def _restore_post_entry_request_counts(metrics, counts):
     metrics.restore({
         "historicalTickerRequestCount": counts.get("postEntry1hRequestCount", 0),
         "futures15mRequestCount": counts.get("postEntry15mRequestCount", 0),
+        "futures5mRequestCount": counts.get("postEntry5mRequestCount", 0),
+        "futures1mRequestCount": counts.get("postEntry1mRequestCount", 0),
         "fundingRequestCount": counts.get("postEntryFundingRequestCount", 0),
         "openInterestRequestCount": counts.get("postEntryOiRequestCount", 0),
         "spotKlineRequestCount": counts.get("postEntrySpotRequestCount", 0),
@@ -7455,14 +7544,24 @@ def build_single_historical_snapshot_outcomes(results, analysis_context, signals
     return finalize_snapshot_dependency_fields(records)
 
 
-def read_snapshot_outcomes(path):
-    if not path.exists():
+def read_snapshot_outcomes(path, *, payload_store=None, hydrate=True):
+    path = Path(path)
+    if not artifact_exists(path):
         return []
     records = []
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                records.append(normalize_snapshot_outcome_record(json.loads(line)))
+        with open_artifact_text(path) as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                value = json.loads(line)
+                if payload_store is not None:
+                    payload_store.validate_references(value)
+                    if hydrate:
+                        value = payload_store.hydrate_copy(value)
+                records.append(
+                    normalize_snapshot_outcome_record(value) if hydrate else value
+                )
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"snapshot_outcomes.jsonl okunamadı: {error}") from error
     ids = [record.get("snapshotId") for record in records]
@@ -7571,24 +7670,35 @@ def snapshot_outcome_records_changed(before, after, snapshot_outcome_version):
 
 
 def write_snapshot_outcome_checkpoint(run_dir, records, *, run_metadata=None,
-                                      snapshot_outcome_version=None):
+                                      snapshot_outcome_version=None,
+                                      payload_store=None,
+                                      checkpoint_payload_manifest=True):
     snapshot_outcome_version = validate_snapshot_outcome_contract(
         records,
         run_metadata=run_metadata,
         snapshot_outcome_version=snapshot_outcome_version,
     )
     ordered = sorted(
-        snapshot_outcome_serializable_records(
-            records, snapshot_outcome_version
-        ),
+        records,
         key=lambda row: (
             row["effectiveTimeMs"], row["symbol"], row["snapshotId"]
         ),
     )
-    write_text_atomic(
+    def chunks():
+        for record in ordered:
+            row = serialize_snapshot_outcome_record(
+                record, snapshot_outcome_version
+            )
+            if payload_store is not None:
+                row = payload_store.compact_copy(row)
+            yield json.dumps(row, ensure_ascii=False) + "\n"
+
+    write_text_atomic_chunks(
         run_dir / "snapshot_outcomes.jsonl",
-        "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in ordered),
+        chunks(),
     )
+    if payload_store is not None and checkpoint_payload_manifest:
+        payload_store.checkpoint_manifest()
 
 
 def snapshot_outcome_summary(records, snapshot_outcome_version=None):
@@ -8055,16 +8165,20 @@ def rebuild_tp_sl_simulations(sources, universe, existing_records=None,
     ))
 
 
-def read_tp_sl_simulations(path):
-    if not path.exists():
+def read_tp_sl_simulations(path, *, payload_store=None, hydrate=True):
+    path = Path(path)
+    if not artifact_exists(path):
         return []
     try:
-        records = [
-            json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        with open_artifact_text(path) as handle:
+            records = [json.loads(line) for line in handle if line.strip()]
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"{path.name} okunamadı: {error}") from error
+    if payload_store is not None:
+        for record in records:
+            payload_store.validate_references(record)
+        if hydrate:
+            records = [payload_store.hydrate_copy(record) for record in records]
     ids = [record.get("simulationId") for record in records]
     if len(ids) != len(set(ids)):
         raise RuntimeError(f"{path.name} duplicate simulationId içeriyor.")
@@ -8084,7 +8198,9 @@ def read_tp_sl_simulations(path):
     return records
 
 
-def write_tp_sl_simulation_checkpoint(path, records, *, run_metadata=None):
+def write_tp_sl_simulation_checkpoint(
+    path, records, *, run_metadata=None, payload_store=None,
+):
     ordered = sorted(records, key=lambda row: (
         row["signalTimeMs"], row["symbol"], row["simulationId"]
     ))
@@ -8108,9 +8224,17 @@ def write_tp_sl_simulation_checkpoint(path, records, *, run_metadata=None):
             raise RuntimeError("TP/SL scenario config hash uyuşmuyor.")
         if run_config_hash is not None and metadata_ref.get("configHash") != run_config_hash:
             raise RuntimeError("TP/SL simulation configHash run metadata ile uyuşmuyor.")
-    write_text_atomic(
+    def chunks():
+        for record in ordered:
+            durable = (
+                payload_store.compact_copy(record)
+                if payload_store is not None else record
+            )
+            yield json.dumps(durable, ensure_ascii=False) + "\n"
+
+    write_text_atomic_chunks(
         path,
-        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in ordered),
+        chunks(),
     )
 
 
@@ -8355,7 +8479,8 @@ def tp_sl_simulation_summary(lifecycle_records, snapshot_records):
 
 def write_tp_sl_simulation_artifacts(run_dir, lifecycle_records,
                                      snapshot_records, summary_data=None,
-                                     run_metadata=None):
+                                     run_metadata=None, payload_store=None,
+                                     checkpoint_payload_manifest=True):
     metadata_version = (run_metadata or {}).get("modelMetadata", {}).get(
         "tpSlSimulationVersion"
     )
@@ -8364,10 +8489,12 @@ def write_tp_sl_simulation_artifacts(run_dir, lifecycle_records,
     write_tp_sl_simulation_checkpoint(
         run_dir / TP_SL_LIFECYCLE_ARTIFACT, lifecycle_records,
         run_metadata=run_metadata,
+        payload_store=payload_store,
     )
     write_tp_sl_simulation_checkpoint(
         run_dir / TP_SL_SNAPSHOT_ARTIFACT, snapshot_records,
         run_metadata=run_metadata,
+        payload_store=payload_store,
     )
     write_json_file(
         run_dir / TP_SL_SUMMARY_ARTIFACT,
@@ -8375,6 +8502,8 @@ def write_tp_sl_simulation_artifacts(run_dir, lifecycle_records,
             lifecycle_records, snapshot_records
         ),
     )
+    if payload_store is not None and checkpoint_payload_manifest:
+        payload_store.checkpoint_manifest()
 
 
 def run_historical_snapshot(analysis_context, *, persist_artifacts=False, lifecycle_mode=False,
@@ -9697,6 +9826,73 @@ def write_text_atomic(path, text_value):
     temporary.write_text(text_value, encoding="utf-8"); temporary.replace(path)
 
 
+def write_text_atomic_chunks(path, chunks):
+    """Atomically persist an iterable without joining it into one RAM string."""
+
+    path = Path(path)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8", newline="") as handle:
+        for chunk in chunks:
+            handle.write(chunk)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+    fsync_parent_directory(path)
+
+
+def write_compact_json_file(
+    path, value, *, payload_store, normalize_lifecycles=False,
+):
+    """Stream an already-compact JSON tree without a full copy/string peak."""
+
+    if normalize_lifecycles:
+        value = normalize_lifecycle_tree(value, payload_store)
+    else:
+        value = payload_store.compact_copy(value)
+    payload_store.validate_compact_shape(value)
+    encoder = json.JSONEncoder(ensure_ascii=False, indent=2)
+    write_text_atomic_chunks(path, encoder.iterencode(value))
+
+
+def write_compact_candidate_variant_artifacts(
+    run_dir, result, *, common_filter_reference, payload_store,
+):
+    """Persist Stage-1 outputs compactly without changing its frozen engine."""
+
+    compact_result = dict(result)
+    compact_result["timeline"] = [
+        payload_store.compact_copy(normalize_lifecycle_tree(row, payload_store))
+        for row in result.get("timeline", [])
+    ]
+    compact_result["histories"] = {
+        variant_id: payload_store.compact_copy(
+            normalize_lifecycle_tree(history, payload_store)
+        )
+        for variant_id, history in result.get("histories", {}).items()
+    }
+    write_candidate_variant_artifacts(
+        run_dir,
+        compact_result,
+        common_filter_reference=common_filter_reference,
+    )
+
+
+def write_compact_candidate_variant_evaluation_artifacts(
+    run_dir, source_bundle, evaluated_histories, *, payload_store,
+):
+    """Persist evaluation output refs while preserving frozen Stage-1 code."""
+
+    compact_histories = {
+        variant_id: payload_store.compact_copy(history)
+        for variant_id, history in evaluated_histories.items()
+    }
+    summary = write_candidate_variant_evaluation_artifacts(
+        run_dir, source_bundle, compact_histories,
+    )
+    payload_store.checkpoint_manifest()
+    return summary
+
+
 def format_duration(seconds):
     if seconds is None:
         return "hesaplanıyor"
@@ -9793,36 +9989,65 @@ def create_batch_run_directory(batch_context):
     return run_dir
 
 
-def read_timeline(path):
-    if not path.exists():
+def read_timeline(path, *, hydrate=True, payload_store=None):
+    path = Path(path)
+    if not artifact_exists(path):
         return []
     rows = []
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                rows.append(json.loads(line))
+        with open_artifact_text(path) as handle:
+            for line in handle:
+                if line.strip():
+                    rows.append(json.loads(line))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"timeline.jsonl okunamadı: {error}") from error
     times = [row.get("effectiveTimeUtc") for row in rows]
     if len(times) != len(set(times)):
         raise RuntimeError("timeline.jsonl aynı effective time değerini birden fazla içeriyor.")
+    if payload_store is not None:
+        for row in rows:
+            payload_store.validate_references(row)
+        if hydrate:
+            rows = [
+                materialize_lifecycle_tree(
+                    payload_store.hydrate_copy(row), payload_store, mode="FULL"
+                )
+                for row in rows
+            ]
     return rows
 
 
-def write_timeline_checkpoint(run_dir, timeline):
+def write_timeline_checkpoint(run_dir, timeline, *, payload_store=None):
     ordered = sorted(timeline, key=lambda row: row["effectiveTimeUtc"])
-    write_text_atomic(
+    def chunks():
+        for row in ordered:
+            durable = (
+                payload_store.compact_copy(
+                    normalize_lifecycle_tree(row, payload_store)
+                )
+                if payload_store is not None else row
+            )
+            yield json.dumps(durable, ensure_ascii=False) + "\n"
+
+    write_text_atomic_chunks(
         run_dir / "timeline.jsonl",
-        "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in ordered),
+        chunks(),
     )
+    if payload_store is not None:
+        payload_store.checkpoint_manifest(observed_point_count=len(ordered))
 
 
 def write_role_policy_artifacts(
     run_dir, episodes, *, evaluated_episodes=None, validation_report=None,
+    payload_store=None,
 ):
     """Atomically persist decision-neutral policy observation artifacts."""
     ordered = sorted(
-        (copy.deepcopy(item) for item in episodes),
+        (
+            payload_store.compact_copy(item)
+            if payload_store is not None else copy.deepcopy(item)
+            for item in episodes
+        ),
         key=lambda item: (
             int(item.get("signalTimeMs") or 0),
             str(item.get("symbol") or ""),
@@ -9858,43 +10083,56 @@ def write_role_policy_artifacts(
     if validation_report is not None:
         report = copy.deepcopy(validation_report)
         report.update(role_policy_validation_identity())
+        if payload_store is not None:
+            report = payload_store.compact_copy(report)
         write_json_file(
             Path(run_dir) / "role_policy_validation.json",
             report,
         )
+    if payload_store is not None:
+        payload_store.checkpoint_manifest()
 
 
 def write_market_structure_memory_research_artifact(
-    run_dir, timeline, *, lifecycle_history=None,
+    run_dir, timeline, *, lifecycle_history=None, payload_store=None,
 ):
     """Persist one causal signal-time research row per lifecycle."""
-    research_items = []
-    seen_lifecycles = set()
-    lifecycle_records = (
-        lifecycle_history.get("signals", [])
-        if isinstance(lifecycle_history, dict) else []
-    )
-    for record in sorted(
-        (item for item in lifecycle_records if isinstance(item, dict)),
-        key=lambda item: (
-            int(item.get("signalTimeMs") or 0), str(item.get("signalId"))
-        ),
-    ):
-        initial_snapshot = record.get("initialSnapshot")
-        research = (
-            initial_snapshot.get("marketStructureResearch")
-            if isinstance(initial_snapshot, dict) else None
+    def research_payload(container):
+        if not isinstance(container, dict):
+            return None
+        inline = container.get("marketStructureResearch")
+        if isinstance(inline, dict):
+            return inline
+        ref = container.get("marketStructureResearchRef")
+        if payload_store is not None and isinstance(ref, dict):
+            value = payload_store.resolve(ref)
+            return value if isinstance(value, dict) else None
+        return None
+
+    def lifecycle_items():
+        lifecycle_records = (
+            lifecycle_history.get("signals", [])
+            if isinstance(lifecycle_history, dict) else []
         )
-        if not isinstance(research, dict):
-            continue
-        research_items.append({
-            "signalId": record.get("signalId"),
-            "symbol": record.get("symbol"),
-            "signalTimeMs": record.get("signalTimeMs"),
-            "signalPrice": record.get("signalPrice"),
-            "marketStructureResearch": research,
-        })
-    if not research_items:
+        for record in sorted(
+            (item for item in lifecycle_records if isinstance(item, dict)),
+            key=lambda item: (
+                int(item.get("signalTimeMs") or 0), str(item.get("signalId"))
+            ),
+        ):
+            research = research_payload(record.get("initialSnapshot"))
+            if research is None:
+                continue
+            yield {
+                "signalId": record.get("signalId"),
+                "symbol": record.get("symbol"),
+                "signalTimeMs": record.get("signalTimeMs"),
+                "signalPrice": record.get("signalPrice"),
+                "marketStructureResearch": research,
+            }
+
+    def timeline_items():
+        seen_lifecycles = set()
         for row in sorted(timeline, key=lambda value: value["effectiveTimeUtc"]):
             items = (
                 row.get("lifecycleResults")
@@ -9902,9 +10140,10 @@ def write_market_structure_memory_research_artifact(
                 else row.get("matchedResults", [])
             )
             for position, item in enumerate(items):
-                if not isinstance(item, dict) or not isinstance(
-                    item.get("marketStructureResearch"), dict
-                ):
+                if not isinstance(item, dict):
+                    continue
+                research = research_payload(item)
+                if research is None:
                     continue
                 if item.get("signalId") is not None:
                     lifecycle_key = ("SIGNAL", str(item["signalId"]))
@@ -9916,14 +10155,30 @@ def write_market_structure_memory_research_artifact(
                 if lifecycle_key in seen_lifecycles:
                     continue
                 seen_lifecycles.add(lifecycle_key)
-                research_items.append(item)
-    if not research_items:
+                output = dict(item)
+                output.pop("marketStructureResearchRef", None)
+                output["marketStructureResearch"] = research
+                yield output
+
+    source = iter(lifecycle_items())
+    first = next(source, None)
+    if first is None:
+        source = iter(timeline_items())
+        first = next(source, None)
+    if first is None:
         return None
+
+    def all_items():
+        yield first
+        yield from source
+
     artifact_path = run_dir / "market_structure_memory_research.csv"
-    write_text_atomic(
+    write_text_atomic_chunks(
         artifact_path,
-        build_market_structure_memory_research_csv(research_items),
+        iter_market_structure_memory_research_csv(all_items()),
     )
+    if payload_store is not None:
+        payload_store.checkpoint_manifest()
     return artifact_path
 
 
@@ -10005,6 +10260,10 @@ def rebuild_batch_lifecycle(timeline):
     state, history = {}, {"signals": []}
     for row in sorted(timeline, key=lambda item: item["effectiveTimeUtc"]):
         if row.get("status") != "COMPLETED":
+            row.setdefault("views", build_long_entry_views([]))
+            row.setdefault("lifecycleResults", [])
+            row.setdefault("lifecycleEvents", [])
+            row.setdefault("candidateObservations", [])
             continue
         point = datetime.fromisoformat(row["effectiveTimeUtc"])
         raw_results = row.get("matchedResults", [])
@@ -10143,6 +10402,18 @@ def batch_metadata(batch_context, run_dir, run_started, status, timeline,
         "lastResumedAtUtc": previous.get("lastResumedAtUtc"),
         "historicalUniversePolicy": "CURRENT_CATALOG_FILTERED_BY_LISTING_DATES",
         "outcomePolicy": "FUTURE_DATA_USED_ONLY_AFTER_SIGNAL_GENERATION",
+        "artifactStorage": artifact_storage_contract(),
+        "artifactCatalog": artifact_catalog_contract(),
+        "runStorage": {
+            "schemaVersion": RUN_STORAGE_SCHEMA_VERSION,
+            "timelineJournal": TIMELINE_JOURNAL_FILENAME,
+            "checkpointMetricsJournal": TIMELINE_METRICS_FILENAME,
+            "timelineMaterializedView": "timeline.jsonl",
+            "lifecycleStorageSchemaVersion": LIFECYCLE_STORAGE_SCHEMA_VERSION,
+            "legacyRunResumeSupported": False,
+            "legacyRunEvaluationSourceSupported": False,
+            "authoritativePointSource": TIMELINE_JOURNAL_FILENAME,
+        },
         "localRejectionPolicy": "DEFINITIVE_BEFORE_EXTERNAL_OI",
         "filters": scan_filters(),
         **worker_config.to_dict(),
@@ -10292,47 +10563,109 @@ def run_post_entry_stage5_artifacts(run_dir):
     )
 
 
+def run_post_entry_phase4_v1_micro_artifacts(run_dir, *, as_of_time_ms):
+    """Build frozen Stage5 V1 first-touch attestation then exact 15-row 1m bursts."""
+    trigger_summary = run_v1_trigger_projection(run_dir)
+    micro_summary = run_v1_micro_1m_artifacts(
+        run_dir, provider=get_v1_micro_1m_klines, as_of_time_ms=as_of_time_ms,
+    )
+    return {"triggerSummary": trigger_summary, "microSummary": micro_summary}
+
+
+def run_post_entry_phase5_v1_execution_labels(run_dir):
+    """Build Y-only frozen static PeakLock50 labels from materialized Phase4/5m sources."""
+    return run_v1_micro_execution_label_artifacts(run_dir)
+
+
+def run_phase8_genesis_sr_provenance_artifacts(run_dir):
+    """Build provenance-only Genesis/SR bindings from validated durable sources."""
+    return run_structural_provenance_artifacts(run_dir)
+
+
+def run_phase11_quality_missingness_attestation(run_dir):
+    """Attest source-native quality/missingness without rebuilding any source."""
+    return run_phase11_quality_attestation_artifacts(run_dir)
+
+
 def run_pre_entry_market_context_artifacts(run_dir):
-    """Build and bind the signal-time H1-H3 panel for validation datasets."""
+    """Build canonical market context; promote Genesis overlays only for frozen roles."""
     from market_breadth import run_analysis
 
+    run_dir = Path(run_dir)
+    run_metadata = load_json_file(run_dir / "run_metadata.json", {})
+    dataset_role = str(run_metadata.get("datasetRole") or "").upper()
+    should_promote = dataset_role in PRE_ENTRY_CONTEXT_DATASET_ROLES
     result = run_analysis(
-        Path(run_dir),
+        run_dir,
         registry_path=BASE_DIR / "historical_universe_registry.json",
         shared_cache_dir=BASE_DIR / "historical_series_cache",
+        enable_pre_entry_binding=should_promote,
     )
     manifest = result["manifest"]
     if manifest.get("status") not in {"COMPLETE", "PARTIAL"}:
         raise RuntimeError("PRE_ENTRY_MARKET_CONTEXT tamamlanmadı.")
     enriched_lifecycle_path = (
-        Path(run_dir) / "research_market_context" /
+        run_dir / "research_market_context" /
         "lifecycle_history_pre_entry_context.json"
     )
-    if not enriched_lifecycle_path.exists():
-        raise RuntimeError("Enriched lifecycle pre-entry artifact bulunamadı.")
-    enriched_lifecycle = load_json_file(enriched_lifecycle_path, None)
-    if not isinstance(enriched_lifecycle, dict):
-        raise RuntimeError("Enriched lifecycle pre-entry artifact geçersiz.")
-    # The canonical lifecycle is what packaging and integrity consumers read.
-    # Promote the additive research copy before downstream finalization stages.
-    write_json_file(Path(run_dir) / "lifecycle_history.json", enriched_lifecycle)
+    if should_promote:
+        if not enriched_lifecycle_path.exists():
+            raise RuntimeError("Enriched lifecycle pre-entry artifact bulunamadı.")
+        enriched_lifecycle = load_json_file(enriched_lifecycle_path, None)
+        if not isinstance(enriched_lifecycle, dict):
+            raise RuntimeError("Enriched lifecycle pre-entry artifact geçersiz.")
+        # Preserve the frozen Genesis binding rule. Canonical market-context
+        # telemetry is now generated for every completed research run, but only
+        # preregistered roles may promote the enriched lifecycle overlay.
+        write_json_file(run_dir / "lifecycle_history.json", enriched_lifecycle)
+    else:
+        forbidden_binding_artifacts = (
+            "candidate_context_features.jsonl",
+            "candidate_context_features.csv",
+            "hypothesis_summary.json",
+            "lifecycle_history_pre_entry_context.json",
+        )
+        leaked = [
+            name for name in forbidden_binding_artifacts
+            if (run_dir / "research_market_context" / name).exists()
+        ]
+        if leaked:
+            raise RuntimeError(
+                "Telemetry-only dataset role produced pre-entry binding artifacts: "
+                + ", ".join(leaked)
+            )
     return {
         "status": manifest["status"],
         "analysisVersion": manifest.get("analysisVersion"),
+        "canonicalMarketContextSchemaVersion": manifest.get(
+            "canonicalMarketContextSchemaVersion"
+        ),
         "candidateCount": manifest.get("candidateCount"),
         "preEntryContextBoundLifecycleCount": manifest.get(
             "preEntryContextBoundLifecycleCount"
         ),
-        "canonicalLifecyclePromoted": True,
+        "preEntryBindingEnabled": manifest.get("preEntryBindingEnabled"),
+        "canonicalLifecyclePromoted": should_promote,
+        "datasetRole": dataset_role or None,
+        "marketContextRequestCount": manifest.get("marketContextRequestCount"),
+        "cacheHitCount": manifest.get("cacheHitCount"),
+        "cacheMissCount": manifest.get("cacheMissCount"),
         "universeRegistry": copy.deepcopy(manifest.get("universeRegistry")),
     }
 
 
-def run_post_entry_stage6_artifacts(run_dir):
-    """Build future-label artifacts only after validated Stage-5 output."""
-    from post_entry_research.future_labels import run_post_entry_future_label_pass
+def run_post_entry_stage6_artifacts(run_dir, *, canonical_outcome_required=False):
+    """Build Stage-6 future labels and, on canonical completed runs, Phase-3 outcomes."""
+    from post_entry_research.future_labels import (
+        run_canonical_lifecycle_outcome_pass,
+        run_post_entry_future_label_pass,
+    )
 
-    return run_post_entry_future_label_pass(run_dir=run_dir, rebuild=True)
+    legacy_summary = run_post_entry_future_label_pass(run_dir=run_dir, rebuild=True)
+    if not canonical_outcome_required:
+        return legacy_summary
+    canonical_summary = run_canonical_lifecycle_outcome_pass(run_dir=run_dir, rebuild=True)
+    return {**legacy_summary, "canonicalOutcomeSummary": canonical_summary}
 
 
 def validate_post_entry_collection_completion(summary):
@@ -10593,12 +10926,27 @@ def run_batch_historical(
     previous_metadata = {}
     previous_progress = {}
     timeline = []
+    payload_store = None
+    timeline_journal = None
     must_resume_post_entry_stage4 = False
     try:
         if resume_directory:
             run_dir = Path(resume_directory).resolve()
-            assert_no_numbered_conflict_copies(run_dir)
             previous_metadata = load_json_file(run_dir / "run_metadata.json", {})
+            if previous_metadata.get("status") == RUN_STATUS_COMPLETED:
+                recover_incomplete_artifact_seals(run_dir)
+            else:
+                rollback_artifact_seals_for_resume(run_dir)
+                recover_incomplete_artifact_seals(run_dir)
+            assert_no_artifact_conflicts(run_dir)
+            if (
+                previous_metadata.get("runStorage", {}).get("schemaVersion")
+                != RUN_STORAGE_SCHEMA_VERSION
+            ):
+                raise ValueError(
+                    "Bu run storage schema 2.0 append-only journal taşımıyor; "
+                    "Faz 1 run in-place resume edilemez. Yeni bir backtest başlatın."
+                )
             previous_research_hash = previous_metadata.get(
                 "modelMetadata", {}
             ).get("marketStructureResearchConfigHash")
@@ -10654,6 +11002,13 @@ def run_batch_historical(
             validate_additive_resume_identities(
                 previous_metadata.get("modelMetadata", {})
             )
+            validate_artifact_storage_contract(
+                previous_metadata.get("artifactStorage")
+            )
+            payload_store = ResearchPayloadStore(
+                run_dir, create=False, defer_manifest_materialization=True
+            )
+            timeline_journal = TimelineJournal(run_dir, create=False)
             if (
                 dataset_id is not None
                 and previous_metadata.get("datasetId") not in {None, dataset_id}
@@ -10665,7 +11020,15 @@ def run_batch_historical(
             ):
                 raise ValueError("Resume datasetRole mevcut run metadata ile uyuşmuyor.")
             previous_progress = load_json_file(run_dir / "progress.json", {})
-            timeline = read_timeline(run_dir / "timeline.jsonl")
+            timeline_replay = timeline_journal.replay(
+                recover_tail=True, payload_store=payload_store
+            )
+            timeline = timeline_journal.materialize_timeline(
+                timeline_replay, payload_store=payload_store
+            )
+            validate_run_artifact_references(
+                run_dir, payload_store=payload_store
+            )
             must_resume_post_entry_stage4 = post_entry_stage4_resume_required(
                 previous_metadata
             )
@@ -10901,6 +11264,11 @@ def run_batch_historical(
         if not resume_directory:
             run_dir = create_batch_run_directory(batch_context)
             timeline = []
+            payload_store = ResearchPayloadStore(
+                run_dir, create=True, defer_manifest_materialization=True
+            )
+            payload_store.checkpoint_manifest(materialize=False)
+            timeline_journal = TimelineJournal(run_dir, create=True)
             if telemetry is not None:
                 telemetry.attach_run_directory(run_dir, resume=False)
 
@@ -11033,10 +11401,6 @@ def run_batch_historical(
             timeline, apply_lifecycle_step,
             continuity_grace_steps=BATCH_CONTINUITY_GRACE_STEPS,
         )
-        write_candidate_variant_artifacts(
-            run_dir, candidate_variant_result,
-            common_filter_reference=metadata["modelMetadata"].get("configHash"),
-        )
         pareto_result = None
         pareto_first_touch_results = []
         if pareto_selection_enabled:
@@ -11050,16 +11414,15 @@ def run_batch_historical(
             pareto_first_touch_results = build_pending_first_touch_results(
                 pareto_result
             )
-            write_pareto_artifacts(
-                run_dir, pareto_result, pareto_first_touch_results,
-            )
         # The lifecycle history is still empty/incomplete on a fresh batch at
         # this point.  Build Stage-36 first-touch rows only after the scan has
         # finished so newly discovered shadow lifecycles are included.
         market_structure_first_touch_results = []
         market_structure_first_touch_error = None
         existing_snapshot_records = read_snapshot_outcomes(
-            run_dir / "snapshot_outcomes.jsonl"
+            run_dir / "snapshot_outcomes.jsonl",
+            payload_store=payload_store,
+            hydrate=False,
         ) if resume_directory else []
         metadata_ref = build_model_metadata_ref(
             metadata["modelMetadata"],
@@ -11071,11 +11434,19 @@ def run_batch_historical(
             model_metadata_ref=metadata_ref,
         )
         existing_lifecycle_tp_sl = (
-            read_tp_sl_simulations(run_dir / TP_SL_LIFECYCLE_ARTIFACT)
+            read_tp_sl_simulations(
+                run_dir / TP_SL_LIFECYCLE_ARTIFACT,
+                payload_store=payload_store,
+                hydrate=False,
+            )
             if enable_tp_sl and resume_directory else []
         )
         existing_snapshot_tp_sl = (
-            read_tp_sl_simulations(run_dir / TP_SL_SNAPSHOT_ARTIFACT)
+            read_tp_sl_simulations(
+                run_dir / TP_SL_SNAPSHOT_ARTIFACT,
+                payload_store=payload_store,
+                hydrate=False,
+            )
             if enable_tp_sl and resume_directory else []
         )
         lifecycle_tp_sl_records = (
@@ -11090,20 +11461,9 @@ def run_batch_historical(
                 existing_snapshot_tp_sl, metadata_ref,
             ) if enable_tp_sl else []
         )
-        write_timeline_checkpoint(run_dir, timeline)
-        if not resume_directory:
-            write_snapshot_outcome_checkpoint(
-                run_dir, snapshot_records, run_metadata=metadata,
-                snapshot_outcome_version=run_snapshot_outcome_version,
-            )
-            if enable_tp_sl:
-                write_tp_sl_simulation_artifacts(
-                    run_dir, lifecycle_tp_sl_records, snapshot_tp_sl_records,
-                    run_metadata=metadata,
-                )
-        write_json_file(run_dir / "lifecycle_history.json", history)
-        write_json_file(run_dir / LONG_LIFECYCLE_HISTORY_FILENAME, long_history)
-        write_role_policy_artifacts(run_dir, policy_episodes)
+        # Schema 2.0 keeps lifecycle/candidate/Pareto/timeline artifacts as
+        # derived views.  They are materialized only at controlled stop or
+        # finalization boundaries, never at normal point startup/checkpoint.
 
         interrupted = False
         quota_emergency_stop = False
@@ -11150,7 +11510,6 @@ def run_batch_historical(
                     previous_successful_duration_total, previous_successful_point_count,
                     bool(resume_directory), request_metrics.snapshot(),
                 )
-                write_json_file(run_dir / "progress.json", progress)
                 context = AnalysisContext(
                     HISTORICAL_MODE, batch_context.timezone_name, point, point,
                     int(point.timestamp() * 1000), int(point.timestamp() * 1000),
@@ -11200,7 +11559,6 @@ def run_batch_historical(
                             for item in snapshot["results"]
                         ],
                         "uncertainSymbols": sorted(snapshot["uncertainSymbols"]),
-                        "lifecycleEvents": [],
                         "parallelProfile": ACTIVE_PARALLEL_PROFILE_NAME,
                         "parallelExecution": parallel_config.to_dict(),
                     }
@@ -11213,7 +11571,7 @@ def run_batch_historical(
                             metadata["modelMetadata"],
                             snapshot_outcome_version=run_snapshot_outcome_version,
                         ),
-                        "error": str(error), "matchedResults": [], "lifecycleEvents": [],
+                        "error": str(error), "matchedResults": [],
                         "parallelProfile": ACTIVE_PARALLEL_PROFILE_NAME,
                         "parallelExecution": parallel_config.to_dict(),
                     }
@@ -11233,44 +11591,6 @@ def run_batch_historical(
                     telemetry.point_summary(index) if telemetry is not None else {}
                 )
                 row["apiQuota"] = point_quota_summary
-                retry_attempt_history = copy.deepcopy(
-                    (previous_point_row or {}).get("retryAttemptHistory", [])
-                )
-                if previous_point_row is not None:
-                    retry_attempt_history.append({
-                        "status": previous_point_row.get("status"),
-                        "parallelProfile": previous_point_row.get("parallelProfile"),
-                        "pointDurationSeconds": previous_point_row.get(
-                            "pointDurationSeconds"
-                        ),
-                        "scanDurationSeconds": previous_point_row.get(
-                            "scanDurationSeconds"
-                        ),
-                        "pointWallDurationSeconds": previous_point_row.get(
-                            "pointWallDurationSeconds"
-                        ),
-                        "postPointProcessingDurationSeconds": previous_point_row.get(
-                            "postPointProcessingDurationSeconds"
-                        ),
-                        "checkpointDurationSeconds": previous_point_row.get(
-                            "checkpointDurationSeconds"
-                        ),
-                        "candidateVariantRebuildDurationSeconds": previous_point_row.get(
-                            "candidateVariantRebuildDurationSeconds"
-                        ),
-                        "paretoSelectionRebuildDurationSeconds": previous_point_row.get(
-                            "paretoSelectionRebuildDurationSeconds"
-                        ),
-                        "apiQuota": copy.deepcopy(
-                            previous_point_row.get("apiQuota") or {}
-                        ),
-                        "error": previous_point_row.get("error"),
-                        "profileDecision": copy.deepcopy(
-                            previous_point_row.get("profileDecision") or {}
-                        ),
-                    })
-                if retry_attempt_history:
-                    row["retryAttemptHistory"] = retry_attempt_history
                 point_quota_request_count = int(
                     point_quota_summary.get("requestCount") or 0
                 )
@@ -11324,6 +11644,13 @@ def run_batch_historical(
                         flush=True,
                     )
                 quota_emergency_stop = bool(profile_decision.get("emergencyStop"))
+                # The scanner used the full payload above.  From this durable
+                # boundary onward the long-lived timeline/RAM state carries
+                # content-addressed references only.
+                row = payload_store.compact_copy(row)
+                journal_source = copy.deepcopy(row)
+                journal_source.pop("pointDurationSeconds", None)
+                journal_source.pop("scanDurationSeconds", None)
                 timeline = [item for item in timeline if item.get("effectiveTimeUtc") != point_iso]
                 timeline.append(row)
                 lifecycle_rebuild_started = time.perf_counter()
@@ -11418,32 +11745,29 @@ def run_batch_historical(
                     bool(resume_directory), request_metrics.snapshot(),
                 )
                 checkpoint_started_perf_counter = time.perf_counter()
-                write_timeline_checkpoint(run_dir, timeline)
+                journal_entry = timeline_journal.append(
+                    journal_source, payload_store=payload_store
+                )
                 if snapshot_state_changed:
                     write_snapshot_outcome_checkpoint(
                         run_dir, snapshot_records, run_metadata=metadata,
                         snapshot_outcome_version=run_snapshot_outcome_version,
+                        payload_store=payload_store,
+                        checkpoint_payload_manifest=False,
                     )
                 if tp_sl_state_changed:
                     write_tp_sl_simulation_artifacts(
                         run_dir, lifecycle_tp_sl_records, snapshot_tp_sl_records,
                         run_metadata=metadata,
+                        payload_store=payload_store,
+                        checkpoint_payload_manifest=False,
                     )
-                write_json_file(run_dir / "lifecycle_history.json", history)
-                write_json_file(
-                    run_dir / LONG_LIFECYCLE_HISTORY_FILENAME, long_history
-                )
-                write_role_policy_artifacts(run_dir, policy_episodes)
                 if post_entry_store is not None and post_entry_state_changed:
                     post_entry_store.save(post_entry_repository)
-                write_candidate_variant_artifacts(
-                    run_dir, candidate_variant_result,
-                    common_filter_reference=metadata["modelMetadata"].get("configHash"),
+                payload_store.checkpoint_manifest(
+                    materialize=False,
+                    timeline_entry_sha256=journal_entry["entrySha256"],
                 )
-                if pareto_selection_enabled:
-                    write_pareto_artifacts(
-                        run_dir, pareto_result, pareto_first_touch_results,
-                    )
                 temporary_candidate_variant_summary = candidate_variant_summary(
                     candidate_variant_result
                 )
@@ -11499,9 +11823,6 @@ def run_batch_historical(
                 metadata["configuredProfiles"] = {
                     name: profile_config(name).to_dict() for name in PROFILE_ORDER
                 }
-                write_json_file(run_dir / "backtest_summary.json", temporary_summary)
-                write_json_file(run_dir / "run_metadata.json", metadata)
-                write_json_file(run_dir / "progress.json", progress)
                 checkpoint_duration = (
                     time.perf_counter() - checkpoint_started_perf_counter
                 )
@@ -11551,6 +11872,38 @@ def run_batch_historical(
                         "paretoSelectionRebuildDurationSeconds": round(
                             pareto_selection_rebuild_duration, 6
                         ),
+                    } if pareto_selection_enabled else {}),
+                    "snapshotRebuildDurationSeconds": round(
+                        snapshot_rebuild_duration, 6
+                    ),
+                    "tpSlRebuildDurationSeconds": round(
+                        tp_sl_rebuild_duration, 6
+                    ),
+                    "checkpointDurationSeconds": round(
+                        checkpoint_duration, 6
+                    ),
+                    "postPointProcessingDurationSeconds": round(
+                        post_point_duration, 6
+                    ),
+                    "pointWallDurationSeconds": round(
+                        point_wall_duration, 6
+                    ),
+                })
+                timeline_journal.append_metrics({
+                    "timelineEntrySha256": journal_entry["entrySha256"],
+                    "metricsStatus": "COMPLETE",
+                    "pointDurationSeconds": round(point_duration, 6),
+                    "scanDurationSeconds": round(scan_duration, 6),
+                    "lifecycleRebuildDurationSeconds": round(
+                        lifecycle_rebuild_duration, 6
+                    ),
+                    "candidateVariantRebuildDurationSeconds": round(
+                        candidate_variant_rebuild_duration, 6
+                    ),
+                    **({
+                        "paretoSelectionRebuildDurationSeconds": round(
+                            pareto_selection_rebuild_duration, 6
+                        )
                     } if pareto_selection_enabled else {}),
                     "snapshotRebuildDurationSeconds": round(
                         snapshot_rebuild_duration, 6
@@ -11632,14 +11985,8 @@ def run_batch_historical(
                     ),
                     "timingMetadataFlushExcluded": True,
                 }
-                # Final timing metadata flush is intentionally excluded from the
-                # measured wall interval; all core per-point artifacts were already
-                # checkpointed before the timer stopped.
-                write_timeline_checkpoint(run_dir, timeline)
-                write_json_file(
-                    run_dir / "backtest_summary.json", temporary_summary
-                )
-                write_json_file(run_dir / "run_metadata.json", metadata)
+                # Schema 2.0 updates progress once. Timeline, lifecycle,
+                # summary and metadata remain derived/boundary artifacts.
                 write_json_file(run_dir / "progress.json", progress)
                 print(f"  Point duration: {point_duration:.1f}s", flush=True)
                 print(f"  Scan duration: {scan_duration:.1f}s", flush=True)
@@ -11922,10 +12269,47 @@ def run_batch_historical(
             "profileController": profile_controller.to_dict(),
             "apiQuotaSummary": copy.deepcopy(quota_summary),
         })
-        write_timeline_checkpoint(run_dir, timeline)
+        authoritative_timing_rows = {
+            item["effectiveTimeUtc"]: item
+            for item in timeline_journal.materialize_timeline(
+                payload_store=payload_store
+            )
+        }
+        for timeline_row in timeline:
+            timing_row = authoritative_timing_rows.get(
+                timeline_row.get("effectiveTimeUtc"), {}
+            )
+            for timing_key in (
+                "retryAttemptHistory",
+                "checkpointMetricsStatus",
+                "pointDurationSeconds",
+                "scanDurationSeconds",
+                "lifecycleRebuildDurationSeconds",
+                "candidateVariantRebuildDurationSeconds",
+                "paretoSelectionRebuildDurationSeconds",
+                "snapshotRebuildDurationSeconds",
+                "tpSlRebuildDurationSeconds",
+                "checkpointDurationSeconds",
+                "postPointProcessingDurationSeconds",
+                "pointWallDurationSeconds",
+            ):
+                if timing_key in timing_row:
+                    timeline_row[timing_key] = copy.deepcopy(timing_row[timing_key])
+            if isinstance(timing_row.get("summary"), dict):
+                timeline_row.setdefault("summary", {}).update({
+                    key: copy.deepcopy(value)
+                    for key, value in timing_row["summary"].items()
+                    if key.endswith("DurationSeconds")
+                })
+        write_timeline_checkpoint(
+            run_dir, timeline, payload_store=payload_store
+        )
         try:
             research_artifact = write_market_structure_memory_research_artifact(
-                run_dir, timeline, lifecycle_history=history
+                run_dir,
+                timeline,
+                lifecycle_history=history,
+                payload_store=payload_store,
             )
             metadata["marketStructureResearchArtifact"] = {
                 "status": "NOT_APPLICABLE" if research_artifact is None else "WRITTEN",
@@ -11941,9 +12325,20 @@ def run_batch_historical(
                 ),
             }
         try:
+            validation_history = {
+                **{
+                    key: copy.deepcopy(value)
+                    for key, value in history.items() if key != "signals"
+                },
+                "signals": [
+                    LazyHydratedMappingView(record, payload_store)
+                    for record in history.get("signals", [])
+                    if isinstance(record, dict)
+                ],
+            }
             validation_artifacts = write_market_structure_validation_artifacts(
                 run_dir,
-                history,
+                validation_history,
                 first_touch_results=market_structure_first_touch_results,
                 first_touch_source_error=(
                     market_structure_first_touch_error
@@ -11983,10 +12378,14 @@ def run_batch_historical(
                     f"{validation_export_error}"
                 ),
             }
-        if not interrupted and snapshot_evaluation_changed:
+        if not interrupted and (
+            snapshot_evaluation_changed
+            or not artifact_exists(run_dir / "snapshot_outcomes.jsonl")
+        ):
             write_snapshot_outcome_checkpoint(
                 run_dir, snapshot_records, run_metadata=metadata,
                 snapshot_outcome_version=run_snapshot_outcome_version,
+                payload_store=payload_store,
             )
         write_json_file(
             run_dir / "snapshot_outcome_summary.json",
@@ -11996,26 +12395,41 @@ def run_batch_historical(
             write_tp_sl_simulation_artifacts(
                 run_dir, lifecycle_tp_sl_records, snapshot_tp_sl_records,
                 tp_sl_summary_data, run_metadata=metadata,
+                payload_store=payload_store,
             )
-        write_json_file(run_dir / "lifecycle_history.json", history)
-        write_json_file(run_dir / LONG_LIFECYCLE_HISTORY_FILENAME, long_history)
+        write_compact_json_file(
+            run_dir / "lifecycle_history.json",
+            history,
+            payload_store=payload_store,
+            normalize_lifecycles=True,
+        )
+        write_compact_json_file(
+            run_dir / LONG_LIFECYCLE_HISTORY_FILENAME,
+            long_history,
+            payload_store=payload_store,
+            normalize_lifecycles=True,
+        )
         write_role_policy_artifacts(
             run_dir,
             policy_episodes,
             evaluated_episodes=policy_evaluated_episodes,
             validation_report=policy_validation_report,
+            payload_store=payload_store,
         )
-        write_candidate_variant_artifacts(
+        write_compact_candidate_variant_artifacts(
             run_dir, candidate_variant_result,
             common_filter_reference=metadata["modelMetadata"].get("configHash"),
+            payload_store=payload_store,
         )
         if pareto_selection_enabled:
             write_pareto_artifacts(
                 run_dir, pareto_result, pareto_first_touch_results,
+                payload_store=payload_store,
             )
         write_json_file(run_dir / "backtest_summary.json", summary)
         write_json_file(run_dir / "run_metadata.json", metadata)
         write_json_file(run_dir / "progress.json", progress)
+        payload_store.materialize_manifest(observed_point_count=len(timeline))
         if requires_finalization:
             execute_batch_finalization_stage(
                 run_dir, metadata, progress, "MOVEMENT_VIABILITY",
@@ -12026,11 +12440,10 @@ def run_batch_historical(
                     run_dir, metadata, progress, "MFE_PATH",
                     lambda: write_mfe_path_artifacts(run_dir, mfe_path_analysis),
                 )
-            if metadata.get("datasetRole") in PRE_ENTRY_CONTEXT_DATASET_ROLES:
-                execute_batch_finalization_stage(
-                    run_dir, metadata, progress, "PRE_ENTRY_MARKET_CONTEXT",
-                    lambda: run_pre_entry_market_context_artifacts(run_dir),
-                )
+            execute_batch_finalization_stage(
+                run_dir, metadata, progress, "PRE_ENTRY_MARKET_CONTEXT",
+                lambda: run_pre_entry_market_context_artifacts(run_dir),
+            )
         else:
             run_movement_viability(run_dir)
             if mfe_path_analysis is not None:
@@ -12207,13 +12620,58 @@ def run_batch_historical(
                     run_dir, metadata, progress, "POST_ENTRY_STAGE_4",
                     collect_complete_post_entry_stage4,
                 )
+
+            # PHASE 1 — Universal 5m is an additive causal projection over the
+            # existing canonical tracker universe and durable Stage-4 path. It
+            # reuses the existing Binance 5m provider and never registers a
+            # second lifecycle/scheduler. Research quota counters resume from
+            # the Stage-4 artifact so 5m traffic remains observable in the same
+            # isolated post-entry request accounting contract.
+            with post_entry_collection_request_scope(
+                final_parallel_config, run_id=run_dir.name,
+                quota_seed=quota_summary, run_dir=run_dir,
+                general_weight_limit_1m=DISCOVERED_FUTURES_WEIGHT_LIMIT_1M,
+            ):
+                with request_stage_scope("POST_ENTRY_UNIVERSAL_5M"):
+                    execute_batch_finalization_stage(
+                        run_dir, metadata, progress, "POST_ENTRY_UNIVERSAL_5M",
+                        lambda: run_universal_5m_artifacts(
+                            run_dir,
+                            repository=post_entry_repository,
+                            provider=get_micro_reversal_5m_klines,
+                            as_of_time_ms=batch_context.server_time_ms,
+                        ),
+                    )
             execute_batch_finalization_stage(
                 run_dir, metadata, progress, "POST_ENTRY_STAGE_5",
                 lambda: run_post_entry_stage5_artifacts(run_dir),
             )
+            # PHASE 4 — event-scoped 1m causal X only. PRE_ENTRY_MARKET_CONTEXT
+            # has already completed above; the Phase4 loader revalidates that
+            # canonical dependency and never recomputes market context.
+            with post_entry_collection_request_scope(
+                final_parallel_config, run_id=run_dir.name,
+                quota_seed=quota_summary, run_dir=run_dir,
+                general_weight_limit_1m=DISCOVERED_FUTURES_WEIGHT_LIMIT_1M,
+            ):
+                with request_stage_scope("POST_ENTRY_V1_MICRO_1M"):
+                    execute_batch_finalization_stage(
+                        run_dir, metadata, progress, "POST_ENTRY_V1_MICRO_1M",
+                        lambda: run_post_entry_phase4_v1_micro_artifacts(
+                            run_dir, as_of_time_ms=batch_context.server_time_ms
+                        ),
+                    )
             execute_batch_finalization_stage(
                 run_dir, metadata, progress, "POST_ENTRY_STAGE_6",
-                lambda: run_post_entry_stage6_artifacts(run_dir),
+                lambda: run_post_entry_stage6_artifacts(
+                    run_dir, canonical_outcome_required=True
+                ),
+            )
+            # PHASE 5 — future/execution Y only. Reads validated Phase4 micro X
+            # + Universal5m + Stage5 and performs no market-data requests or Stage7 actions.
+            execute_batch_finalization_stage(
+                run_dir, metadata, progress, "POST_ENTRY_V1_EXECUTION_LABELS",
+                lambda: run_post_entry_phase5_v1_execution_labels(run_dir),
             )
 
         # The micro pass is a separate additive replay. Its frozen 15m V0.2
@@ -12227,16 +12685,51 @@ def run_batch_historical(
             and enable_post_entry_collection
             and POST_ENTRY_CONFIG.enabled
         ):
+            # PHASE 7 — one Universal5m-first source adapter is shared by the
+            # legacy Q10 pass and the native completeness pass.  Canonical
+            # Universal-covered boundaries are never silently refetched; only
+            # genuinely uncovered 5m tail intervals may hit the existing
+            # Binance provider.
+            q10_5m_source = Q10FiveMinuteSource(
+                run_dir, get_micro_reversal_5m_klines
+            )
             with post_entry_collection_request_scope():
-                execute_batch_finalization_stage(
-                    run_dir, metadata, progress, "MICRO_REVERSAL",
-                    lambda: run_micro_reversal_research_pass(
-                        timeline=timeline,
-                        run_dir=run_dir,
-                        provider=get_micro_reversal_5m_klines,
-                        outcome_as_of_time_ms=batch_context.server_time_ms,
-                    ),
-                )
+                with request_stage_scope("MICRO_REVERSAL"):
+                    execute_batch_finalization_stage(
+                        run_dir, metadata, progress, "MICRO_REVERSAL",
+                        lambda: run_micro_reversal_research_pass(
+                            timeline=timeline,
+                            run_dir=run_dir,
+                            provider=q10_5m_source,
+                            outcome_as_of_time_ms=batch_context.server_time_ms,
+                        ),
+                    )
+                with request_stage_scope("Q10_REVERSAL_NATIVE"):
+                    execute_batch_finalization_stage(
+                        run_dir, metadata, progress, "Q10_REVERSAL_NATIVE",
+                        lambda: run_q10_reversal_native_artifacts(
+                            run_dir, source=q10_5m_source,
+                            as_of_time_ms=batch_context.server_time_ms,
+                        ),
+                    )
+
+            # PHASE 8 — provenance only.  All required durable causal sources
+            # (Stage4/5, Universal5m, Phase4 micro, Q10 native and canonical
+            # Genesis/SR sources) have completed before this point.  This pass
+            # performs no market-data requests and never reselects structural
+            # context for later consumers.
+            execute_batch_finalization_stage(
+                run_dir, metadata, progress, "GENESIS_SR_PROVENANCE",
+                lambda: run_phase8_genesis_sr_provenance_artifacts(run_dir),
+            )
+
+            # PHASE 11 — pure quality/missingness attestation only. Existing
+            # durable sources are loaded/revalidated and projected; no producer,
+            # provider, refetch, repair, or research-readiness policy is called.
+            execute_batch_finalization_stage(
+                run_dir, metadata, progress, "QUALITY_MISSINGNESS_ATTESTATION",
+                lambda: run_phase11_quality_missingness_attestation(run_dir),
+            )
 
         stage20_artifacts_enabled = (
             telemetry_mode != TELEMETRY_OFF
@@ -12272,7 +12765,21 @@ def run_batch_historical(
                 )
             else:
                 write_stage20_benchmark()
+        # Final payload-store materialization must happen before Phase-0 sealing
+        # so the run-wide catalog observes the final existing Storage-2.0 store.
+        payload_store.materialize_manifest(observed_point_count=len(timeline))
         if requires_finalization:
+            execute_batch_finalization_stage(
+                run_dir, metadata, progress, "PHASE_0_ARTIFACT_SEAL",
+                lambda: seal_completed_run_artifacts(
+                    run_dir,
+                    precommit_validator=lambda: {
+                        "validatedPayloadReferenceCount": validate_run_artifact_references(
+                            run_dir, payload_store=payload_store
+                        )
+                    },
+                ),
+            )
             persist_batch_finalization_state(
                 run_dir, metadata, progress,
                 run_status=RUN_STATUS_COMPLETED,
@@ -12505,15 +13012,22 @@ def _reset_outcome_record_for_evaluation(record):
 def _source_artifact_hashes(run_dir):
     run_dir = Path(run_dir)
     names = (
-        "run_metadata.json", "timeline.jsonl", "lifecycle_history.json",
+        "run_metadata.json", "timeline_journal.jsonl",
+        "point_checkpoint_metrics.jsonl", "timeline.jsonl",
+        "lifecycle_history.json",
         "snapshot_outcomes.jsonl", "lifecycle_tp_sl_simulations.jsonl",
         "snapshot_tp_sl_simulations.jsonl",
     )
     result = {}
     for name in names:
         path = run_dir / name
-        if path.exists():
-            result[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        if artifact_exists(path):
+            resolved = resolve_artifact_path(path, require_exists=True)
+            result[name] = (
+                logical_artifact_sha256(path)
+                if name.endswith(".jsonl")
+                else hashlib.sha256(resolved.read_bytes()).hexdigest()
+            )
     candidate_root = run_dir / "candidate_variants"
     if candidate_root.exists():
         for path in sorted(candidate_root.rglob("*")):
@@ -12525,6 +13039,12 @@ def _source_artifact_hashes(run_dir):
     if pareto_root.exists():
         for path in sorted(pareto_root.rglob("*")):
             if path.is_file():
+                relative = path.relative_to(run_dir).as_posix()
+                result[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    payload_root = run_dir / "research_payload_store"
+    if payload_root.exists():
+        for path in sorted(payload_root.rglob("*")):
+            if path.is_file() and path.name != ".store.lock":
                 relative = path.relative_to(run_dir).as_posix()
                 result[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
     return result
@@ -12561,6 +13081,17 @@ def run_evaluation_only_benchmark(
         raise ValueError("EVALUATION_ONLY yalnız COMPLETED run kabul eder.")
     if int(metadata.get("failedPointCount") or 0) != 0:
         raise ValueError("EVALUATION_ONLY failed point içeren run kabul etmez.")
+    if metadata.get("runStorage", {}).get("schemaVersion") != RUN_STORAGE_SCHEMA_VERSION:
+        raise ValueError(
+            "EVALUATION_ONLY yalnız storage schema 2.0 append-only journal "
+            "run kabul eder. Faz 1 artifact'i için yeni backtest başlatın."
+        )
+    TimelineJournal(source_run, create=False).replay(recover_tail=False)
+    validate_artifact_storage_contract(metadata.get("artifactStorage"))
+    source_payload_store = ResearchPayloadStore(source_run, create=False)
+    validate_run_artifact_references(
+        source_run, payload_store=source_payload_store
+    )
 
     profile_name = normalize_profile_name(parallel_profile)
     if profile_name == "P3":
@@ -12571,6 +13102,8 @@ def run_evaluation_only_benchmark(
     quota_mode = normalize_quota_mode(quota_mode)
     telemetry_mode = normalize_telemetry_mode(telemetry_mode)
     output_dir = create_evaluation_benchmark_directory(source_run, profile_name)
+    output_payload_store = ResearchPayloadStore(output_dir, create=True)
+    output_payload_store.checkpoint_manifest()
     lock_path = acquire_batch_lock(output_dir.name)
     telemetry = RateLimitTelemetry(
         telemetry_mode=telemetry_mode, quota_mode=quota_mode,
@@ -12588,24 +13121,49 @@ def run_evaluation_only_benchmark(
             profile_name=profile_name, point_index=None, stage="EVALUATION_ONLY"
         )
 
-        history = load_json_file(source_run / "lifecycle_history.json", {"signals": []})
+        history = load_json_file(
+            source_run / "lifecycle_history.json", {"signals": []}
+        )
         lifecycle_records = [
-            _reset_outcome_record_for_evaluation(record)
+            _reset_outcome_record_for_evaluation(
+                source_payload_store.rehome_copy(
+                    materialize_lifecycle_record(
+                        record, source_payload_store, mode="FULL"
+                    ),
+                    output_payload_store,
+                )
+            )
             for record in history.get("signals", [])
         ]
         snapshot_version = resolve_run_snapshot_outcome_version(metadata, resume=True)
         snapshot_records = [
             _reset_outcome_record_for_evaluation(record)
-            for record in read_snapshot_outcomes(source_run / "snapshot_outcomes.jsonl")
+            for record in read_snapshot_outcomes(
+                source_run / "snapshot_outcomes.jsonl",
+                payload_store=source_payload_store,
+                hydrate=False,
+            )
+        ]
+        snapshot_records = [
+            source_payload_store.rehome_copy(record, output_payload_store)
+            for record in snapshot_records
         ]
         source_candidate_bundle = load_candidate_variant_artifacts(source_run)
+        if source_candidate_bundle is not None:
+            source_candidate_bundle = source_payload_store.rehome_copy(
+                source_candidate_bundle, output_payload_store
+            )
         candidate_histories = {}
         candidate_record_sets = {}
         if source_candidate_bundle is not None:
             for variant_id, source_history in source_candidate_bundle["histories"].items():
                 evaluated_history = copy.deepcopy(source_history)
                 evaluated_history["signals"] = [
-                    _reset_outcome_record_for_evaluation(record)
+                    _reset_outcome_record_for_evaluation(
+                        materialize_lifecycle_record(
+                            record, output_payload_store, mode="FULL"
+                        ) if is_normalized_lifecycle_record(record) else record
+                    )
                     for record in source_history.get("signals", [])
                 ]
                 candidate_histories[variant_id] = evaluated_history
@@ -12621,6 +13179,9 @@ def run_evaluation_only_benchmark(
                 raise ParetoSelectionError(
                     "Stage 21 metadata mevcut fakat Pareto artifact ailesi eksik."
                 )
+            source_pareto_bundle = source_payload_store.rehome_copy(
+                source_pareto_bundle, output_payload_store
+            )
             pareto_result = pareto_result_from_loaded_bundle(source_pareto_bundle)
             pareto_first_touch_results = build_pending_first_touch_results(
                 pareto_result
@@ -12692,12 +13253,13 @@ def run_evaluation_only_benchmark(
         )
         candidate_evaluation_summary = None
         if source_candidate_bundle is not None:
-            candidate_evaluation_summary = write_candidate_variant_evaluation_artifacts(
+            candidate_evaluation_summary = write_compact_candidate_variant_evaluation_artifacts(
                 output_dir, source_candidate_bundle, candidate_histories,
+                payload_store=output_payload_store,
             )
         output_metadata = {
             "mode": BENCHMARK_EVALUATION_ONLY,
-            "status": "COMPLETED",
+            "status": RUN_STATUS_FINALIZING,
             "sourceRun": str(source_run),
             "sourceRunId": source_run.name,
             "sourceModelMetadata": model_metadata,
@@ -12711,6 +13273,13 @@ def run_evaluation_only_benchmark(
             "serverTimeMs": int(server_time_ms),
             "startedAtUtc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "sourceArtifactsImmutable": before_hashes == _source_artifact_hashes(source_run),
+            "artifactStorage": artifact_storage_contract(),
+            "artifactCatalog": artifact_catalog_contract(),
+            "runStorage": {
+                "schemaVersion": RUN_STORAGE_SCHEMA_VERSION,
+                "sourceTimelineJournal": TIMELINE_JOURNAL_FILENAME,
+                "lifecycleStorageSchemaVersion": LIFECYCLE_STORAGE_SCHEMA_VERSION,
+            },
         }
         if source_candidate_bundle is not None:
             output_metadata["candidateVariantEvaluationIncluded"] = True
@@ -12733,6 +13302,7 @@ def run_evaluation_only_benchmark(
                 output_dir, pareto_result, pareto_first_touch_results,
                 artifact_mode=BENCHMARK_EVALUATION_ONLY,
                 source_run_id=source_run.name,
+                payload_store=output_payload_store,
             )
         write_json_file(output_dir / "lifecycle_outcome_summary.json", lifecycle_summary)
         write_json_file(output_dir / "snapshot_outcome_summary.json", snapshot_summary)
@@ -12740,19 +13310,52 @@ def run_evaluation_only_benchmark(
         write_json_file(output_dir / "parallel_benchmark.json", benchmark)
         write_json_file(
             output_dir / "lifecycle_outcomes.json",
-            {"summary": lifecycle_summary, "signals": lifecycle_records},
+            output_payload_store.compact_copy({
+                "summary": lifecycle_summary, "signals": lifecycle_records,
+            }),
         )
         write_snapshot_outcome_checkpoint(
             output_dir, snapshot_records,
             run_metadata={"modelMetadata": model_metadata},
             snapshot_outcome_version=snapshot_version,
+            payload_store=output_payload_store,
         )
         write_tp_sl_simulation_artifacts(
             output_dir, lifecycle_tp_sl, snapshot_tp_sl, tp_summary,
             run_metadata={"modelMetadata": model_metadata},
+            payload_store=output_payload_store,
         )
-        if before_hashes != _source_artifact_hashes(source_run):
-            raise RuntimeError("EVALUATION_ONLY source artifact değiştirdi.")
+        output_payload_store.materialize_manifest(
+            observed_point_count=int(metadata.get("processedPointCount") or 0)
+        )
+        try:
+            phase0_result = seal_completed_run_artifacts(
+                output_dir,
+                precommit_validator=lambda: {
+                    "validatedPayloadReferenceCount": validate_run_artifact_references(
+                        output_dir, payload_store=output_payload_store
+                    )
+                },
+            )
+            if before_hashes != _source_artifact_hashes(source_run):
+                raise RuntimeError("EVALUATION_ONLY source artifact değiştirdi.")
+        except Exception as phase0_error:
+            output_metadata["status"] = RUN_STATUS_FINALIZATION_FAILED
+            output_metadata["artifactCatalogFinalization"] = {
+                "status": "FAILED",
+                "error": {
+                    "type": type(phase0_error).__name__,
+                    "message": str(phase0_error),
+                },
+            }
+            write_json_file(output_dir / "run_metadata.json", output_metadata)
+            raise
+        output_metadata["status"] = RUN_STATUS_COMPLETED
+        output_metadata["sourceArtifactsImmutable"] = True
+        output_metadata["artifactCatalogFinalization"] = {
+            "status": "COMPLETED", "result": phase0_result,
+        }
+        write_json_file(output_dir / "run_metadata.json", output_metadata)
         print(f"EVALUATION_ONLY run klasörü: {output_dir}")
         return 0
     finally:

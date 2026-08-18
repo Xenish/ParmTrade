@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Mapping
 
+from artifact_catalog import logical_artifact_sha256
+
 from .artifacts import _JsonlIdentityStore
 from .durability import fsync_parent_directory
 
@@ -20,11 +22,7 @@ class PostEntryDerivedArtifactStore(_JsonlIdentityStore):
 
 
 def sha256_file(path: str | Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return logical_artifact_sha256(path)
 
 
 def write_json_atomic(path: str | Path, payload: Mapping) -> None:

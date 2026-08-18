@@ -11,6 +11,8 @@ import io
 import json
 import os
 from pathlib import Path
+
+from artifact_catalog import artifact_exists
 from statistics import fmean, median
 
 from .micro_fast_giveback import (
@@ -86,7 +88,7 @@ def _classification(counterfactual_time: int | None, v02_time: int | None) -> tu
     )
 
 
-def _qualifies_no_stall(row: dict) -> bool:
+def qualifies_front_run_no_stall(row: dict) -> bool:
     giveback = row.get("givebackPctPoints")
     fraction = row.get("givebackFraction")
     return (
@@ -95,6 +97,11 @@ def _qualifies_no_stall(row: dict) -> bool:
         and float(giveback) >= MICRO_FAST_GIVEBACK_PCT_POINTS
         and float(fraction) >= MICRO_FAST_GIVEBACK_FRACTION
     )
+
+
+def _qualifies_no_stall(row: dict) -> bool:
+    """Backward-compatible alias; canonical Q10 name is FRONT_RUN no-stall."""
+    return qualifies_front_run_no_stall(row)
 
 
 def build_no_stall_counterfactual(run_dir: str | Path) -> dict[str, object]:
@@ -118,7 +125,7 @@ def build_no_stall_counterfactual(run_dir: str | Path) -> dict[str, object]:
     research_path = root / REVERSAL_5M_RESEARCH_PATH_FILENAME
     research_rows = (
         Reversal5mResearchPathStore(research_path).rows()
-        if research_path.exists() else ()
+        if artifact_exists(research_path) else ()
     )
     research_paths: dict[str, list[dict]] = {}
     for row in research_rows:
@@ -138,7 +145,7 @@ def build_no_stall_counterfactual(run_dir: str | Path) -> dict[str, object]:
         observed = paths.get(watch_id, [])
         candidate = next((
             row for row in observed
-            if _qualifies_no_stall(row)
+            if qualifies_front_run_no_stall(row)
         ), None)
         actual = signals.get(watch_id)
         v02 = v02_rows.get(watch_id)

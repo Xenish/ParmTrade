@@ -8,6 +8,7 @@ from .export import (
     MARKET_STRUCTURE_MEMORY_RESEARCH_COLUMNS,
     build_market_structure_memory_research_csv,
     flatten_market_structure_research_row,
+    iter_market_structure_memory_research_csv,
 )
 from .historical_level_registry import (
     HISTORICAL_LEVEL_REGISTRY_CACHE,
@@ -84,6 +85,7 @@ __all__ = [
     "build_market_structure_research_context",
     "build_market_structure_validation",
     "flatten_market_structure_research_row",
+    "iter_market_structure_memory_research_csv",
     "merge_recent_snapshot_with_historical_registry",
     "validation_csv",
 ]

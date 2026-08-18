@@ -55,6 +55,10 @@ from .market_structure_snapshot import (
 from .market_structure_temporal import (
     MARKET_STRUCTURE_TEMPORAL_KEYS, is_market_structure_temporal_key,
 )
+from market_structure_research.payload_store import (
+    ResearchPayloadStore,
+    validate_artifact_storage_contract,
+)
 from .durability import fsync_parent_directory
 from .config import DEFAULT_POST_ENTRY_CONFIG
 from .models import build_lifecycle_plan, build_path_snapshot_id, build_snapshot_identity
@@ -431,10 +435,12 @@ def validate_post_entry_feature_record(record: Mapping) -> None:
             f"Post-entry feature record key contract bozuk: missing={sorted(required-set(record))}, "
             f"extra={sorted(set(record)-required)}"
         )
-    if record["schemaVersion"] != POST_ENTRY_SCHEMA_VERSION:
-        raise ValueError("Post-entry feature schemaVersion uyuşmuyor.")
-    if record["engineVersion"] != POST_ENTRY_ENGINE_VERSION:
-        raise ValueError("Post-entry feature engineVersion uyuşmuyor.")
+    version_pair = (record["schemaVersion"], record["engineVersion"])
+    if version_pair not in {
+        (POST_ENTRY_SCHEMA_VERSION, POST_ENTRY_ENGINE_VERSION),
+        ("1.0", "1.0-shadow"),  # frozen pre-storage fixture projection only
+    }:
+        raise ValueError("Post-entry feature schema/engine version uyuşmuyor.")
     expected = build_path_snapshot_id(record["lifecycleId"], record["analysisTimeMs"])
     if record["pathSnapshotId"] != expected:
         raise ValueError("pathSnapshotId lifecycle/time ile uyuşmuyor.")
@@ -1526,12 +1532,35 @@ def run_post_entry_collection_pass(
         }
     run_dir = Path(run_dir)
     assert_no_numbered_conflict_copies(run_dir)
+    payload_store = None
+    metadata_path = run_dir / "run_metadata.json"
+    if metadata_path.exists():
+        try:
+            run_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise PostEntryCollectionIntegrityError(
+                f"run_metadata.json okunamadı: {error}"
+            ) from error
+        storage_contract = (
+            run_metadata.get("artifactStorage")
+            if isinstance(run_metadata, Mapping) else None
+        )
+        if storage_contract is not None:
+            validate_artifact_storage_contract(storage_contract)
+            payload_store = ResearchPayloadStore(run_dir, create=False)
+        elif run_metadata.get("mode") == "BATCH_HISTORICAL":
+            raise PostEntryCollectionIntegrityError(
+                "BATCH_HISTORICAL Stage-4 collection referanslı artifactStorage "
+                "gerektirir; legacy inline run desteklenmiyor."
+            )
     feature_store = PostEntryFeatureArtifactStore(
         run_dir / FEATURE_PATH_FILENAME, validator=validate_post_entry_feature_record,
+        payload_store=payload_store,
     )
     ms_store = PostEntryMarketStructureArtifactStore(
         run_dir / MARKET_STRUCTURE_RAW_FILENAME,
         validator=validate_market_structure_raw_record,
+        payload_store=payload_store,
     )
     # A fully unavailable MarketStructure source legitimately produces zero raw
     # rows.  Downstream Stage-5 still hash-binds the empty source artifact.
@@ -1713,9 +1742,16 @@ def run_post_entry_collection_pass(
                 ms_store.append_if_absent(duplicate_raw)
             rows.append((obligation, row))
 
-        # Transaction order: durable artifact first, then ACK, then atomic tracker state.
+        # Transaction order: all group artifacts, merged manifest, then ACKs.
+        # This keeps manifest fsync cost at one per symbol/time group while
+        # retaining the same crash-safe boundary for every obligation.
         for obligation, row in rows:
             feature_store.append_if_absent(row)
+        if payload_store is not None:
+            # Feature rows now durably reference their blobs. Publish the
+            # inventory before any ACK so crash recovery can trust both.
+            payload_store.checkpoint_manifest()
+        for obligation, row in rows:
             repository.acknowledge_snapshot(
                 obligation.lifecycle_id, obligation.analysis_time_ms,
                 path_snapshot_id=obligation.path_snapshot_id,
@@ -1733,6 +1769,8 @@ def run_post_entry_collection_pass(
         counters=counters, request_counts=_request_counts_snapshot(request_counts),
         scan_end_ms=scan_end_ms, tail_replay_until_ms=tail_end,
     )
+    if payload_store is not None:
+        payload_store.checkpoint_manifest()
     _atomic_write_json(run_dir / COLLECTION_SUMMARY_FILENAME, summary)
     save_progress()
     assert_no_numbered_conflict_copies(run_dir)

@@ -497,7 +497,9 @@ def flatten_market_structure_research_row(item: Mapping[str, Any]) -> dict[str, 
     }
 
 
-def build_market_structure_memory_research_csv(items: Sequence[Mapping[str, Any]]) -> str:
+def iter_market_structure_memory_research_csv(items):
+    """Yield CSV chunks while retaining at most one hydrated research row."""
+
     output = io.StringIO(newline="")
     writer = csv.DictWriter(
         output,
@@ -505,8 +507,15 @@ def build_market_structure_memory_research_csv(items: Sequence[Mapping[str, Any]
         lineterminator="\n",
     )
     writer.writeheader()
+    yield output.getvalue()
     for item in items:
+        output.seek(0)
+        output.truncate(0)
         row = flatten_market_structure_research_row(item)
         if row is not None:
             writer.writerow(row)
-    return output.getvalue()
+            yield output.getvalue()
+
+
+def build_market_structure_memory_research_csv(items: Sequence[Mapping[str, Any]]) -> str:
+    return "".join(iter_market_structure_memory_research_csv(items))

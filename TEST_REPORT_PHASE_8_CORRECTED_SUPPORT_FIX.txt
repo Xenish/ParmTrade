@@ -1,0 +1,56 @@
+PHASE 8 CORRECTED-SUPPORT PROVENANCE FIX TEST REPORT
+Date: 2026-08-18
+
+Scope
+-----
+Targeted corrected-support source provenance only. No PHASE 9 work.
+
+Commands / results
+------------------
+1) python -m py_compile
+   role_policy/episodes.py
+   role_policy/runtime.py
+   role_policy/__init__.py
+   post_entry_research/structural_provenance.py
+   test_structural_provenance_phase8.py
+   test_role_policy_core.py
+   RESULT: PASS
+
+2) python -m unittest -v test_structural_provenance_phase8.py
+   RESULT: PASS, 22/22 tests
+
+3) python -m unittest -v test_role_policy_core.py
+   RESULT: PASS, 62/62 tests
+
+4) pytest -q test_phase0_fix_audit.py
+   RESULT: 8 PASS, 2 environment-specific codec acceptance failures.
+   The container's bundled Python zstandard extension is not loadable. A test-only
+   adapter backed by /usr/bin/zstd was used for Phase8/role-policy test execution.
+   M3/M4 Python-package acceptance therefore remains external-runtime work and was
+   not changed or claimed complete by this fix.
+
+Required regression coverage
+----------------------------
+PASS - durable source persists selectedTimeframe / distance / signed distance /
+       insideZone / candidateCount / selector identity / selectorOutcome.
+PASS - source schema v1.1.0 is explicit on new durable observations.
+PASS - legacy role-policy source rows remain readable.
+PASS - legacy rows cannot claim current COMPLETE corrected-support provenance when
+       required telemetry is absent (PROVENANCE_INCOMPLETE).
+PASS - NO_APPLICABLE_SUPPORT is COMPLETE with null support and candidateCount=0.
+PASS - missing role-policy source is UNAVAILABLE and distinct from no support.
+PASS - Phase8 row tamper + summary rebound rejection matrix.
+PASS - source-side selector telemetry tamper rejects stale Phase8 provenance.
+PASS - current selector/kernel/policy identities are validated, never backfilled.
+PASS - Phase8 official loader performs authoritative durable reprojection.
+
+Frozen / unchanged
+------------------
+A1-A7 unchanged PASS.
+Selector semantics unchanged.
+Role lifecycle kernel semantics unchanged.
+Role policy decisions unchanged.
+Stage4/5/Universal/Phase4/Q10 producers unchanged.
+No new Genesis/S/R rule or enforcement.
+PHASE_9_NOT_STARTED.
+PHASE_0_RELEASE_GATE_M3=PENDING_EXTERNAL_RUNTIME unchanged.

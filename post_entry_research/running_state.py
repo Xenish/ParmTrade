@@ -193,3 +193,64 @@ def advance_running_state(
         "newRunningHighThisBar": new_high,
         "newRunningLowThisBar": new_low,
     }, current_return, quality
+
+
+def mark_running_state_gap(
+    previous: Mapping,
+    *,
+    analysis_time_ms: int,
+    interval_minutes: int,
+) -> dict[str, object]:
+    """Advance only schedule age across an unobserved interval.
+
+    Observed extrema are retained, but history completeness becomes permanently
+    false. Current-price dependent giveback/retention metrics are unknown for the
+    missing row and therefore become ``None`` rather than being carried forward.
+    """
+    if not isinstance(previous, Mapping):
+        raise TypeError("previous running state mapping olmalıdır.")
+    _non_negative_int(analysis_time_ms, "analysis_time_ms")
+    if isinstance(interval_minutes, bool) or not isinstance(interval_minutes, int) or interval_minutes <= 0:
+        raise TypeError("interval_minutes positive int olmalıdır.")
+    peak_observed = _non_negative_int(int(previous.get("runningPeakObservedAtMs")), "runningPeakObservedAtMs")
+    trough_observed = _non_negative_int(int(previous.get("runningTroughObservedAtMs")), "runningTroughObservedAtMs")
+    peak_bars, peak_minutes = _elapsed_units(analysis_time_ms, peak_observed, interval_minutes)
+    trough_bars, trough_minutes = _elapsed_units(analysis_time_ms, trough_observed, interval_minutes)
+    state = dict(previous)
+    state.update({
+        "runningStateHistoryComplete": False,
+        "barsSinceRunningPeak": peak_bars,
+        "minutesSinceRunningPeak": peak_minutes,
+        "barsSinceRunningTrough": trough_bars,
+        "minutesSinceRunningTrough": trough_minutes,
+        "givebackFromPeakPctPoints": None,
+        "givebackRatio": None,
+        "givebackRelativePct": None,
+        "peakRetentionRatio": None,
+        "newRunningHighThisBar": False,
+        "newRunningLowThisBar": False,
+    })
+    return state
+
+
+def running_recovery_metrics(
+    state: Mapping, current_return_pct: float | None,
+) -> dict[str, float | None]:
+    """Derive LONG recovery from the observed running trough."""
+    if current_return_pct is None:
+        return {
+            "recoveryFromRunningTroughPctPoints": None,
+            "recoveryRatio": None,
+        }
+    current = _finite_number(current_return_pct, "current_return_pct")
+    mae = _finite_number(state.get("runningMaePct"), "runningMaePct")
+    recovery = current - mae
+    if recovery < -_EPS:
+        raise ValueError("currentReturn running MAE altında olamaz.")
+    if abs(recovery) <= _EPS:
+        recovery = 0.0
+    denominator = abs(mae)
+    return {
+        "recoveryFromRunningTroughPctPoints": recovery,
+        "recoveryRatio": None if denominator <= _EPS else recovery / denominator,
+    }

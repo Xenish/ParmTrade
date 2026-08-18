@@ -24,7 +24,9 @@ from market_breadth import (
     eligible_contracts, enrich_candidates, momentum_features_from_observation_window,
     enrich_lifecycle_pre_entry_context, fetch_symbol_history,
     fresh_recovery_manifest_fields, genesis_manifest_fields, run_analysis,
-    symbol_point_metrics,
+    symbol_point_metrics, latest_market_context_at_or_before,
+    load_scanner_point_summaries, market_context_row_id,
+    validate_canonical_market_context_rows, BinanceReader,
     update_historical_universe_registry,
 )
 
@@ -516,9 +518,18 @@ class MarketBreadthTests(unittest.TestCase):
                 "effectiveFromUtc": "1970-01-01T02:30:00+00:00",
                 "effectiveToUtc": "1970-01-01T02:30:00+00:00",
                 "stepMinutes": 15,
+                "pointCount": 1,
                 "datasetId": "GENESIS_TEST",
                 "datasetRole": "DEVELOPMENT",
             }))
+            (run_dir / "timeline.jsonl").write_text(json.dumps({
+                "effectiveTimeUtc": "1970-01-01T02:30:00+00:00",
+                "summary": {
+                    "activeSymbols": 0,
+                    "volumeCandidateSymbols": 0,
+                    "phase1PassedSymbols": 0,
+                },
+            }) + "\n", encoding="utf-8")
             (run_dir / "lifecycle_history.json").write_text(json.dumps({
                 "signals": [{
                     "signalId": "S1",
@@ -532,7 +543,9 @@ class MarketBreadthTests(unittest.TestCase):
             ), patch(
                 "market_breadth.enrich_candidates", return_value=[candidate]
             ):
-                result = run_analysis(run_dir, workers=1)
+                result = run_analysis(
+                    run_dir, workers=1, enable_pre_entry_binding=True
+                )
 
             output_dir = run_dir / "research_market_context"
             manifest = json.loads((output_dir / "manifest.json").read_text())
@@ -1024,3 +1037,655 @@ class MarketBreadthTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CanonicalMarketContextPhase2Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fixture = json.loads(
+            (Path(__file__).parent / "fixtures" / "canonical_market_context_v1.json")
+            .read_text(encoding="utf-8")
+        )
+
+    def build_context(self, scanner=None):
+        scanner = scanner if scanner is not None else {
+            int(key): value
+            for key, value in self.fixture["scannerSummaries"].items()
+        }
+        return build_market_context_summary(
+            copy.deepcopy(self.fixture["rows"]),
+            dataset_id=self.fixture["datasetId"],
+            scanner_point_summaries=scanner,
+        )
+
+    def test_a1_exact_scanner_funnel_and_crowding(self):
+        row = self.build_context()[-1]
+        self.assertEqual(row["activeSymbols"], 3)
+        self.assertEqual(row["volumeCandidateSymbols"], 2)
+        self.assertEqual(row["phase1PassedSymbols"], 1)
+        self.assertAlmostEqual(row["candidateCrowdingRatePct"], 100 / 3)
+        self.assertEqual(row["qualityByFamily"]["scannerCounts"], "COMPLETE")
+
+    def test_a1_missing_scanner_count_is_null_unavailable_without_zero_imputation(self):
+        scanner = {
+            int(key): dict(value)
+            for key, value in self.fixture["scannerSummaries"].items()
+        }
+        scanner[3600000].pop("phase1PassedSymbols")
+        row = self.build_context(scanner)[-1]
+        self.assertIsNone(row["phase1PassedSymbols"])
+        self.assertIsNone(row["candidateCrowdingRatePct"])
+        self.assertEqual(row["qualityByFamily"]["scannerCounts"], "UNAVAILABLE")
+
+    def test_a1_invalid_scanner_funnel_rejects(self):
+        scanner = {
+            int(key): dict(value)
+            for key, value in self.fixture["scannerSummaries"].items()
+        }
+        scanner[3600000].update({
+            "activeSymbols": 3,
+            "volumeCandidateSymbols": 1,
+            "phase1PassedSymbols": 2,
+        })
+        with self.assertRaisesRegex(RuntimeError, "Scanner funnel invariant"):
+            self.build_context(scanner)
+
+    def test_a1_negative_scanner_count_rejects_instead_of_becoming_missing(self):
+        scanner = {
+            int(key): dict(value)
+            for key, value in self.fixture["scannerSummaries"].items()
+        }
+        scanner[3600000]["phase1PassedSymbols"] = -1
+        with self.assertRaisesRegex(RuntimeError, "Scanner funnel invariant"):
+            self.build_context(scanner)
+
+    def test_a1_zero_active_universe_has_null_crowding_not_zero(self):
+        panel = [
+            row for row in copy.deepcopy(self.fixture["rows"])
+            if row["effectiveTimeMs"] != 3600000
+        ]
+        scanner = {
+            int(key): dict(value)
+            for key, value in self.fixture["scannerSummaries"].items()
+            if int(key) != 3600000
+        }
+        # Build an isolated empty-universe point through the scanner-count primitive.
+        counts = market_breadth._scanner_counts({
+            "activeSymbols": 0, "volumeCandidateSymbols": 0, "phase1PassedSymbols": 0
+        })
+        self.assertIsNone(counts["candidateCrowdingRatePct"])
+        self.assertIn("SCANNER_ACTIVE_UNIVERSE_EMPTY", counts["qualityReasons"])
+
+    def test_a2_latest_known_lookup_never_selects_future(self):
+        context = self.build_context()
+        decision = 3600000 + 7 * 60_000
+        latest = latest_market_context_at_or_before(decision, context)
+        self.assertEqual(latest["analysisTimeMs"], 3600000)
+        self.assertEqual(latest["marketContextSourceAnalysisTimeMs"], 3600000)
+        self.assertEqual(latest["marketContextAgeMinutes"], 7.0)
+        before_first = latest_market_context_at_or_before(1799999, context)
+        self.assertIsNone(before_first)
+
+    def test_a2_latest_known_lookup_requires_dataset_on_mixed_pool(self):
+        context = self.build_context()
+        other = copy.deepcopy(context[-1])
+        other["datasetId"] = "OTHER_DATASET"
+        other["marketContextRowId"] = market_context_row_id(
+            "OTHER_DATASET", other["analysisTimeMs"]
+        )
+        pooled = context + [other]
+        with self.assertRaisesRegex(RuntimeError, "requires explicit dataset_id"):
+            latest_market_context_at_or_before(3600000, pooled)
+        selected = latest_market_context_at_or_before(
+            3600000, pooled, dataset_id=self.fixture["datasetId"]
+        )
+        self.assertEqual(selected["datasetId"], self.fixture["datasetId"])
+
+    def test_m2_latest_lookup_rejects_malformed_canonical_pool_before_selection(self):
+        context = self.build_context()
+        malformed_cases = []
+
+        missing_dataset = copy.deepcopy(context)
+        missing_dataset[0]["datasetId"] = None
+        malformed_cases.append(missing_dataset)
+
+        missing_time = copy.deepcopy(context)
+        missing_time[0].pop("analysisTimeMs")
+        malformed_cases.append(missing_time)
+
+        invalid_id = copy.deepcopy(context)
+        invalid_id[0]["marketContextRowId"] = "not-the-deterministic-id"
+        malformed_cases.append(invalid_id)
+
+        malformed_other_dataset = copy.deepcopy(context)
+        bad = copy.deepcopy(context[-1])
+        bad["datasetId"] = "OTHER_DATASET"
+        bad["marketContextRowId"] = "invalid"
+        malformed_other_dataset.append(bad)
+        malformed_cases.append(malformed_other_dataset)
+
+        for rows in malformed_cases:
+            with self.subTest(case=rows[0].get("datasetId")):
+                with self.assertRaises(RuntimeError):
+                    latest_market_context_at_or_before(
+                        3600000,
+                        rows,
+                        dataset_id=self.fixture["datasetId"],
+                    )
+
+    def test_m2_explicit_dataset_selection_returns_only_validated_causal_row(self):
+        context = self.build_context()
+        other = copy.deepcopy(context[-1])
+        other["datasetId"] = "OTHER_DATASET"
+        other["marketContextRowId"] = market_context_row_id(
+            "OTHER_DATASET", other["analysisTimeMs"]
+        )
+        pooled = context + [other]
+        selected = latest_market_context_at_or_before(
+            3600000 + 5 * 60_000,
+            pooled,
+            dataset_id=self.fixture["datasetId"],
+        )
+        self.assertEqual(selected["datasetId"], self.fixture["datasetId"])
+        self.assertEqual(selected["analysisTimeMs"], 3600000)
+        self.assertEqual(selected["marketContextAgeMinutes"], 5.0)
+
+    def test_a3_row_identity_is_deterministic_and_unique(self):
+        context = self.build_context()
+        row = context[-1]
+        self.assertEqual(
+            row["marketContextRowId"],
+            market_context_row_id(self.fixture["datasetId"], row["analysisTimeMs"]),
+        )
+        validate_canonical_market_context_rows(context)
+        duplicate = context + [copy.deepcopy(context[-1])]
+        with self.assertRaisesRegex(RuntimeError, "Duplicate canonical market-context identity"):
+            validate_canonical_market_context_rows(duplicate)
+
+    def test_phase2_numeric_fixture_locks_benchmark_breadth_dispersion_and_acceleration(self):
+        row = self.build_context()[-1]
+        self.assertEqual(row["featureCutoffTimeMs"], 3600000)
+        self.assertEqual(row["btc"]["return15mPct"], 1.0)
+        self.assertEqual(row["btc"]["return1hPct"], 2.0)
+        self.assertEqual(row["btc"]["rvol15m"], 3.0)
+        self.assertEqual(row["eth"]["return15mPct"], 0.8)
+        self.assertEqual(row["eth"]["return1hPct"], 1.2)
+        self.assertEqual(row["eth"]["rvol15m"], 4.0)
+        self.assertAlmostEqual(row["breadthPositive1hDelta15m"], 100 / 3)
+        self.assertAlmostEqual(row["breadthPositive1hDelta30m"], 200 / 3)
+        self.assertAlmostEqual(row["breadthAbove1PctDelta15m"], 100 / 3)
+        self.assertAlmostEqual(row["breadthAbove1PctDelta30m"], 200 / 3)
+        self.assertEqual(row["liquidUniverse"]["medianRvol15m"], 3.5)
+        self.assertEqual(row["marketMedianRvol15mDelta30m"], 1.5)
+        self.assertEqual(row["activeUniverse"]["rvol15mValidN"], 3)
+        self.assertEqual(row["activeUniverse"]["oiChange1hValidN"], 2)
+        self.assertAlmostEqual(row["activeUniverse"]["rvol15mIQR"], 1.0)
+        self.assertAlmostEqual(row["activeUniverse"]["oiChange1hIQR"], 0.2)
+
+    def test_m3_active_oi_partial_propagates_to_root_and_quality_report(self):
+        context = self.build_context()
+        row = context[-1]
+        self.assertEqual(row["activeUniverse"]["symbolCount"], 3)
+        self.assertEqual(row["activeUniverse"]["oiChange1hValidN"], 2)
+        self.assertEqual(row["qualityByFamily"]["activeUniverseOi"], "PARTIAL")
+        self.assertEqual(row["dataQuality"], "PARTIAL")
+        report = market_breadth.build_data_quality_report(
+            copy.deepcopy(self.fixture["rows"]),
+            context,
+            [],
+            {
+                "failedSymbols": {},
+                "auxiliaryFailures": {},
+                "marketContextRequestCount": 0,
+                "cacheHitCount": 0,
+                "cacheMissCount": 0,
+            },
+        )
+        self.assertEqual(report["status"], "PARTIAL")
+        self.assertGreaterEqual(report["contextPartialRowCount"], 1)
+
+    def test_n1_missing_or_partial_benchmark_has_explicit_reason(self):
+        rows = copy.deepcopy(self.fixture["rows"])
+        for source in rows:
+            if source["effectiveTimeMs"] == 3600000 and source["symbol"] == "BTCUSDT":
+                source["rvol15m"] = None
+        partial = build_market_context_summary(
+            rows,
+            dataset_id=self.fixture["datasetId"],
+            scanner_point_summaries={
+                int(key): value for key, value in self.fixture["scannerSummaries"].items()
+            },
+        )[-1]
+        self.assertEqual(partial["btc"]["quality"], "PARTIAL")
+        self.assertIn("BTC_CONTEXT_PARTIAL", partial["btc"]["qualityReasons"])
+        self.assertIn("BTC_CONTEXT_PARTIAL", partial["qualityReasons"])
+
+        rows = [
+            source for source in copy.deepcopy(self.fixture["rows"])
+            if not (
+                source["effectiveTimeMs"] == 3600000
+                and source["symbol"] == "ETHUSDT"
+            )
+        ]
+        unavailable = build_market_context_summary(
+            rows,
+            dataset_id=self.fixture["datasetId"],
+            scanner_point_summaries={
+                int(key): value for key, value in self.fixture["scannerSummaries"].items()
+            },
+        )[-1]
+        self.assertEqual(unavailable["eth"]["quality"], "UNAVAILABLE")
+        self.assertIn("ETH_CONTEXT_UNAVAILABLE", unavailable["eth"]["qualityReasons"])
+        self.assertIn("ETH_CONTEXT_UNAVAILABLE", unavailable["qualityReasons"])
+
+    def test_n2_price15m_coverage_is_explicit_and_denominator_safe(self):
+        rows = copy.deepcopy(self.fixture["rows"])
+        for source in rows:
+            if source["effectiveTimeMs"] == 3600000 and source["symbol"] == "BTCUSDT":
+                source["return15mPct"] = None
+        row = build_market_context_summary(
+            rows,
+            dataset_id=self.fixture["datasetId"],
+            scanner_point_summaries={
+                int(key): value for key, value in self.fixture["scannerSummaries"].items()
+            },
+        )[-1]
+        self.assertEqual(row["activeUniverse"]["price15mValidN"], 2)
+        self.assertAlmostEqual(row["activeUniverse"]["price15mCoveragePct"], 200 / 3)
+        self.assertEqual(row["liquidUniverse"]["price15mValidN"], 1)
+        self.assertEqual(row["liquidUniverse"]["price15mCoveragePct"], 50.0)
+        empty = market_breadth._summary_for_universe([], liquid=False)
+        self.assertIsNone(empty["price15mCoveragePct"])
+
+    def test_causality_rejects_future_benchmark_or_oi_source(self):
+        rows = copy.deepcopy(self.fixture["rows"])
+        rows[-3]["latestClosed15mCloseTimeMs"] = 3600000
+        with self.assertRaisesRegex(RuntimeError, "non-closed/future candle"):
+            build_market_context_summary(
+                rows,
+                dataset_id=self.fixture["datasetId"],
+                scanner_point_summaries={
+                    int(key): value for key, value in self.fixture["scannerSummaries"].items()
+                },
+            )
+        rows = copy.deepcopy(self.fixture["rows"])
+        rows[-3]["openInterestTimestampMs"] = 3600001
+        with self.assertRaisesRegex(RuntimeError, "future OI"):
+            build_market_context_summary(
+                rows,
+                dataset_id=self.fixture["datasetId"],
+                scanner_point_summaries={
+                    int(key): value for key, value in self.fixture["scannerSummaries"].items()
+                },
+            )
+
+    def test_scanner_timeline_loader_is_authoritative_and_duplicate_safe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            timeline = run_dir / "timeline.jsonl"
+            rows = [
+                {
+                    "effectiveTimeUtc": "1970-01-01T00:30:00+00:00",
+                    "summary": {"activeSymbols": 3, "volumeCandidateSymbols": 2, "phase1PassedSymbols": 1},
+                },
+                {
+                    "effectiveTimeUtc": "1970-01-01T00:45:00+00:00",
+                    "summary": {"activeSymbols": 4, "volumeCandidateSymbols": 2, "phase1PassedSymbols": 1},
+                },
+            ]
+            timeline.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            loaded, provenance = load_scanner_point_summaries(run_dir)
+            self.assertEqual(loaded[1800000]["activeSymbols"], 3)
+            self.assertEqual(provenance["scannerTimelinePointCount"], 2)
+            self.assertTrue(provenance["scannerTimelineLogicalSha256"])
+            timeline.write_text(
+                timeline.read_text(encoding="utf-8") + json.dumps(rows[-1]) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "duplicate analysis timestamp"):
+                load_scanner_point_summaries(run_dir)
+
+    def test_m1_canonical_run_rejects_missing_scanner_timeline_before_fetch(self):
+        point = 200 * FIFTEEN_MINUTES_MS
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "run_metadata.json").write_text(json.dumps({
+                "effectiveFromUtc": market_breadth._iso_ms(point),
+                "effectiveToUtc": market_breadth._iso_ms(point),
+                "stepMinutes": 15,
+                "pointCount": 1,
+                "datasetId": "M1_MISSING_TIMELINE",
+                "datasetRole": "CONTROL",
+            }), encoding="utf-8")
+            with patch("market_breadth.BinanceReader") as reader:
+                with self.assertRaisesRegex(RuntimeError, "requires scanner timeline"):
+                    run_analysis(run_dir, workers=1, enable_pre_entry_binding=False)
+                reader.assert_not_called()
+
+    def test_m1_canonical_run_rejects_run_metadata_point_count_mismatch(self):
+        point = 200 * FIFTEEN_MINUTES_MS
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "run_metadata.json").write_text(json.dumps({
+                "effectiveFromUtc": market_breadth._iso_ms(point),
+                "effectiveToUtc": market_breadth._iso_ms(point),
+                "stepMinutes": 15,
+                "pointCount": 2,
+                "datasetId": "M1_POINT_COUNT",
+                "datasetRole": "CONTROL",
+            }), encoding="utf-8")
+            (run_dir / "timeline.jsonl").write_text(json.dumps({
+                "effectiveTimeUtc": market_breadth._iso_ms(point),
+                "summary": {
+                    "activeSymbols": 1,
+                    "volumeCandidateSymbols": 1,
+                    "phase1PassedSymbols": 1,
+                },
+            }) + "\n", encoding="utf-8")
+            with patch("market_breadth.BinanceReader") as reader:
+                with self.assertRaisesRegex(RuntimeError, "source pointCount mismatch"):
+                    run_analysis(run_dir, workers=1, enable_pre_entry_binding=False)
+                reader.assert_not_called()
+
+    def test_m1_canonical_run_rejects_equal_count_mismatched_timestamp_set(self):
+        point = 200 * FIFTEEN_MINUTES_MS
+        wrong_point = point + FIFTEEN_MINUTES_MS
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "run_metadata.json").write_text(json.dumps({
+                "effectiveFromUtc": market_breadth._iso_ms(point),
+                "effectiveToUtc": market_breadth._iso_ms(point),
+                "stepMinutes": 15,
+                "pointCount": 1,
+                "datasetId": "M1_TIMESET",
+                "datasetRole": "CONTROL",
+            }), encoding="utf-8")
+            (run_dir / "timeline.jsonl").write_text(json.dumps({
+                "effectiveTimeUtc": market_breadth._iso_ms(wrong_point),
+                "summary": {
+                    "activeSymbols": 1,
+                    "volumeCandidateSymbols": 1,
+                    "phase1PassedSymbols": 1,
+                },
+            }) + "\n", encoding="utf-8")
+            with patch("market_breadth.BinanceReader") as reader:
+                with self.assertRaisesRegex(RuntimeError, "scanner/context point mismatch"):
+                    run_analysis(run_dir, workers=1, enable_pre_entry_binding=False)
+                reader.assert_not_called()
+
+    def test_m1_canonical_run_rejects_missing_scanner_funnel_count(self):
+        point = 200 * FIFTEEN_MINUTES_MS
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "run_metadata.json").write_text(json.dumps({
+                "effectiveFromUtc": market_breadth._iso_ms(point),
+                "effectiveToUtc": market_breadth._iso_ms(point),
+                "stepMinutes": 15,
+                "pointCount": 1,
+                "datasetId": "M1_SCANNER_COUNTS",
+                "datasetRole": "CONTROL",
+            }), encoding="utf-8")
+            (run_dir / "timeline.jsonl").write_text(json.dumps({
+                "effectiveTimeUtc": market_breadth._iso_ms(point),
+                "summary": {
+                    "activeSymbols": 1,
+                    "volumeCandidateSymbols": 1,
+                },
+            }) + "\n", encoding="utf-8")
+            with patch("market_breadth.BinanceReader") as reader:
+                with self.assertRaisesRegex(RuntimeError, "scanner counts unavailable"):
+                    run_analysis(run_dir, workers=1, enable_pre_entry_binding=False)
+                reader.assert_not_called()
+
+    def test_m2_canonical_run_rejects_missing_dataset_id_before_fetch(self):
+        point = 200 * FIFTEEN_MINUTES_MS
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "run_metadata.json").write_text(json.dumps({
+                "effectiveFromUtc": market_breadth._iso_ms(point),
+                "effectiveToUtc": market_breadth._iso_ms(point),
+                "stepMinutes": 15,
+                "pointCount": 1,
+                "datasetRole": "CONTROL",
+            }), encoding="utf-8")
+            (run_dir / "timeline.jsonl").write_text(json.dumps({
+                "effectiveTimeUtc": market_breadth._iso_ms(point),
+                "summary": {
+                    "activeSymbols": 1,
+                    "volumeCandidateSymbols": 1,
+                    "phase1PassedSymbols": 1,
+                },
+            }) + "\n", encoding="utf-8")
+            with patch("market_breadth.BinanceReader") as reader:
+                with self.assertRaisesRegex(RuntimeError, "datasetId is required"):
+                    run_analysis(run_dir, workers=1, enable_pre_entry_binding=False)
+                reader.assert_not_called()
+
+    def test_a4_existing_reader_exposes_request_and_cache_observability(self):
+        class Response:
+            status_code = 200
+            text = "{}"
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {}
+
+        class Session:
+            def get(self, *args, **kwargs):
+                return Response()
+
+        reader = BinanceReader(retries=1)
+        with patch.object(reader, "_session", return_value=Session()):
+            reader.get("/fapi/v1/exchangeInfo")
+            reader.get("/fapi/v1/klines")
+            reader.get("/futures/data/openInterestHist")
+        reader.record_cache_lookup("futures", hit=True)
+        reader.record_cache_lookup("oi", hit=False)
+        snapshot = reader.observability_snapshot()
+        self.assertEqual(snapshot["marketContextRequestCount"], 3)
+        self.assertEqual(snapshot["cacheHitCount"], 1)
+        self.assertEqual(snapshot["cacheMissCount"], 1)
+        self.assertEqual(snapshot["requestBreakdown"]["futuresKline"], 1)
+        self.assertEqual(snapshot["requestBreakdown"]["openInterest"], 1)
+        self.assertEqual(snapshot["requestBreakdown"]["exchangeInfo"], 1)
+
+
+    def test_canonical_run_analysis_writes_one_context_row_per_scanner_point(self):
+        point = 200 * FIFTEEN_MINUTES_MS
+        klines_by_symbol = {
+            "BTCUSDT": [candle(i * FIFTEEN_MINUTES_MS, 100 + i * 0.1, 250_000) for i in range(200)],
+            "ETHUSDT": [candle(i * FIFTEEN_MINUTES_MS, 200 + i * 0.08, 250_000) for i in range(200)],
+        }
+        for rows in klines_by_symbol.values():
+            for row in rows:
+                row[10] = "130000"
+        oi_by_symbol = {
+            symbol: [
+                {"timestamp": i * FIFTEEN_MINUTES_MS, "sumOpenInterest": str(1_000_000 + i * 1000)}
+                for i in range(201)
+            ]
+            for symbol in klines_by_symbol
+        }
+
+        class DeterministicReader(BinanceReader):
+            def get(self, path, params=None, *, base_url=market_breadth.FUTURES_BASE_URL):
+                self._record_request(path, base_url)
+                if path == "/fapi/v1/exchangeInfo":
+                    return {"symbols": [
+                        {
+                            "symbol": symbol, "quoteAsset": "USDT", "marginAsset": "USDT",
+                            "onboardDate": 0, "deliveryDate": 0,
+                            "contractType": "PERPETUAL", "status": "TRADING",
+                        }
+                        for symbol in klines_by_symbol
+                    ]}
+                if path == "/api/v3/exchangeInfo":
+                    return {"symbols": [
+                        {"symbol": symbol, "status": "TRADING"}
+                        for symbol in klines_by_symbol
+                    ]}
+                raise AssertionError(path)
+
+        def fake_symbol_history(reader, cache_dir, symbol, start_ms, end_ms, *, fetch_oi=True):
+            return symbol, copy.deepcopy(klines_by_symbol[symbol]), [], None
+
+        def fake_aux_history(reader, cache_dir, symbol, start_ms, end_ms, *, kind, request_symbol=None):
+            if kind == "oi":
+                return symbol, copy.deepcopy(oi_by_symbol[symbol]), None
+            if kind == "spot":
+                return symbol, copy.deepcopy(klines_by_symbol[symbol]), None
+            raise AssertionError(kind)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            (run_dir / "run_metadata.json").write_text(json.dumps({
+                "effectiveFromUtc": market_breadth._iso_ms(point),
+                "effectiveToUtc": market_breadth._iso_ms(point),
+                "stepMinutes": 15,
+                "pointCount": 1,
+                "datasetId": "PHASE2_E2E",
+                "datasetRole": "CONTROL",
+            }), encoding="utf-8")
+            (run_dir / "lifecycle_history.json").write_text(
+                json.dumps({"signals": []}), encoding="utf-8"
+            )
+            (run_dir / "timeline.jsonl").write_text(json.dumps({
+                "effectiveTimeUtc": market_breadth._iso_ms(point),
+                "summary": {
+                    "activeSymbols": 2,
+                    "volumeCandidateSymbols": 2,
+                    "phase1PassedSymbols": 1,
+                },
+            }) + "\n", encoding="utf-8")
+            with patch("market_breadth.BinanceReader", DeterministicReader), patch(
+                "market_breadth.fetch_symbol_history", side_effect=fake_symbol_history
+            ), patch(
+                "market_breadth.fetch_aux_history", side_effect=fake_aux_history
+            ):
+                result = run_analysis(
+                    run_dir, workers=1, enable_pre_entry_binding=False
+                )
+
+            output = run_dir / "research_market_context"
+            context_rows = [
+                json.loads(line)
+                for line in (output / "market_context_summary.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            quality = json.loads((output / "data_quality_report.json").read_text(encoding="utf-8"))
+            binding_artifacts = [
+                output / "candidate_context_features.jsonl",
+                output / "candidate_context_features.csv",
+                output / "hypothesis_summary.json",
+                output / "lifecycle_history_pre_entry_context.json",
+            ]
+
+        self.assertEqual(len(context_rows), 1)
+        row = context_rows[0]
+        self.assertEqual(row["datasetId"], "PHASE2_E2E")
+        self.assertEqual(row["analysisTimeMs"], point)
+        self.assertEqual(row["marketContextRowId"], market_context_row_id("PHASE2_E2E", point))
+        self.assertEqual(row["activeSymbols"], 2)
+        self.assertEqual(row["volumeCandidateSymbols"], 2)
+        self.assertEqual(row["phase1PassedSymbols"], 1)
+        self.assertEqual(row["qualityByFamily"]["scannerCounts"], "COMPLETE")
+        self.assertEqual(manifest["canonicalMarketContextSchemaVersion"], "1.0")
+        self.assertEqual(manifest["sourceRunPointCount"], 1)
+        self.assertEqual(manifest["derivedAnalysisPointCount"], 1)
+        self.assertEqual(manifest["contextRowCount"], 1)
+        self.assertEqual(manifest["scannerTimelinePointCount"], 1)
+        self.assertFalse(manifest["preEntryBindingEnabled"])
+        self.assertIsNone(manifest["preEntryContextVersion"])
+        self.assertTrue(all(not path.exists() for path in binding_artifacts))
+        self.assertEqual(manifest["marketContextRequestCount"], 2)
+        self.assertEqual(manifest["cacheHitCount"], 0)
+        self.assertEqual(manifest["cacheMissCount"], 0)
+        self.assertEqual(quality["marketContextBuildObservability"]["marketContextRequestCount"], 2)
+        self.assertEqual(result["manifest"], manifest)
+
+
+    def test_a4_fetch_symbol_history_records_existing_cache_hit_and_miss(self):
+        point = 120 * FIFTEEN_MINUTES_MS
+        klines = [candle(i * FIFTEEN_MINUTES_MS, 100 + i, 200_000) for i in range(120)]
+
+        class CacheReader(BinanceReader):
+            def get(self, path, params=None, *, base_url=market_breadth.FUTURES_BASE_URL):
+                self._record_request(path, base_url)
+                if path != "/fapi/v1/klines":
+                    raise AssertionError(path)
+                params = params or {}
+                return [
+                    row for row in klines
+                    if int(params["startTime"]) <= int(row[0]) <= int(params["endTime"])
+                ]
+
+        with tempfile.TemporaryDirectory() as temporary:
+            reader = CacheReader(retries=1)
+            cache_dir = Path(temporary)
+            first = fetch_symbol_history(
+                reader, cache_dir, "BTCUSDT", point, point + FIFTEEN_MINUTES_MS,
+                fetch_oi=False,
+            )
+            second = fetch_symbol_history(
+                reader, cache_dir, "BTCUSDT", point, point + FIFTEEN_MINUTES_MS,
+                fetch_oi=False,
+            )
+            snapshot = reader.observability_snapshot()
+        self.assertIsNone(first[3])
+        self.assertIsNone(second[3])
+        self.assertEqual(snapshot["cacheMissCount"], 1)
+        self.assertEqual(snapshot["cacheHitCount"], 1)
+        self.assertGreater(snapshot["marketContextRequestCount"], 0)
+
+
+    def test_scanner_panel_mismatch_is_observable_without_overwriting_scanner_counts(self):
+        scanner = {
+            int(key): dict(value)
+            for key, value in self.fixture["scannerSummaries"].items()
+        }
+        scanner[3600000]["activeSymbols"] = 4
+        scanner[3600000]["volumeCandidateSymbols"] = 3
+        row = self.build_context(scanner)[-1]
+        self.assertEqual(row["activeSymbols"], 4)
+        self.assertEqual(row["volumeCandidateSymbols"], 3)
+        self.assertEqual(row["activeUniverse"]["symbolCount"], 3)
+        self.assertEqual(row["liquidUniverse"]["symbolCount"], 2)
+        self.assertIn("ACTIVE_UNIVERSE_COUNT_MISMATCH", row["qualityReasons"])
+        self.assertIn(
+            "LIQUID_UNIVERSE_SCANNER_VOLUME_COUNT_MISMATCH",
+            row["qualityReasons"],
+        )
+        self.assertEqual(row["dataQuality"], "PARTIAL")
+
+    def test_missing_market_inputs_remain_null_with_family_quality(self):
+        rows = copy.deepcopy(self.fixture["rows"])
+        for source in rows:
+            if source["effectiveTimeMs"] == 3600000 and source["symbol"] == "BTCUSDT":
+                source["rvol15m"] = None
+                break
+        context = build_market_context_summary(
+            rows,
+            dataset_id=self.fixture["datasetId"],
+            scanner_point_summaries={
+                int(key): value for key, value in self.fixture["scannerSummaries"].items()
+            },
+        )
+        row = context[-1]
+        self.assertIsNone(row["btc"]["rvol15m"])
+        self.assertEqual(row["btc"]["quality"], "PARTIAL")
+        self.assertEqual(row["qualityByFamily"]["liquidUniverseRvol"], "PARTIAL")
+        self.assertNotEqual(row["btc"]["rvol15m"], 0)
+
+    def test_canonical_context_build_is_deterministic_for_same_fixture(self):
+        first = self.build_context()
+        second = self.build_context()
+        first_bytes = "".join(
+            json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
+            for row in first
+        ).encode("utf-8")
+        second_bytes = "".join(
+            json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
+            for row in second
+        ).encode("utf-8")
+        self.assertEqual(first_bytes, second_bytes)

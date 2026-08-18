@@ -12,6 +12,8 @@ import json
 import math
 import os
 from pathlib import Path
+
+from artifact_catalog import artifact_exists, open_artifact_text, resolve_artifact_path, ArtifactCatalogError
 from typing import Callable, Iterable, Mapping, Sequence
 
 
@@ -171,44 +173,132 @@ class MicroReversalDecelerationEvent:
         return build_watch_id(self.lifecycle_id, self.episode_time_ms)
 
 
+def normalize_closed_binance_futures_kline(raw: Mapping | Sequence, *, interval_minutes: int) -> dict[str, object]:
+    """Normalize a Binance Futures kline onto a semantic closed-bar boundary.
+
+    Raw Binance payloads may encode close time as boundary-1ms or boundary.
+    Scientific identity uses open + interval, never the raw close timestamp.
+    """
+    if isinstance(interval_minutes, bool) or not isinstance(interval_minutes, int) or interval_minutes <= 0:
+        raise TypeError("interval_minutes positive int olmalıdır.")
+    label = f"{interval_minutes}m"
+    if isinstance(raw, Mapping):
+        open_time, close_time = raw.get("openTimeMs"), raw.get("closeTimeMs")
+        open_price = raw.get("open")
+        high, low, close = raw.get("high"), raw.get("low"), raw.get("close")
+        volume = raw.get("volume")
+        quote_volume = raw.get("quoteVolume")
+        trade_count = raw.get("tradeCount")
+        taker_buy_base = raw.get("takerBuyBaseVolume")
+        taker_buy_quote = raw.get("takerBuyQuoteVolume")
+    elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
+        if len(raw) < 7:
+            raise ValueError(f"{label} Binance candle en az 7 alan içermelidir.")
+        open_time, open_price, high, low, close, close_time = (
+            raw[0], raw[1], raw[2], raw[3], raw[4], raw[6]
+        )
+        volume = raw[5] if len(raw) > 5 else None
+        quote_volume = raw[7] if len(raw) > 7 else None
+        trade_count = raw[8] if len(raw) > 8 else None
+        taker_buy_base = raw[9] if len(raw) > 9 else None
+        taker_buy_quote = raw[10] if len(raw) > 10 else None
+    else:
+        raise TypeError(f"{label} candle mapping veya Binance sequence olmalıdır.")
+
+    open_value = _timestamp(int(open_time), f"{label}.openTimeMs")
+    close_time_value = _timestamp(int(close_time), f"{label}.closeTimeMs")
+    boundary = open_value + interval_minutes * MINUTE_MS
+    if close_time_value not in {boundary - 1, boundary}:
+        raise ValueError(f"{label} candle genişliği tam {interval_minutes} dakika olmalıdır.")
+    high_value = _positive(float(high), f"{label}.high")
+    close_value_price = _positive(float(close), f"{label}.close")
+    low_value = None if low is None else _positive(float(low), f"{label}.low")
+    open_price_value = None if open_price is None else _positive(float(open_price), f"{label}.open")
+    if high_value + 1e-12 < close_value_price:
+        raise ValueError(f"{label} high close altında olamaz.")
+    if open_price_value is not None and high_value + 1e-12 < open_price_value:
+        raise ValueError(f"{label} high open altında olamaz.")
+    if low_value is not None and (
+        low_value > close_value_price + 1e-12
+        or low_value > high_value + 1e-12
+        or (open_price_value is not None and low_value > open_price_value + 1e-12)
+    ):
+        raise ValueError(f"{label} low OHLC minimumunun üstünde olamaz.")
+
+    def optional_non_negative(value, name):
+        if value is None:
+            return None
+        number = _finite(float(value), name)
+        if number < 0:
+            raise ValueError(f"{name} negative olamaz.")
+        return number
+
+    trade_count_value = None
+    if trade_count is not None:
+        if isinstance(trade_count, bool):
+            raise TypeError(f"{label}.tradeCount int olmalıdır.")
+        trade_count_value = int(trade_count)
+        if trade_count_value < 0 or float(trade_count_value) != float(trade_count):
+            raise ValueError(f"{label}.tradeCount non-negative int olmalıdır.")
+
+    return {
+        "openTimeMs": open_value,
+        "rawCloseTimeMs": close_time_value,
+        "closeBoundaryMs": boundary,
+        "open": open_price_value,
+        "high": high_value,
+        "low": low_value,
+        "close": close_value_price,
+        "volume": optional_non_negative(volume, f"{label}.volume"),
+        "quoteVolume": optional_non_negative(quote_volume, f"{label}.quoteVolume"),
+        "tradeCount": trade_count_value,
+        "takerBuyBaseVolume": optional_non_negative(taker_buy_base, f"{label}.takerBuyBaseVolume"),
+        "takerBuyQuoteVolume": optional_non_negative(taker_buy_quote, f"{label}.takerBuyQuoteVolume"),
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class Closed5mCandle:
+    """Canonical closed 5m candle shared by micro and Universal-5m research.
+
+    ``close_time_ms`` preserves the exchange/raw close timestamp for provenance.
+    Scientific causal ordering uses ``analysis_time_ms`` / ``close_boundary_ms``
+    only, normalizing both Binance conventions (open+5m-1 and open+5m).
+    Additive raw fields are optional so existing micro-reversal semantics and
+    direct constructors remain backward compatible.
+    """
+
     open_time_ms: int
     close_time_ms: int
     high: float
     close: float
     low: float | None = None
+    open: float | None = None
+    volume: float | None = None
+    quote_volume: float | None = None
+    trade_count: int | None = None
+    taker_buy_base_volume: float | None = None
+    taker_buy_quote_volume: float | None = None
 
     @property
     def analysis_time_ms(self) -> int:
         return self.open_time_ms + FIVE_MINUTES_MS
 
+    @property
+    def close_boundary_ms(self) -> int:
+        return self.analysis_time_ms
+
     @classmethod
     def from_raw(cls, raw: Mapping | Sequence) -> "Closed5mCandle":
-        if isinstance(raw, Mapping):
-            open_time, close_time = raw.get("openTimeMs"), raw.get("closeTimeMs")
-            high, low, close = raw.get("high"), raw.get("low"), raw.get("close")
-        elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
-            if len(raw) < 7:
-                raise ValueError("5m Binance candle en az 7 alan içermelidir.")
-            open_time, high, low, close, close_time = raw[0], raw[2], raw[3], raw[4], raw[6]
-        else:
-            raise TypeError("5m candle mapping veya Binance sequence olmalıdır.")
-        open_value = _timestamp(int(open_time), "5m.openTimeMs")
-        close_value = _timestamp(int(close_time), "5m.closeTimeMs")
-        boundary = open_value + FIVE_MINUTES_MS
-        if close_value not in {boundary - 1, boundary}:
-            raise ValueError("5m candle genişliği tam 5 dakika olmalıdır.")
-        high_value = _positive(float(high), "5m.high")
-        close_value_price = _positive(float(close), "5m.close")
-        low_value = None if low is None else _positive(float(low), "5m.low")
-        if high_value + 1e-12 < close_value_price:
-            raise ValueError("5m high close altında olamaz.")
-        if low_value is not None and (
-            low_value > close_value_price + 1e-12 or low_value > high_value + 1e-12
-        ):
-            raise ValueError("5m low close/high üstünde olamaz.")
-        return cls(open_value, close_value, high_value, close_value_price, low_value)
+        normalized = normalize_closed_binance_futures_kline(raw, interval_minutes=5)
+        return cls(
+            normalized["openTimeMs"], normalized["rawCloseTimeMs"],
+            normalized["high"], normalized["close"], normalized["low"],
+            normalized["open"], normalized["volume"], normalized["quoteVolume"],
+            normalized["tradeCount"], normalized["takerBuyBaseVolume"],
+            normalized["takerBuyQuoteVolume"],
+        )
+
 
 
 @dataclass(slots=True)
@@ -541,13 +631,18 @@ class MicroReversal5mArtifactStore:
         self.path = Path(path)
         self._rows: dict[tuple[str, int], dict] = {}
         self._canonical: dict[tuple[str, int], str] = {}
+        self._read_only_sealed = False
         self._load()
 
     def _load(self) -> None:
-        if not self.path.exists():
+        if not artifact_exists(self.path):
             return
         try:
-            for number, raw in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
+            physical = resolve_artifact_path(self.path, require_exists=True)
+            self._read_only_sealed = physical.name.endswith(".jsonl.zst")
+            with open_artifact_text(self.path) as handle:
+                lines = handle.read().splitlines()
+            for number, raw in enumerate(lines, 1):
                 if not raw.strip():
                     raise ValueError(f"{number}: boş JSONL satırı")
                 row = json.loads(raw)
@@ -563,7 +658,14 @@ class MicroReversal5mArtifactStore:
     def rows(self) -> tuple[dict, ...]:
         return tuple(copy.deepcopy(self._rows[key]) for key in sorted(self._rows))
 
+    def _assert_writable(self) -> None:
+        if self._read_only_sealed:
+            raise ArtifactCatalogError(
+                f"Sealed artifact read-only; append reddedildi: {self.path.name}"
+            )
+
     def append_if_absent(self, row: Mapping) -> str:
+        self._assert_writable()
         validate_micro_reversal_path_row(row)
         key = (str(row["watchId"]), int(row["analysisTimeMs"]))
         canonical = _canonical_json(row)

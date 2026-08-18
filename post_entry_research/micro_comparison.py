@@ -18,6 +18,8 @@ from pathlib import Path
 from statistics import fmean, median
 from typing import Iterable, Mapping, Sequence
 
+from artifact_catalog import artifact_exists, logical_artifact_sha256, open_artifact_text
+
 from .micro_fast_giveback import (
     COMPARISON_BASIS_5M,
     MICRO_LAGS_15M,
@@ -96,11 +98,13 @@ def read_v02_comparison_source(
 ) -> tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...], str | None]:
     """Read FAST_GIVEBACK events and STALL episodes from the frozen V0.2 sidecar."""
     source = Path(path)
-    if not source.exists():
+    if not artifact_exists(source):
         return (), (), None
     events: dict[str, dict[str, object]] = {}
     stalls: dict[str, dict[str, object]] = {}
-    for number, raw in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+    with open_artifact_text(source) as handle:
+        lines = handle.read().splitlines()
+    for number, raw in enumerate(lines, 1):
         if not raw.strip():
             raise ValueError(f"V0.2 sidecar {number}: boş satır")
         row = json.loads(raw)
@@ -152,7 +156,7 @@ def read_v02_comparison_source(
     return (
         tuple(copy.deepcopy(events[key]) for key in sorted(events)),
         tuple(copy.deepcopy(stalls[key]) for key in sorted(stalls)),
-        hashlib.sha256(source.read_bytes()).hexdigest(),
+        logical_artifact_sha256(source),
     )
 
 
@@ -658,9 +662,9 @@ def write_micro_reversal_comparison(run_dir: str | Path) -> dict[str, object]:
     root = Path(run_dir)
     source = root / MICRO_REVERSAL_SIGNALS_FILENAME
     store = MicroReversalSignalStore(source)
-    source_sha = hashlib.sha256(source.read_bytes()).hexdigest() if source.exists() else None
+    source_sha = logical_artifact_sha256(source) if artifact_exists(source) else None
     v02_path = root / V02_PATH_FILENAME
-    if v02_path.exists():
+    if artifact_exists(v02_path):
         v02_events, stall_episodes, v02_source_sha = read_v02_comparison_source(v02_path)
     else:
         v02_events, stall_episodes, v02_source_sha = None, (), None
@@ -668,8 +672,8 @@ def write_micro_reversal_comparison(run_dir: str | Path) -> dict[str, object]:
     v02_outcome_store = V02Reversal5mOutcomeStore(v02_outcome_path)
     v02_outcome_rows = v02_outcome_store.rows()
     v02_outcome_source_sha = (
-        hashlib.sha256(v02_outcome_path.read_bytes()).hexdigest()
-        if v02_outcome_path.exists() else None
+        logical_artifact_sha256(v02_outcome_path)
+        if artifact_exists(v02_outcome_path) else None
     )
     report = build_micro_reversal_comparison(
         store.rows(), source_sha256=source_sha, v02_events=v02_events,
