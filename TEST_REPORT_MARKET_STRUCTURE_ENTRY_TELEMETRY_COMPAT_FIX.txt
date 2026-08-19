@@ -1,0 +1,35 @@
+MARKET_STRUCTURE_ENTRY_TELEMETRY_COMPAT_FIX TEST REPORT
+
+Scope: post-engineering Phase8 MarketStructure entry-telemetry representation compatibility only.
+No smoke/backtest/OOS executed.
+No real Phase0 external M3/M4 pair executed.
+
+TARGETED SEMANTICS
+- base raw projection 2.7-shadow: PASS
+- entry raw projection 2.7-shadow+entry-telemetry on entry snapshot: PASS
+- resulting Phase8 semantic projection 2.7-shadow: PASS
+- entry-telemetry on non-entry snapshot: REJECT PASS
+- 2.7-shadow+anything: REJECT PASS
+- 2.7-shadow+entry-telemetry-extra: REJECT PASS
+- 2.6-shadow: REJECT PASS
+- 2.8-shadow: REJECT PASS
+- real collector Stage4 entry snapshot integration: PASS
+- raw entry telemetry preservation/no mutation: PASS
+- Phase8 durable reprojection: PASS
+- Phase8 projection tamper rejection: PASS
+
+REGRESSION
+- Phase8 + MarketStructure producer suite: 37 PASS
+- Phase8 + producer + Phase11 + Phase12 combined: 150 PASS, 19 subtests PASS
+
+VERSION/PARITY
+- MARKET_STRUCTURE_PROJECTION_VERSION: 2.7-shadow unchanged
+- STRUCTURAL_PROVENANCE_SCHEMA_VERSION: 1.1 unchanged
+- STRUCTURAL_PROVENANCE_BINDING_DEFINITION_VERSION: 1.1 unchanged
+- STRUCTURAL_PROVENANCE_BINDING_SPEC_HASH: dc2b33a271d566a285d26aac9a7fd1dffa407a9e9b786f80ccb09d9302f10330 unchanged
+- collector.py unchanged
+- market_structure_snapshot.py unchanged
+- MarketStructure engine/version/kernel unchanged
+- target-aware source unchanged
+
+Environment note: ordinary tests used an external test-only system-zstd CLI shim to satisfy imports; it is outside the source tree and excluded from delivery.

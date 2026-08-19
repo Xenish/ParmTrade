@@ -638,7 +638,11 @@ def _role_projection(role_sources: Mapping[tuple[str, int], Mapping], role_sha: 
         "legacyRoleLifecycleVersion": ROLE_LIFECYCLE_VERSION,
     }
 
-def _validate_current_sr_identity(raw: Mapping | None, summary: Mapping) -> dict:
+def _validate_current_sr_identity(
+    raw: Mapping | None, summary: Mapping, *, is_entry_snapshot: bool,
+) -> dict:
+    if type(is_entry_snapshot) is not bool:
+        raise StructuralProvenanceError("Stage4 isEntrySnapshot identity must be bool")
     if raw is None:
         return {
             "engineVersion": None, "schemaVersion": None, "projectionVersion": None,
@@ -647,20 +651,34 @@ def _validate_current_sr_identity(raw: Mapping | None, summary: Mapping) -> dict
     data = raw.get("data") if isinstance(raw.get("data"), Mapping) else {}
     engine = raw.get("engineVersion")
     schema = raw.get("schemaVersion")
-    projection = data.get("projectionVersion")
+    raw_projection = data.get("projectionVersion")
     summary_version = summary.get("summaryVersion")
     if engine != MARKET_STRUCTURE_ENGINE_VERSION or schema != MARKET_STRUCTURE_SCHEMA_VERSION:
         raise StructuralProvenanceError(
             f"Mixed/stale MarketStructure version: {engine}/{schema} expected {MARKET_STRUCTURE_ENGINE_VERSION}/{MARKET_STRUCTURE_SCHEMA_VERSION}"
         )
-    if projection != MARKET_STRUCTURE_PROJECTION_VERSION:
-        raise StructuralProvenanceError(f"Mixed/stale MarketStructure projection: {projection}")
+
+    entry_representation = f"{MARKET_STRUCTURE_PROJECTION_VERSION}+entry-telemetry"
+    if raw_projection == MARKET_STRUCTURE_PROJECTION_VERSION:
+        semantic_projection = MARKET_STRUCTURE_PROJECTION_VERSION
+    elif raw_projection == entry_representation:
+        if not is_entry_snapshot:
+            raise StructuralProvenanceError(
+                "MarketStructure entry-telemetry representation on non-entry Stage4 row"
+            )
+        semantic_projection = MARKET_STRUCTURE_PROJECTION_VERSION
+    else:
+        raise StructuralProvenanceError(
+            f"Mixed/stale MarketStructure projection: {raw_projection}"
+        )
+
     if summary_version != MARKET_STRUCTURE_SUMMARY_VERSION:
         raise StructuralProvenanceError(f"Mixed/stale MarketStructure summary: {summary_version}")
     if raw.get("configHash") != data.get("configHash"):
         raise StructuralProvenanceError("MarketStructure configHash source mismatch")
     return {
-        "engineVersion": engine, "schemaVersion": schema, "projectionVersion": projection,
+        "engineVersion": engine, "schemaVersion": schema,
+        "projectionVersion": semantic_projection,
         "summaryVersion": summary_version, "configHash": raw.get("configHash"),
     }
 
@@ -701,7 +719,9 @@ def _stage4_projection(
     quality = _quality_from_ms_status(status)
     ref = row.get("marketStructureRef")
     raw = raw_by_ref.get(ref) if isinstance(ref, str) else None
-    identity = _validate_current_sr_identity(raw, summary) if raw is not None else {
+    identity = _validate_current_sr_identity(
+        raw, summary, is_entry_snapshot=row.get("isEntrySnapshot"),
+    ) if raw is not None else {
         "engineVersion": None, "schemaVersion": None, "projectionVersion": None,
         "summaryVersion": summary.get("summaryVersion"), "configHash": None,
     }

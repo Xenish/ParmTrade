@@ -101,6 +101,7 @@ def _stage4(snapshot_id: str, at: int, status: str, target, ref: str, tag: str):
         "entryTimeMs": T0,
         "entryPrice": 100.0,
         "analysisTimeMs": at,
+        "isEntrySnapshot": at == T0,
         "features": ({
             **({"targetAwareStructure": copy.deepcopy(target)} if target is not None else {}),
             "marketStructureResearch": _research(tag, status),
@@ -685,6 +686,152 @@ class Phase8StructuralProvenanceTest(unittest.TestCase):
         unavailable = sp._nearest_projection({}, "15m", sp.QUALITY_UNAVAILABLE)
         self.assertEqual(sp.QUALITY_UNAVAILABLE, unavailable["quality"])
         self.assertIsNone(unavailable["decisionSupportIds"])
+
+    def test_entry_telemetry_representation_normalizes_to_frozen_semantic_identity(self):
+        summary = _summary("AVAILABLE", "ENTRY")
+        raw = _raw("MS-ENTRY", "cfg-entry")
+        raw["data"]["projectionVersion"] = (
+            f"{MARKET_STRUCTURE_PROJECTION_VERSION}+entry-telemetry"
+        )
+        identity = sp._validate_current_sr_identity(
+            raw, summary, is_entry_snapshot=True,
+        )
+        self.assertEqual(
+            MARKET_STRUCTURE_PROJECTION_VERSION,
+            identity["projectionVersion"],
+        )
+        self.assertEqual(
+            f"{MARKET_STRUCTURE_PROJECTION_VERSION}+entry-telemetry",
+            raw["data"]["projectionVersion"],
+        )
+
+    def test_entry_telemetry_representation_rejected_on_non_entry_and_stale_suffixes(self):
+        summary = _summary("AVAILABLE", "ENTRY")
+        raw = _raw("MS-ENTRY", "cfg-entry")
+        raw["data"]["projectionVersion"] = (
+            f"{MARKET_STRUCTURE_PROJECTION_VERSION}+entry-telemetry"
+        )
+        with self.assertRaisesRegex(
+            sp.StructuralProvenanceError, "non-entry Stage4 row"
+        ):
+            sp._validate_current_sr_identity(
+                raw, summary, is_entry_snapshot=False,
+            )
+
+        invalid = (
+            f"{MARKET_STRUCTURE_PROJECTION_VERSION}+anything",
+            f"{MARKET_STRUCTURE_PROJECTION_VERSION}+entry-telemetry-extra",
+            "2.6-shadow",
+            "2.8-shadow",
+        )
+        for projection in invalid:
+            with self.subTest(projection=projection):
+                tampered = copy.deepcopy(raw)
+                tampered["data"]["projectionVersion"] = projection
+                with self.assertRaisesRegex(
+                    sp.StructuralProvenanceError,
+                    "Mixed/stale MarketStructure projection",
+                ):
+                    sp._validate_current_sr_identity(
+                        tampered, summary, is_entry_snapshot=True,
+                    )
+
+    def test_real_stage4_entry_snapshot_entry_telemetry_phase8_integration(self):
+        from post_entry_research.collector import _build_feature_row
+        from post_entry_research.scheduler import get_due_snapshot_obligations
+        from test_post_entry_stage4 import (
+            ENTRY, observation, repository_with_tracker, thresholds,
+        )
+        from test_post_entry_stage4_hardening import available_ms_shadow
+
+        repo = repository_with_tracker("L1", "TESTUSDT", ENTRY)
+        obligation = get_due_snapshot_obligations(repo, ENTRY)[0]
+        stage4_row, raw = _build_feature_row(
+            obligation,
+            observation(
+                "TESTUSDT", ENTRY,
+                market_structure=available_ms_shadow("TESTUSDT", ENTRY),
+            ),
+            observation_source="POINT_IN_TIME_FETCH",
+            thresholds=thresholds(),
+        )
+        self.assertTrue(stage4_row["isEntrySnapshot"])
+        self.assertEqual(stage4_row["analysisTimeMs"], stage4_row["entryTimeMs"])
+        self.assertIsNotNone(raw)
+        raw_before = copy.deepcopy(raw)
+        self.assertEqual(
+            f"{MARKET_STRUCTURE_PROJECTION_VERSION}+entry-telemetry",
+            raw["data"]["projectionVersion"],
+        )
+        telemetry = raw["data"]["summary"]["semantic"]["15m"].get("telemetry")
+        self.assertIsInstance(telemetry, dict)
+        self.assertEqual(
+            {"levels", "corridor", "fvgCandidates"}, set(telemetry),
+        )
+
+        projected = sp._stage4_projection(
+            root=Path("."),
+            row=stage4_row,
+            raw_by_ref={raw["marketStructureRef"]: raw},
+            compact_row=stage4_row,
+            stage4_feature_sha="stage4-feature-sha",
+            stage4_raw_sha="stage4-ms-sha",
+            role_sources={},
+            role_sha=None,
+        )
+        self.assertEqual(
+            MARKET_STRUCTURE_PROJECTION_VERSION,
+            projected["sourceSemanticIdentity"]["projectionVersion"],
+        )
+        self.assertEqual(raw_before, raw)
+
+    def test_entry_telemetry_phase8_durable_reprojection_and_projection_tamper_rejection(self):
+        temp, root, patches, stage4_rows = self._fixture(genesis_enabled=True)
+        self.addCleanup(temp.cleanup)
+        entry_row = next(row for row in stage4_rows if row["isEntrySnapshot"])
+        # Replace the Stage4 source-loader patch with an exact entry-telemetry
+        # raw representation while retaining the same frozen semantic source.
+        raw_rows = {
+            "MS-EARLY": _raw("MS-EARLY", "cfg-early"),
+            "MS-LATE": _raw("MS-LATE", "cfg-late"),
+        }
+        raw_rows["MS-EARLY"]["data"]["projectionVersion"] = (
+            f"{MARKET_STRUCTURE_PROJECTION_VERSION}+entry-telemetry"
+        )
+        patches[0] = patch.object(
+            sp, "load_and_validate_stage4_inputs",
+            return_value=(stage4_rows, raw_rows),
+        )
+        _jsonl(root / sp.MARKET_STRUCTURE_RAW_FILENAME, list(raw_rows.values()))
+
+        for pp in patches:
+            pp.start()
+        try:
+            sp.run_structural_provenance_artifacts(root)
+            persisted, _ = sp.load_and_validate_structural_provenance_outputs(root)
+            entry_binding = next(
+                row for row in persisted
+                if row["consumerFamily"] == sp.CONSUMER_STAGE4
+                and row["consumerRecordId"] == entry_row["pathSnapshotId"]
+            )
+            self.assertEqual(
+                MARKET_STRUCTURE_PROJECTION_VERSION,
+                entry_binding["structural"]["sourceSemanticIdentity"]
+                ["projectionVersion"],
+            )
+
+            raw_rows["MS-EARLY"]["data"]["projectionVersion"] = (
+                f"{MARKET_STRUCTURE_PROJECTION_VERSION}+entry-telemetry-extra"
+            )
+            _jsonl(root / sp.MARKET_STRUCTURE_RAW_FILENAME, list(raw_rows.values()))
+            with self.assertRaisesRegex(
+                sp.StructuralProvenanceError,
+                "Mixed/stale MarketStructure projection",
+            ):
+                sp.load_and_validate_structural_provenance_outputs(root)
+        finally:
+            for pp in reversed(patches):
+                pp.stop()
 
     def test_deterministic_fresh_runs_are_byte_identical(self):
         temp1, root1, patches1, _ = self._fixture(genesis_enabled=True)
