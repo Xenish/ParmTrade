@@ -308,3 +308,22 @@ Delivery must contain no `.venv`, `__pycache__`, `.pytest_cache`, `__MACOSX`, `.
 - `PHASE_0_RELEASE_GATE_M3 = PENDING_EXTERNAL_RUNTIME`
 
 Phase12 engineering completion means only that the readiness validator implementation is complete. It does not imply that any actual seen-date or pristine-OOS evaluation is currently READY.
+
+## Post-engineering all-flags integration hardening dependency-pin note
+
+Phase12 readiness semantics, row schema, exact 19-row universe, verdict policy, and
+external prerequisite contracts are unchanged. Phase12 continues to pin the exact
+Phase11 quality-contract spec hash and Phase8 binding spec hash rather than
+reinterpreting either authority.
+
+The Phase11 binding-mode compatibility correction changes that pinned dependency
+identity only. Therefore `schemaVersion = 1.0`, readiness `contractVersion = 1.0`,
+and `M3_EVIDENCE_SCHEMA_VERSION = 1.1` remain unchanged, while the current Phase12
+readiness contract spec hash becomes:
+
+`af94d56e45f7ad06e51a203113fd3d48aefbb338c95f765d00dc3f392cb3ccb3`
+
+The immediately preceding baseline hash
+`4580aae0bddbadbbb4bbbd622d06527b4a1284e072d555a527d635a883710f9a`
+is stale because it pins the pre-hardening Phase11 spec identity. No readiness policy
+or M3 gate semantics changed.

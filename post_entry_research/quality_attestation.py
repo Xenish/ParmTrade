@@ -273,7 +273,10 @@ _SOURCE_ADAPTER_EXPECTATIONS = {
         "semanticVersions": [STRUCTURAL_PROVENANCE_BINDING_DEFINITION_VERSION],
         "specHashes": [STRUCTURAL_PROVENANCE_BINDING_SPEC_HASH],
         "domain": DOMAIN_CAUSAL_CONTEXT,
-        "projection": "source-bound sr/roleLifecycle/target/genesis qualities; no selector rerun",
+        "projection": (
+            "source-bound binding-mode-aware sr/roleLifecycle/target/genesis qualities; "
+            "quality reasons are copied only when the Phase8 source shape carries them; no selector rerun"
+        ),
     },
     FAMILY_MARKET_CONTEXT: {
         "path": "research_market_context/market_context_summary.jsonl",
@@ -940,11 +943,21 @@ def _phase8_rows(dataset_id: str, source_sha: str, rows: Sequence[Mapping[str, A
         quality: dict[str, Any] = {
             "marketStructureQuality": structural.get("marketStructureQuality"),
         }
-        reasons: dict[str, Any] = {
-            "marketStructureQualityReasons": _copy_native_string_list_field(
+        # Phase8 has two frozen structural source shapes.  Full Stage4 bindings
+        # carry source-native marketStructureQualityReasons; later-consumer
+        # pointer bindings intentionally do not.  Phase11 must attest the exact
+        # source shape rather than fabricating an empty reason list or requiring
+        # a field that Phase8 explicitly forbids on pointer rows.
+        binding_mode = structural.get("bindingMode")
+        reasons: dict[str, Any] = {}
+        if binding_mode == "STAGE4_FULL_SOURCE_CONTEXT":
+            reasons["marketStructureQualityReasons"] = _copy_native_string_list_field(
                 structural, "marketStructureQualityReasons", authority=FAMILY_PHASE8_STRUCTURAL
-            ),
-        }
+            )
+        elif binding_mode != "STAGE4_BINDING_POINTER":
+            raise Phase11QualityAttestationError(
+                f"Phase8 structural bindingMode unsupported: {binding_mode!r}"
+            )
         coverage: dict[str, Any] = {
             "boundStage4AnalysisTimeMs": structural.get("boundStage4AnalysisTimeMs"),
         }
@@ -959,7 +972,7 @@ def _phase8_rows(dataset_id: str, source_sha: str, rows: Sequence[Mapping[str, A
             genesis, "genesisReasonCodes", authority=FAMILY_PHASE8_STRUCTURAL
         )
         reasons["genesisMissingReason"] = genesis.get("genesisMissingReason")
-        if structural.get("bindingMode") == "STAGE4_FULL_SOURCE_CONTEXT":
+        if binding_mode == "STAGE4_FULL_SOURCE_CONTEXT":
             for name in ("sr15m", "sr1h"):
                 family = structural.get(name) if isinstance(structural.get(name), Mapping) else {}
                 quality[name] = family.get("quality")

@@ -1,0 +1,294 @@
+POST_ENGINEERING_ALL_FLAGS_INTEGRATION_HARDENING — TEST REPORT
+================================================================
+
+BASELINE
+--------
+ParmTrade_PHASE8_TARGET_AWARE_REMAINING_GEOMETRY_COMPAT_FIX_COMPLETE
+
+HARD CONSTRAINTS
+----------------
+- Actual seen-date smoke: NOT RUN
+- Backtest: NOT RUN
+- OOS: NOT RUN
+- Frozen Phase0 real external M3/M4 acceptance pair: NOT RUN
+- Network/provider access in integration fixture: HARD DISABLED
+- Python zstandard: repository-external test-only shim used for ordinary sealed-fixture tests only; never packaged and never used to claim M3 PASS.
+
+CONCRETE BASELINE FAILURES PROVED
+---------------------------------
+1. test_policy_observation_real_stage4_stage5_target_geometry_compatibility
+   Baseline: FAIL
+   Cause: Stage7 PolicyObservation generic remaining* deny guard rejected current causal Stage4 target-aware/downside-target-aware/MarketStructure FVG geometry.
+   Patched: PASS.
+
+2. test_phase11_phase8_pointer_binding_shape_is_native_and_not_repaired
+   Baseline: FAIL
+   Cause: Phase11 required marketStructureQualityReasons on frozen Phase8 STAGE4_BINDING_POINTER rows, whose native pointer shape intentionally omits that field.
+   Patched: PASS.
+
+No other production patch was accepted without a concrete fixture/source-contract failure.
+
+NEW HARDENING TESTS
+-------------------
+test_post_engineering_all_flags_integration_hardening.py
+
+- 13 non-Storage2 tests: 13 PASS
+- Storage2 real Stage4 CAS test: 1 PASS
+- Total: 14 PASS
+
+Covered:
+- current version/representation + entry qualifier matrix
+- entry / non-entry / PARTIAL / UNAVAILABLE Stage4 matrix
+- five research flags: all off, all on, every single flag on, native disabled/absence contracts
+- FULL_TRACE shape audit
+- target-aware TP2/TP3 causal field enumeration
+- FVG/liquidity-void remaining-geometry bounded-path tests
+- recursive future-guard collision audit
+- real PolicyObservation Stage4+Stage5 compatibility
+- current micro recursive guard
+- quality/missingness distinctions
+- source-bound identity runtime-backfill static sweep
+- version constants / Phase11 adapter expectations
+- native Phase8 pointer binding shape in Phase11
+- real two-row Storage2 CAS uniqueness/size baseline
+
+EXISTING REGRESSION SEGMENTS
+----------------------------
+Phase8 structural provenance:
+  29 PASS + 19 subtests PASS
+
+Phase11 quality attestation:
+  42 PASS
+
+Phase12 readiness:
+  71 PASS
+
+Universal5m + Phase4 micro + Phase5 execution labels + Q10:
+  83 PASS + 94 subtests PASS
+
+Canonical outcomes + Stage6 future-label families:
+  138 PASS + 15 subtests PASS
+
+Stage7 policy simulation:
+  52 PASS + 3 subtests PASS
+
+Target-aware + downside-target-aware + MarketStructure semantics:
+  50 PASS + 28 subtests PASS
+
+Role-policy core:
+  62 PASS + 4 subtests PASS
+
+Phase2 market context:
+  64 PASS + 4 subtests PASS
+
+Append-only / Storage2 core:
+  18 PASS
+
+Artifact Catalog / Phase0 conflict tests, excluding real external M3/M4 pair:
+  25 PASS + 6 subtests PASS
+  2 exact frozen external tests DESELECTED:
+    test_phase0_fix_audit.py::test_m3_actual_python_zstandard_codec_acceptance
+    test_phase0_fix_audit.py::test_m4_frozen_fixture_two_fresh_compressions_are_physically_deterministic
+
+Executed regression segments total:
+  648 top-level PASS
+  173 subtests PASS
+  2 frozen external M3/M4 tests intentionally NOT RUN
+
+OFFLINE ALL-FLAGS / FULL_TRACE FIXTURE
+--------------------------------------
+Fixture root:
+  /tmp/parmtrade-allflags-hardening-final/run
+
+Equivalent config:
+- HISTORICAL_STRUCTURE_CONTEXT_ENABLED = ON
+- MACRO_STRUCTURE_MEMORY_ENABLED = ON
+- ROLE_LIFECYCLE_RESEARCH_ENABLED = ON
+- SHADOW_DIRECTIONAL_V2_ENABLED = ON
+- HISTORICAL_LEVEL_REGISTRY_ENABLED = ON
+- telemetry = FULL_TRACE
+- PROD4 enforcement = OFF
+- deterministic frozen synthetic closed-candle source
+- network providers trapped
+
+Because the container's controller-process orchestration intermittently stalled when chaining long-lived Python stages, the same single run directory was advanced by checkpointed fresh-process calls to the real official producer/finalization functions. No new production pathway was added. Individual official stages were deterministic and completed normally.
+
+Final fixture evidence:
+  Stage4 rows                    = 17
+  Universal5m rows               = 49
+  Phase8 bindings                = 83
+  Phase11 attestation rows       = 192
+  Phase12 readiness rows         = 19
+  marketDataRequestCount         = 0
+  Phase0 sealed artifact count   = 15
+  sealed uncompressed bytes      = 4,910,928
+  sealed compressed bytes        = 140,903
+  plain/sealed logical parity    = PASS
+  representation conflicts       = 0
+
+Checkpointed harness report:
+{"marketDataRequestCount":0,"phase11Attestations":192,"phase12ReadinessRows":19,"phase8Bindings":83,"plainSealedLogicalParity":true,"sealedArtifactCount":15,"sealedCompressedBytes":140903,"sealedUncompressedBytes":4910928,"stage4Rows":17,"status":"PASS","universalRows":49}
+
+PLAIN / SEALED PARITY
+---------------------
+Before seal:
+- Phase8 production + official validation PASS
+- Phase11 production + official validation PASS
+
+After seal on the same run:
+- Phase8 official loader: 83 rows PASS
+- Phase11 official loader: 192 rows PASS
+- Phase12 official loader: exact 19 rows PASS
+- representation_conflicts: 0
+- logical SHA pre/post seal: exact parity
+
+FULL_TRACE SHAPE
+----------------
+- FULL_TRACE-specific API quota artifact exists.
+- API quota telemetryVersion = 1.1.
+- Current real MarketStructure entry representation remains exactly:
+    2.7-shadow+entry-telemetry
+- Semantic MarketStructure projection remains:
+    2.7-shadow
+- Current semantic summary remains:
+    3.4-semantic-sr-decision
+- Real FULL_TRACE MarketStructure comparison enumerated 16,653 additional summary paths; every additional path was confined to the telemetry subtree.
+- No FULL_TRACE field caused a Phase8/Phase11/Phase12 stale/future-guard rejection after hardening.
+
+FUTURE-GUARD COLLISION RESULT
+-----------------------------
+- Phase8 current target-aware TP2/TP3 real producer traversal:
+    224 paths
+    48 unique field names
+    false-positive forbidden paths after baseline Phase8 fix = 0
+- Stage7 PolicyObservation collision discovered and fixed with exact full-path allow rules.
+- Q10 current producer collision = 0
+- Phase4 micro current producer collision = 0
+- Stage5 derived current producer collision = 0
+
+Final legitimate-current-causal-field false-positive collisions = 0.
+
+QUALITY / MISSINGNESS MATRIX
+----------------------------
+Verified across new hardening tests plus existing Phase8/11/12 and Phase4/5/6/Q10 suites:
+- COMPLETE remains COMPLETE where complete evidence exists.
+- PARTIAL is not promoted because a sibling/source row exists.
+- UNAVAILABLE is not fabricated as numeric zero/false.
+- NOT_APPLICABLE remains source-native and is not collapsed into UNAVAILABLE.
+- exact zero remains a known scientific zero when source evaluation is complete.
+- exact false remains a known false when schedule/evaluation is complete.
+- no-result / NO_ENTRY / NOT_TRIGGERED native states remain distinct from not-evaluable/unavailable states.
+- Phase6 optional producer absence does not globally block Phase11/Phase12.
+
+SOURCE-BOUND IDENTITY SWEEP
+---------------------------
+Static + adversarial sweep covered high-value identity fields:
+- projectionVersion / summaryVersion
+- selector/kernel/policy version + semantic hash
+- bindingDefinitionVersion / bindingSpecHash
+- labelDefinitionVersion
+- stateVersion / stateSpecHash
+- policySpecHash
+
+Result:
+- source-exists -> copy + validate behavior retained
+- mandatory source identity missing/stale -> reject
+- runtime constant used as missing-source identity backfill patterns found = 0
+
+DURABLE TAMPER / REPROJECTION
+-----------------------------
+Existing Phase8/11/12 tamper matrices were re-run in their regression suites.
+Covered:
+- downstream row mutation + summary rebound
+- source mutation + old downstream binding
+- source semantic/version/hash tamper
+- Phase11 row + summary coordinated rebound
+- Phase12 verdict/reason/workspace rebound
+
+Result: PASS; summary remains non-authoritative.
+
+ARTIFACT CATALOG / EXPECTEDNESS
+-------------------------------
+Final offline fixture catalog:
+- cataloged artifact entries = 38
+- physical paths = 38 unique
+- sealed JSONL = 15
+- representation conflicts = 0
+- optional Phase6 absent and explicitly local/nonblocking
+- Phase11 optionalAuthorityFamiliesAbsent includes PHASE6_EXECUTION_SIMULATION
+- Phase12 ENGINEERING_INTEGRITY = READY on the deterministic fixture
+
+SIZE / DUPLICATION REGRESSION
+-----------------------------
+All-flags fixture:
+- totalStoredBytesCatalogued              = 409,117
+- totalLogicalBytesCatalogued             = 5,179,142
+- compressedJsonlStoredBytes              = 140,903
+- compressedJsonlLogicalBytes             = 4,910,928
+- compressionSavedBytes                   = 4,770,025
+- contentAddressedStoreBytes              = 0
+- persistentRunBytesExcludingSizeReport   = 439,746
+- byCodecStoredBytes.none                 = 268,214
+- byCodecStoredBytes.zstd                 = 140,903
+
+Duplicate stored-SHA group:
+- one group only
+- consists solely of six canonical zero-row compressed JSONL artifacts
+- non-empty duplicate physical payload groups = 0
+
+Separate two-row real Stage4 Storage2 fixture:
+- uniqueBlobCount             = 6
+- actual blob files           = 6
+- unique blob names           = 6
+- dedupHitCount               = 0
+- rawBytesTotal               = 695,303
+- compressedBytesTotal        = 63,275
+- compression ratio           ~= 0.0910
+- observed two-point bytes    = 150,312
+- projected385PointBytes      = 28,935,060 (~0.02695 GiB)
+
+This is a regression baseline only, not an 800 MB proof.
+
+SYNTAX
+------
+py_compile PASS:
+- post_entry_research/policy_simulator/models.py
+- post_entry_research/quality_attestation.py
+- test_post_engineering_all_flags_integration_hardening.py
+- integration_hardening_offline_stage.py
+
+FINAL OFFLINE ACCEPTANCE
+------------------------
+legitimate causal-field guard collisions  = 0
+current producer/downstream version mismatch = 0
+current producer/downstream schema mismatch  = 0
+all-flags offline fixture                = PASS
+FULL_TRACE compatibility                 = PASS
+quality/missingness matrix               = PASS
+source-bound provenance sweep            = PASS
+durable replay                           = PASS
+Phase11                                  = PASS
+Phase12                                  = PASS
+plain/sealed parity                      = PASS
+
+EXTERNAL / NOT PROVED OFFLINE
+-----------------------------
+- Actual seen-date all-flags smoke was not re-run.
+- Actual Binance/provider runtime was not used.
+- Frozen external Phase0 M3 + physical-determinism M4 pair was not executed.
+- Therefore PHASE_0_RELEASE_GATE_M3 remains PENDING_EXTERNAL_RUNTIME.
+- Hard 800 MB long-run storage proof was not attempted; only deterministic regression baselines were established.
+
+FINAL DELIVERY PACKAGING
+------------------------
+Final source tree / ZIP:
+- baseline existing non-cache paths removed = 0
+- intentional new hardening paths = 6
+- banned cache/venv/macOS artifacts = 0
+- ZIP members = 2813
+- unique ZIP members = 2813
+- duplicate ZIP members = 0
+- banned ZIP members = 0
+- SHA256SUMS entries = 2812
+- extracted checksum failures = 0
+- extracted changed-file py_compile = PASS

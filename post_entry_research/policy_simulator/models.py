@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import math
+import re
 from types import MappingProxyType
 from typing import Any, Mapping, Protocol
 
@@ -90,13 +91,33 @@ def _forbidden_policy_key(key: str) -> bool:
     return any(compact.startswith(prefix) for prefix in forbidden_prefixes)
 
 
+_CAUSAL_TARGET_GEOMETRY_PATH_RE = re.compile(
+    r"^\$\.stage4\.features\."
+    r"(?:targetAwareStructure\.targets\.(?:1pct|2pct|3pct|5pct)\.(?:bearishFvg|bearishLiquidityVoid)"
+    r"|downsideTargetAwareStructure\.targets\.minus(?:1|2|3|5)pct\.(?:bullishFvg|bullishLiquidityVoid))"
+    r"\.levels\[\d+\]\.(?:remainingLower|remainingUpper|remainingDistancePct|remainingDistanceAtr)$"
+)
+_CAUSAL_MARKET_STRUCTURE_FVG_GEOMETRY_PATH_RE = re.compile(
+    r"^\$\.stage4\.marketStructureSummary\.semantic\.(?:15m|1h)\.imbalance\."
+    r"nearest(?:Bullish|Bearish)Fvg\."
+    r"(?:remainingLower|remainingUpper|remainingPct|remainingDistancePct|remainingDistanceAtr)$"
+)
+
+
+def _is_allowed_causal_target_geometry_path(path: str) -> bool:
+    return (
+        _CAUSAL_TARGET_GEOMETRY_PATH_RE.fullmatch(path) is not None
+        or _CAUSAL_MARKET_STRUCTURE_FVG_GEOMETRY_PATH_RE.fullmatch(path) is not None
+    )
+
+
 def find_policy_observation_leakage(value: Any, path: str = "$") -> tuple[str, ...]:
     bad: list[str] = []
     if isinstance(value, Mapping):
         for key, child in value.items():
             key_s = str(key)
             child_path = f"{path}.{key_s}"
-            if _forbidden_policy_key(key_s):
+            if _forbidden_policy_key(key_s) and not _is_allowed_causal_target_geometry_path(child_path):
                 bad.append(child_path)
             bad.extend(find_policy_observation_leakage(child, child_path))
     elif isinstance(value, (list, tuple)):

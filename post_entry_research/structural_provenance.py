@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from collections import defaultdict
 from collections.abc import Mapping
 from pathlib import Path
@@ -125,6 +126,20 @@ STRUCTURAL_PROVENANCE_BINDING_MANIFEST = {
         "future*", "final*", "eventual*", "remaining*", "postTouch*",
         "postEntryEventual*", "TP_FIRST", "SL_FIRST",
     ],
+    "futureAllowedStructuralGeometryPaths": [
+        "$.structural.targetAware.tp{2,3}.payload.bearishFvg.levels[*].remainingLower",
+        "$.structural.targetAware.tp{2,3}.payload.bearishFvg.levels[*].remainingUpper",
+        "$.structural.targetAware.tp{2,3}.payload.bearishFvg.levels[*].remainingDistancePct",
+        "$.structural.targetAware.tp{2,3}.payload.bearishFvg.levels[*].remainingDistanceAtr",
+        "$.structural.targetAware.tp{2,3}.payload.bearishLiquidityVoid.levels[*].remainingLower",
+        "$.structural.targetAware.tp{2,3}.payload.bearishLiquidityVoid.levels[*].remainingUpper",
+        "$.structural.targetAware.tp{2,3}.payload.bearishLiquidityVoid.levels[*].remainingDistancePct",
+        "$.structural.targetAware.tp{2,3}.payload.bearishLiquidityVoid.levels[*].remainingDistanceAtr",
+    ],
+    "futureAllowedStructuralGeometryRule": (
+        "EXACT_FOUR_REMAINING_GEOMETRY_FIELDS_ONLY;TARGET_TP2_TP3;"
+        "BEARISH_FVG_OR_LIQUIDITY_VOID_LEVELS;ALL_OTHER_REMAINING_FIELDS_FORBIDDEN"
+    ),
 }
 
 
@@ -872,6 +887,17 @@ def _consumer_specs(root: Path, stage4_rows: list[Mapping]) -> tuple[dict[str, l
     return specs, source_hashes
 
 
+_CAUSAL_REMAINING_GEOMETRY_PATH_RE = re.compile(
+    r"^\$\.structural\.targetAware\.tp(?:2|3)\.payload\."
+    r"(?:bearishFvg|bearishLiquidityVoid)\.levels\[\d+\]\."
+    r"(?:remainingLower|remainingUpper|remainingDistancePct|remainingDistanceAtr)$"
+)
+
+
+def _is_allowed_causal_remaining_geometry_path(path: str) -> bool:
+    return _CAUSAL_REMAINING_GEOMETRY_PATH_RE.fullmatch(path) is not None
+
+
 def _forbidden_paths(value: Any, path: str = "$") -> list[str]:
     forbidden: list[str] = []
     prefixes = ("future", "final", "eventual", "remaining", "posttouch", "postentryeventual")
@@ -886,12 +912,14 @@ def _forbidden_paths(value: Any, path: str = "$") -> list[str]:
         for key, nested in value.items():
             segment = str(key).casefold()
             compact = segment.replace("_", "")
-            if (
+            nested_path = f"{path}.{key}"
+            is_forbidden_name = (
                 any(segment.startswith(prefix) or compact.startswith(prefix) for prefix in prefixes)
                 or barrier_first(compact)
-            ):
-                forbidden.append(f"{path}.{key}")
-            forbidden.extend(_forbidden_paths(nested, f"{path}.{key}"))
+            )
+            if is_forbidden_name and not _is_allowed_causal_remaining_geometry_path(nested_path):
+                forbidden.append(nested_path)
+            forbidden.extend(_forbidden_paths(nested, nested_path))
     elif isinstance(value, list):
         for index, nested in enumerate(value):
             forbidden.extend(_forbidden_paths(nested, f"{path}[{index}]"))

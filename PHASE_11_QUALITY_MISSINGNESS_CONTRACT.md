@@ -207,3 +207,26 @@ Existing A5 bindings remain fail-closed. Persisted semantic version/spec fields 
 ### Version decision
 
 `schemaVersion = 1.0`, `qualityContractVersion = 1.0`, and the existing `qualityContractSpecHash` remain unchanged. The fix changes only invalid-input handling so implementation conforms to the already frozen source-native/no-coercion/native-applicability intent. All valid attestation row shapes and values are unchanged, and the frozen in-code semantic manifest itself is unchanged.
+
+## Post-engineering all-flags integration hardening compatibility note
+
+The finalized Phase8 structural provenance producer has two native source shapes:
+
+- `STAGE4_FULL_SOURCE_CONTEXT`, which carries `marketStructureQualityReasons`;
+- `STAGE4_BINDING_POINTER`, whose frozen pointer contract intentionally omits that field.
+
+Phase11 must attest the source-native shape. It therefore strictly copies and validates
+`marketStructureQualityReasons` only for the full-source binding mode and does not
+fabricate or require an empty reason list for pointer bindings. Unknown binding modes
+remain fail-closed. This is an adapter compatibility correction, not a new quality or
+applicability policy.
+
+Valid attestation row shape remains `schemaVersion = 1.0` and
+`qualityContractVersion = 1.0`. Because the in-code semantic adapter manifest now
+explicitly freezes this binding-mode-aware projection rule, the current spec hash is:
+
+`6d8bd3172216fa345c4435f7fa9077bc50e143692b8060d0fafd63e81cfb06ad`
+
+The immediately preceding baseline hash
+`824277dda27e8767531dd153ff083fad517309824f9f24e626b3a25d838d2a56`
+is stale under this compatibility correction.

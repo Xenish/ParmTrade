@@ -1,0 +1,71 @@
+PHASE8 TARGET-AWARE REMAINING GEOMETRY COMPATIBILITY FIX TEST REPORT
+===================================================================
+
+Scope
+-----
+Structural-provenance future-guard compatibility only.
+No smoke/backtest/OOS executed.
+
+Version decision
+----------------
+STRUCTURAL_PROVENANCE_SCHEMA_VERSION = 1.1 (unchanged)
+STRUCTURAL_PROVENANCE_BINDING_DEFINITION_VERSION = 1.1 (unchanged)
+old STRUCTURAL_PROVENANCE_BINDING_SPEC_HASH = dc2b33a271d566a285d26aac9a7fd1dffa407a9e9b786f80ccb09d9302f10330
+new STRUCTURAL_PROVENANCE_BINDING_SPEC_HASH = 0651f1dbc39255437b8d3b3cbc96484384d70feb24048871905b80e88bdb3527
+
+Producer parity
+---------------
+post_entry_research/target_aware_structure.py
+SHA256 = c4c8db73b8d9b0f80217c180d19e0a4bd1cc55bc4021f8e742ff10f63fd319e8
+baseline/current equal = PASS
+
+post_entry_research/market_structure_snapshot.py
+SHA256 = d1518106faeda088fc761482a66a4543a17187773142478b0d373c03d8d1c0cb
+baseline/current equal = PASS
+
+Test commands/results
+---------------------
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<external-test-zstd-shim>:. \
+python -m pytest -p no:cacheprovider -q test_target_aware_structure.py
+Result: 19 passed, 17 subtests passed
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<external-test-zstd-shim>:. \
+python -m pytest -p no:cacheprovider -q test_structural_provenance_phase8.py
+Result: 29 passed, 19 subtests passed
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<external-test-zstd-shim>:. \
+python -m pytest -p no:cacheprovider -q test_phase11_quality_attestation.py
+Result: 42 passed
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<external-test-zstd-shim>:. \
+python -m pytest -p no:cacheprovider -q test_phase12_research_readiness.py
+Result: 71 passed
+
+Combined authority regression
+-----------------------------
+161 passed, 36 subtests passed
+
+Covered assertions
+------------------
+PASS exact TP2/TP3 bearishFvg level remaining geometry
+PASS exact TP2/TP3 bearishLiquidityVoid level remaining geometry
+PASS source payload values preserved exactly
+PASS generic remaining* fields remain forbidden
+PASS arbitrary remainingDistancePct outside exact paths rejected
+PASS extra future remaining field inside allowed level rejected
+PASS availableAtMs > cutoff rejected
+PASS firstTouchAtMs > cutoff rejected
+PASS official Phase8 durable reprojection accepts causal source
+PASS geometry tamper + summary rebound rejected
+PASS Phase11 quality-attestation regression
+PASS Phase12 readiness regression
+
+Environment note
+----------------
+The execution container lacks the required real Python `zstandard` runtime.
+Codec-dependent ordinary test imports used a repository-external test-only shim
+backed by the installed system `zstd` CLI. The shim is not included in the
+source tree or delivery ZIP and does not change the separate external M3 gate.
+
+No smoke, backtest, OOS, network data acquisition, or real external M3/M4 pair
+was executed.

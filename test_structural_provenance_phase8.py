@@ -18,7 +18,10 @@ from post_entry_research.market_structure_snapshot import (
     MARKET_STRUCTURE_PROJECTION_VERSION,
     MARKET_STRUCTURE_SUMMARY_VERSION,
 )
-from post_entry_research.target_aware_structure import TARGET_AWARE_STRUCTURE_VERSION
+from post_entry_research.target_aware_structure import (
+    TARGET_AWARE_STRUCTURE_VERSION,
+    build_target_aware_structure,
+)
 
 
 T0 = 1_800_000_000_000
@@ -45,6 +48,49 @@ def _target(tag: str, count2: int, count3: int):
     return {
         "version": TARGET_AWARE_STRUCTURE_VERSION,
         "targets": {"2pct": p(2, count2), "3pct": p(3, count3)},
+    }
+
+
+def _causal_target_aware_shadow(*, source_time_ms=T0):
+    fvg = {
+        "imbalanceId": "F-CAUSAL",
+        "direction": "BEARISH",
+        "lower": 100.4,
+        "upper": 101.4,
+        "remainingLower": 100.8,
+        "remainingUpper": 101.3,
+        "widthPct": 0.99,
+        "widthAtr": 1.0,
+        "lifecycleStatus": "ACTIVE",
+        "relevanceStatus": "ACTIONABLE",
+        "originCleanliness": "CLEAN",
+        "originPriorOverlapPct": 0.0,
+        "availableAtMs": source_time_ms,
+    }
+    empty_sr = {"zones": [], "semantic": {"directionalResistances": []}}
+    tf15 = {
+        "referenceAtr": 1.0,
+        "supportResistance": copy.deepcopy(empty_sr),
+        "imbalance": {
+            "all": [fvg],
+            "actionableFvgs": ["F-CAUSAL"],
+            "liquidityVoids": ["F-CAUSAL"],
+        },
+    }
+    tf1h = {
+        "referenceAtr": 2.0,
+        "supportResistance": copy.deepcopy(empty_sr),
+        "imbalance": {"all": [], "actionableFvgs": [], "liquidityVoids": []},
+    }
+    return {
+        "marketStructureStatus": "AVAILABLE",
+        "marketStructureQualityReasons": [],
+        "marketStructureError": None,
+        "marketStructure": {
+            "analysisTimeMs": T0,
+            "integrationProjection": {"historyCoverageThroughMs": T0},
+            "timeframes": {"15m": tf15, "1h": tf1h},
+        },
     }
 
 
@@ -371,6 +417,139 @@ class Phase8StructuralProvenanceTest(unittest.TestCase):
         paths = sp._forbidden_paths(value)
         self.assertEqual(6, len(paths))
 
+    def test_target_aware_remaining_geometry_allowlist_is_exact_and_path_scoped(self):
+        allowed = {
+            "structural": {
+                "targetAware": {
+                    "tp2": {"payload": {
+                        "bearishFvg": {"levels": [{
+                            "remainingLower": 100.8,
+                            "remainingUpper": 101.3,
+                            "remainingDistancePct": 0.8,
+                            "remainingDistanceAtr": 0.8,
+                        }]},
+                        "bearishLiquidityVoid": {"levels": [{
+                            "remainingLower": 100.8,
+                            "remainingUpper": 101.3,
+                            "remainingDistancePct": 0.8,
+                            "remainingDistanceAtr": 0.8,
+                        }]},
+                    }},
+                    "tp3": {"payload": {
+                        "bearishFvg": {"levels": [{
+                            "remainingLower": 100.8,
+                            "remainingUpper": 101.3,
+                            "remainingDistancePct": 0.8,
+                            "remainingDistanceAtr": 0.8,
+                        }]},
+                        "bearishLiquidityVoid": {"levels": []},
+                    }},
+                }
+            }
+        }
+        self.assertEqual([], sp._forbidden_paths(allowed))
+
+        forbidden = {
+            "structural": {
+                "remainingTrackedPath": [],
+                "remainingLongMfePct": 2.0,
+                "remainingLongMaePct": 1.0,
+                "remainingShortMfePct": 1.5,
+                "remainingExcursion": {"mfe": 2.0},
+                "remainingFromV1Decision": 1.0,
+                "targetAware": {
+                    "tp2": {"payload": {
+                        "remainingFuturePath": [],
+                        "bearishFvg": {"levels": [{
+                            "remainingLower": 100.8,
+                            "remainingLongMfePct": 3.0,
+                            "remainingFuturePeak": 110.0,
+                        }]},
+                    }},
+                },
+            },
+            "arbitrary": {"remainingDistancePct": 0.5},
+        }
+        paths = sp._forbidden_paths(forbidden)
+        self.assertIn("$.structural.remainingTrackedPath", paths)
+        self.assertIn("$.structural.remainingLongMfePct", paths)
+        self.assertIn("$.structural.remainingLongMaePct", paths)
+        self.assertIn("$.structural.remainingShortMfePct", paths)
+        self.assertIn("$.structural.remainingExcursion", paths)
+        self.assertIn("$.structural.remainingFromV1Decision", paths)
+        self.assertIn("$.structural.targetAware.tp2.payload.remainingFuturePath", paths)
+        self.assertIn("$.structural.targetAware.tp2.payload.bearishFvg.levels[0].remainingLongMfePct", paths)
+        self.assertIn("$.structural.targetAware.tp2.payload.bearishFvg.levels[0].remainingFuturePeak", paths)
+        self.assertIn("$.arbitrary.remainingDistancePct", paths)
+
+    def test_real_target_aware_remaining_geometry_projects_and_reprojects_durably(self):
+        temp, root, patches, stage4_rows = self._fixture(genesis_enabled=True)
+        self.addCleanup(temp.cleanup)
+        target = build_target_aware_structure(
+            _causal_target_aware_shadow(), entry_price=100.0, direction="LONG"
+        )
+        self.assertIsNotNone(target)
+        source_tp2 = copy.deepcopy(target["targets"]["2pct"])
+        source_tp3 = copy.deepcopy(target["targets"]["3pct"])
+        stage4_rows[0]["features"]["targetAwareStructure"] = copy.deepcopy(target)
+
+        self._run_with_patches(root, patches)
+        rows, _ = sp.load_and_validate_structural_provenance_outputs(root)
+        stage4 = next(
+            row for row in rows
+            if row["consumerFamily"] == sp.CONSUMER_STAGE4
+            and row["consumerRecordId"] == "S4-T0"
+        )
+        self.assertEqual(
+            sp.MARKET_STRUCTURE_PROJECTION_VERSION,
+            stage4["structural"]["sourceSemanticIdentity"]["projectionVersion"],
+        )
+        for family_name in ("bearishFvg", "bearishLiquidityVoid"):
+            for target_name, source_payload in (("tp2", source_tp2), ("tp3", source_tp3)):
+                persisted = stage4["structural"]["targetAware"][target_name]["payload"][family_name]["levels"][0]
+                source = source_payload[family_name]["levels"][0]
+                for field in (
+                    "remainingLower", "remainingUpper",
+                    "remainingDistancePct", "remainingDistanceAtr",
+                ):
+                    self.assertEqual(source[field], persisted[field])
+
+        # Official durable reprojection accepts the source-bound causal geometry.
+        replayed, _ = sp.load_and_validate_structural_provenance_outputs(root)
+        self.assertEqual(rows, replayed)
+
+        # Allowed does not mean unbound: any persisted geometry mutation is rejected
+        # even when the non-authoritative summary is rebound.
+        path = root / sp.STRUCTURAL_PROVENANCE_PATH_RELATIVE
+        persisted_rows = sp.StructuralProvenanceStore(path).payloads_in_file_order()
+        target_row = next(
+            row for row in persisted_rows
+            if row["consumerFamily"] == sp.CONSUMER_STAGE4
+            and row["consumerRecordId"] == "S4-T0"
+        )
+        target_row["structural"]["targetAware"]["tp2"]["payload"]["bearishFvg"]["levels"][0]["remainingLower"] += 0.01
+        sp._atomic_write_rows(path, persisted_rows)
+        summary_path = root / sp.STRUCTURAL_PROVENANCE_SUMMARY_RELATIVE
+        summary = json.loads(summary_path.read_text())
+        summary["bindingArtifactSha256"] = logical_artifact_sha256(path)
+        summary_path.write_text(json.dumps(summary), encoding="utf-8")
+        with self.assertRaisesRegex(sp.StructuralProvenanceError, "durable reprojection mismatch"):
+            sp.load_and_validate_structural_provenance_outputs(root)
+
+    def test_target_aware_remaining_geometry_does_not_relax_temporal_causality(self):
+        with self.assertRaisesRegex(ValueError, "analysisTimeMs sonrasında olamaz"):
+            build_target_aware_structure(
+                _causal_target_aware_shadow(source_time_ms=T0 + 1),
+                entry_price=100.0,
+                direction="LONG",
+            )
+
+        shadow = _causal_target_aware_shadow(source_time_ms=T0)
+        fvg = shadow["marketStructure"]["timeframes"]["15m"]["imbalance"]["all"][0]
+        fvg["firstTouchAtMs"] = T0 + 1
+        with self.assertRaisesRegex(ValueError, "analysisTimeMs sonrasında olamaz"):
+            build_target_aware_structure(shadow, entry_price=100.0, direction="LONG")
+
     def test_binding_spec_hash_covers_lookup_applicability_none_unavailable(self):
         base = copy.deepcopy(sp.STRUCTURAL_PROVENANCE_BINDING_MANIFEST)
         self.assertEqual(sp.STRUCTURAL_PROVENANCE_BINDING_SPEC_HASH, sp._hash_json(base))
@@ -378,6 +557,9 @@ class Phase8StructuralProvenanceTest(unittest.TestCase):
             lambda m: m.__setitem__("latestStage4AvailabilityFilter", "AVAILABLE_ONLY"),
             lambda m: m.__setitem__("genesisApplicability", "datasetRole"),
             lambda m: m["noneVsUnavailable"].__setitem__("partialOrUnavailableTargetSource", "rawObstructionCount=0"),
+            lambda m: m["futureAllowedStructuralGeometryPaths"].append(
+                "$.structural.targetAware.tp2.payload.remainingAnything"
+            ),
         ):
             m = copy.deepcopy(base)
             mutation(m)
