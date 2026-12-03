@@ -97,6 +97,23 @@ class FinalizationBenchmarkTest(unittest.TestCase):
         self.assertTrue(data["functionCountsAreSamplesNotCalls"])
         self.assertTrue(any(row["function"] == "producer" for row in data["functions"]))
 
+    def test_sampling_stack_limit_does_not_drop_function_statistics(self):
+        def first():
+            time.sleep(0.04)
+
+        def second():
+            time.sleep(0.04)
+
+        with benchmark.StackSampler(interval=0.001, max_stacks=1) as sampler:
+            first()
+            second()
+        data = sampler.result()
+        self.assertEqual(len(data["stacks"]), 1)
+        self.assertGreater(data["unretainedStackSamples"], 0)
+        self.assertEqual(sum(row["samples"] for row in data["stacks"]) + data["unretainedStackSamples"], data["samples"])
+        self.assertTrue({"first", "second"}.issubset({row["function"] for row in data["functions"]}))
+        self.assertEqual(sum(row["selfSamples"] for row in data["functions"]), data["samples"])
+
     def test_diagnostic_loader_aliases_count_once_and_restore_after_failure(self):
         def loader():
             raise ValueError("loader failed")

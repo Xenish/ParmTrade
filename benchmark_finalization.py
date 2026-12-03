@@ -231,11 +231,16 @@ class StackSampler:
     holding the GIL may delay samples; recorded intervals expose that limitation.
     """
 
-    def __init__(self, interval=0.02):
+    def __init__(self, interval=0.02, max_stacks=4096):
         self.interval = interval
+        self.max_stacks = max_stacks
         self.stopped = threading.Event()
         self.stacks = Counter()
-        self.intervals = []
+        self.frames = []
+        self.frame_ids = {}
+        self.inclusive, self.exclusive = Counter(), Counter()
+        self.samples = self.unretained_samples = 0
+        self.max_interval = 0.0
 
     def __enter__(self):
         self.thread_id = threading.get_ident()
@@ -252,11 +257,25 @@ class StackSampler:
             stack = []
             while frame is not None:
                 code = frame.f_code
-                stack.append((code.co_filename, code.co_firstlineno, code.co_name))
+                key = (code.co_filename, code.co_firstlineno, code.co_name)
+                identity = self.frame_ids.get(key)
+                if identity is None:
+                    identity = len(self.frames)
+                    self.frame_ids[key] = identity
+                    self.frames.append(key)
+                stack.append(identity)
                 frame = frame.f_back
             del frame
-            self.stacks[tuple(reversed(stack))] += 1
-            self.intervals.append(now - previous)
+            stack_key = tuple(reversed(stack))
+            if stack_key in self.stacks or len(self.stacks) < self.max_stacks:
+                self.stacks[stack_key] += 1
+            else:
+                self.unretained_samples += 1
+            self.inclusive.update(set(stack))
+            if stack:
+                self.exclusive[stack[0]] += 1
+            self.samples += 1
+            self.max_interval = max(self.max_interval, now - previous)
             previous = now
 
     def __exit__(self, *args):
@@ -265,25 +284,23 @@ class StackSampler:
         self.elapsed = time.perf_counter() - self.started
 
     def result(self):
-        inclusive, exclusive = Counter(), Counter()
-        for stack, count in self.stacks.items():
-            inclusive.update({key: count for key in set(stack)})
-            if stack:
-                exclusive[stack[-1]] += count
-        samples = sum(self.stacks.values())
+        samples = self.samples
         scale = self.elapsed / samples if samples else 0
         return {
             "method": "thread-stack-sampling", "requestedIntervalSeconds": self.interval,
-            "samples": samples, "maxObservedIntervalSeconds": max(self.intervals, default=0),
+            "samples": samples, "maxObservedIntervalSeconds": self.max_interval,
+            "maxRetainedStacks": self.max_stacks,
+            "unretainedStackSamples": self.unretained_samples,
             "secondsAreEstimates": True, "functionCountsAreSamplesNotCalls": True,
             "functions": sorted([
-                {"file": key[0], "line": key[1], "function": key[2],
-                 "inclusiveSamples": count, "selfSamples": exclusive[key],
+                {"file": self.frames[key][0], "line": self.frames[key][1], "function": self.frames[key][2],
+                 "inclusiveSamples": count, "selfSamples": self.exclusive[key],
                  "estimatedCumulativeSeconds": round(count * scale, 6),
-                 "estimatedSelfSeconds": round(exclusive[key] * scale, 6)}
-                for key, count in inclusive.items()
+                 "estimatedSelfSeconds": round(self.exclusive[key] * scale, 6)}
+                for key, count in self.inclusive.items()
             ], key=lambda row: row["inclusiveSamples"], reverse=True),
-            "stacks": [{"frames": stack, "samples": count} for stack, count in self.stacks.most_common()],
+            "frameTable": self.frames,
+            "stacks": [{"frameIds": stack, "samples": count} for stack, count in self.stacks.most_common()],
         }
 
 

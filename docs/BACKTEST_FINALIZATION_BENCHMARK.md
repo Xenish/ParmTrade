@@ -45,6 +45,11 @@ Gerçek süre için profil kapalı çalışma kullanılır. Profil çalışması
 yöntem 20 ms aralıklı Python stack örneklemesidir. Fonksiyon sayıları örneklem
 sayısıdır; çağrı sayısı değildir. GIL'i uzun süre tutan C işlemleri örnekleri
 geciktirebilir; `maxObservedIntervalSeconds` bu gecikmeyi görünür kılar.
+Fonksiyon istatistikleri tüm örnekleri kapsar. Ayrıntılı yığınlar en fazla
+4.096 farklı yığınla sınırlıdır; `unretainedStackSamples` saklanmayan yığın
+örneklerini gösterir. Yığınların `frameIds` alanı ortak `frameTable` içindeki
+kayıtlara referans verir. Böylece uzun çalışmada aynı dosya/fonksiyon metinleri
+her örnek için tekrar saklanmaz.
 
 Profil çalışmasının `diagnosticCounters` alanı ayrıca seçili kaynak loader ve
 projection fonksiyonlarının **gerçek çağrı sayılarını ve iç içe dahil sürelerini**,
