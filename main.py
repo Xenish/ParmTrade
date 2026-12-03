@@ -3181,6 +3181,10 @@ def parse_arguments(argv=None):
         help="Stage-4 funding/spot cache modu; yeni run varsayılanı shadow",
     )
     parser.add_argument(
+        "--first-touch-1m", action="store_const", const=True, default=None,
+        help="Dört saatlik 1m yoldan simetrik yüzde 1/2/3 First-TP/SL etiketleri üret.",
+    )
+    parser.add_argument(
         "--post-entry-cache-attestation", default=None,
         help="safe Stage-4 cache modu için PASSED parity artifact yolu",
     )
@@ -5055,7 +5059,7 @@ def get_micro_reversal_5m_klines(symbol, start_time_ms, end_time_ms, as_of_time_
 
 
 def get_v1_micro_1m_klines(symbol, start_time_ms, end_time_ms, as_of_time_ms):
-    """Fetch the exact V1 burst source opens [T*, T*+15m), never full-horizon 1m."""
+    """Fetch an exact closed 1m range with an open-exclusive upper bound."""
     start_time_ms = int(start_time_ms)
     requested_end_ms = int(end_time_ms)
     as_of_time_ms = int(as_of_time_ms)
@@ -10689,6 +10693,8 @@ def batch_metadata(batch_context, run_dir, run_started, status, timeline,
         data["profileController"] = copy.deepcopy(profile_controller)
     if quota_summary is not None:
         data["apiQuotaSummary"] = copy.deepcopy(quota_summary)
+    if "firstTouch1mEnabled" in previous:
+        data["firstTouch1mEnabled"] = previous["firstTouch1mEnabled"]
     if isinstance(previous.get("finalization"), dict):
         data["finalization"] = copy.deepcopy(previous["finalization"])
     return data
@@ -10708,11 +10714,18 @@ def run_post_entry_stage5_artifacts(run_dir):
     )
 
 
-def run_post_entry_phase4_v1_micro_artifacts(run_dir, *, as_of_time_ms):
+def run_post_entry_phase4_v1_micro_artifacts(
+    run_dir, *, as_of_time_ms, reuse_first_touch_1m=False,
+):
     """Build frozen Stage5 V1 first-touch attestation then exact 15-row 1m bursts."""
     trigger_summary = run_v1_trigger_projection(run_dir)
+    provider = get_v1_micro_1m_klines
+    if reuse_first_touch_1m:
+        from post_entry_research.first_touch_1m import FirstTouch1mCandleSource
+
+        provider = FirstTouch1mCandleSource(run_dir, provider)
     micro_summary = run_v1_micro_1m_artifacts(
-        run_dir, provider=get_v1_micro_1m_klines, as_of_time_ms=as_of_time_ms,
+        run_dir, provider=provider, as_of_time_ms=as_of_time_ms,
     )
     return {"triggerSummary": trigger_summary, "microSummary": micro_summary}
 
@@ -11008,10 +11021,19 @@ def run_batch_historical(
         parallel_profile=None, profile_transition_points=PROFILE_TRANSITION_POINTS,
         benchmark_scope=None, enable_post_entry_collection=True,
         post_entry_workers=None, post_entry_cache_mode=None,
-        post_entry_cache_attestation=None, dataset_id=None, dataset_role=None):
+        post_entry_cache_attestation=None, dataset_id=None, dataset_role=None,
+        enable_first_touch_1m=None):
     global ACTIVE_REQUEST_METRICS, ACTIVE_RATE_LIMIT_TELEMETRY
     global ACTIVE_ENDPOINT_LIMITERS, ACTIVE_PARALLEL_PROFILE_NAME
     global DISCOVERED_FUTURES_WEIGHT_LIMIT_1M
+
+    if enable_first_touch_1m is not None and type(enable_first_touch_1m) is not bool:
+        raise TypeError("enable_first_touch_1m bool veya None olmalıdır.")
+    if enable_first_touch_1m and (
+        not enable_post_entry_collection or not POST_ENTRY_CONFIG.enabled
+        or benchmark_scope in {BENCHMARK_SCAN_ONLY, BENCHMARK_EVALUATION_ONLY}
+    ):
+        raise ValueError("1m First-TP/SL tam post-entry backtest gerektirir.")
 
     quota_mode_explicit = quota_mode is not None
     telemetry_mode_explicit = telemetry_mode is not None
@@ -11257,6 +11279,22 @@ def run_batch_historical(
             validate_pareto_metadata(previous_metadata)
             if resume_directory else True
         )
+
+        saved_first_touch_1m = previous_metadata.get("firstTouch1mEnabled", False)
+        if type(saved_first_touch_1m) is not bool:
+            raise ValueError("Resume firstTouch1mEnabled metadata geçersiz.")
+        if resume_directory and enable_first_touch_1m is not None and (
+            enable_first_touch_1m != saved_first_touch_1m
+        ):
+            raise ValueError("Resume 1m First-TP/SL kapsamı değiştirilemez; ayrı çıktı kullanın.")
+        if enable_first_touch_1m is None:
+            enable_first_touch_1m = saved_first_touch_1m
+        if enable_first_touch_1m and (
+            not enable_post_entry_collection or not POST_ENTRY_CONFIG.enabled
+            or benchmark_scope in {BENCHMARK_SCAN_ONLY, BENCHMARK_EVALUATION_ONLY}
+        ):
+            raise ValueError("1m First-TP/SL tam post-entry backtest gerektirir.")
+        previous_metadata["firstTouch1mEnabled"] = enable_first_touch_1m
 
         previous_parallel_execution = previous_metadata.get("parallelExecution", {})
         previous_parallel_profile = previous_parallel_execution.get("profileName")
@@ -12787,6 +12825,24 @@ def run_batch_historical(
                             as_of_time_ms=batch_context.server_time_ms,
                         ),
                     )
+            if enable_first_touch_1m:
+                from post_entry_research.first_touch_1m import run_first_touch_1m_artifacts
+
+                with post_entry_collection_request_scope(
+                    final_parallel_config, run_id=run_dir.name,
+                    quota_seed=quota_summary, run_dir=run_dir,
+                    general_weight_limit_1m=DISCOVERED_FUTURES_WEIGHT_LIMIT_1M,
+                ):
+                    with request_stage_scope("POST_ENTRY_FIRST_TOUCH_1M"):
+                        execute_batch_finalization_stage(
+                            run_dir, metadata, progress, "POST_ENTRY_FIRST_TOUCH_1M",
+                            lambda: run_first_touch_1m_artifacts(
+                                run_dir, repository=post_entry_repository,
+                                dataset_id=metadata["datasetId"],
+                                provider=get_v1_micro_1m_klines,
+                                as_of_time_ms=batch_context.server_time_ms,
+                            ),
+                        )
             execute_batch_finalization_stage(
                 run_dir, metadata, progress, "POST_ENTRY_STAGE_5",
                 lambda: run_post_entry_stage5_artifacts(run_dir),
@@ -12803,7 +12859,8 @@ def run_batch_historical(
                     execute_batch_finalization_stage(
                         run_dir, metadata, progress, "POST_ENTRY_V1_MICRO_1M",
                         lambda: run_post_entry_phase4_v1_micro_artifacts(
-                            run_dir, as_of_time_ms=batch_context.server_time_ms
+                            run_dir, as_of_time_ms=batch_context.server_time_ms,
+                            reuse_first_touch_1m=enable_first_touch_1m,
                         ),
                     )
             execute_batch_finalization_stage(
@@ -13521,6 +13578,9 @@ def main(argv=None):
     batch_values = (args.from_time, args.to_time, args.step)
     worker_values = (args.ticker_workers, args.funding_workers, args.analysis_workers)
     post_entry_worker_value = args.post_entry_workers
+    if args.first_touch_1m and not (all(batch_values) or args.resume):
+        print("--first-touch-1m yalnız batch veya resume modunda kullanılabilir.", file=sys.stderr)
+        return 1
     stage20_values = (
         args.quota_mode, args.telemetry_mode, args.parallel_profile,
         args.profile_transition_points, args.benchmark_scope, args.evaluation_run,
@@ -13647,7 +13707,7 @@ def main(argv=None):
                     args.quota_mode, args.telemetry_mode, args.parallel_profile,
                     args.profile_transition_points, args.benchmark_scope,
                     args.post_entry_workers, args.post_entry_cache_mode,
-                    args.post_entry_cache_attestation,
+                    args.post_entry_cache_attestation, args.first_touch_1m,
                     args.dataset_id, args.dataset_role,
                 )
             ):
@@ -13667,6 +13727,7 @@ def main(argv=None):
                 post_entry_cache_mode=args.post_entry_cache_mode,
                 post_entry_cache_attestation=args.post_entry_cache_attestation,
                 dataset_id=args.dataset_id, dataset_role=args.dataset_role,
+                enable_first_touch_1m=args.first_touch_1m,
             )
         if all(batch_values):
             batch_context = build_batch_analysis_context(
@@ -13683,6 +13744,7 @@ def main(argv=None):
                 post_entry_cache_mode=args.post_entry_cache_mode,
                 post_entry_cache_attestation=args.post_entry_cache_attestation,
                 dataset_id=args.dataset_id, dataset_role=args.dataset_role,
+                enable_first_touch_1m=args.first_touch_1m,
             )
         analysis_context = build_analysis_context(args.at, args.timezone, server_time_ms)
     except (KeyError, TypeError, ValueError, RuntimeError) as error:

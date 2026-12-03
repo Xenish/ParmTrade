@@ -4,19 +4,19 @@ Başlangıç sürümü `ced2e40b6086a009a088a8dbc944bfe7cb316fd8`.
 GitHub geri dönüş etiketi `backup/pre-performance-2026-12-03`.
 Çalışma dalı `codex/performance-2026-12-03`.
 
-Kullanıcının 3 Aralık 2026 tarihli gereksinimleri aşağıdadır. Tablodaki
-uygulamalar plan durumundadır. İlk performans değişikliği ayrıca belirtilmiştir.
+Kullanıcının 3 Aralık 2026 tarihli gereksinimleri ve uygulama durumları aşağıdadır.
+Uzun tarih blokları kullanıcı isteğiyle kapsamdan çıkarıldı. Önceki arşivler
+üzerinden ek çıktı üretimi desteklenir.
 
 | Öncelik | Gereksinim | Mevcut durum | Yapılacak iş ve kabul ölçütü |
 | --- | --- | --- | --- |
 | P0 | Kesintisiz T−120 → T0 geçmişi | Universal 5m 65 dakikalık geçmiş indiriyor. Kalıcı Universal çıktısı T0'dan başlıyor. Market panelinde 15 dakikalık geçmiş var. | Her lifecycle için T−120 ve T0 dahil 25 kapanış sınırında 5 dakikalık barları saklamak. T−120'de kapanan bar için indirmeyi T−125'ten başlatmak. Gösterge ısınma verisini ayrıca kapsamak. Eksik barları açıkça işaretlemek ve kesintisiz kapsam oranını raporlamak. |
-| P0 | 1m veya daha hassas First-TP/SL sırası | Mevcut 1m kaynak belirli V1 olaylarının 15 dakikalık çevresini kapsıyor. | Seçilen TP/SL senaryoları için T0 sonrasındaki işlem ufkunu 1m veriyle incelemek. TP, SL, ufuk içinde temas yok, aynı dakika içinde belirsiz temas ve eksik veri durumlarını ayrı saklamak. İlk temas öncesindeki veri boşluğu kesin sıralama üretmemeli. |
-| P0 | Lifecycle benzersiz kimliği | Lifecycle ve path kimlikleri var. Ayrı bloklarda aynı lifecycle kimliğine rastlanmış. | Kaynak borsa, sözleşme, sembol, yön ve başlangıç zamanını içeren ekonomik olay kimliği ile dataset/run gözlem kimliğini saklamak. Bloklar arasında tekrarları bu kimliklerle tespit etmek. Eski kimlikleri ilişki alanı olarak korumak. |
-| P0 | Feature cutoff ve availability zamanı | Birçok kaynakta cutoff var. Availability bütün feature ailelerinde ortak bir sözleşmeye bağlı değil. | Olay zamanı, son kaynak zamanı, feature cutoff, tarihsel erişilebilirlik zamanı ve fiili indirme zamanını açık alanlarla saklamak. Bar kapanışına dayalı erişilebilirlik varsayımını ölçülen yayım gecikmesinden ayıran bir dayanak alanı eklemek. Gelecekte erişilebilen kaynakların önceki karara bağlanmasını reddetmek. |
+| P0 | 1m veya daha hassas First-TP/SL sırası | 1m, dört saat ve simetrik yüzde 1/2/3 çiftleri için kaynak, etiket ve özet eklendi. | Yeni batch için `--first-touch-1m`, eski arşiv için ayrı çıktı komutu kullanılabilir. Aynı dakikada çift temas belirsiz kalır. Temas öncesi veri boşluğu kesin sıralama üretmez. Canlı Binance API üzerinden bir lifecycle için 240 mum ve üç etiket doğrulandı. |
+| P0 | Lifecycle benzersiz kimliği | Lifecycle ve path kimlikleri var. Yeni 1m çıktılarında ekonomik olay kimliği ve kaynak içeriğine bağlı kayıt kimliği eklendi. Eski ailelerde bloklar arası ortak bağlama işi sürüyor. | Kaynak borsa, sözleşme, sembol, yön ve başlangıç zamanını içeren ekonomik olay kimliği ile dataset/run gözlem kimliğini saklamak. Bloklar arasında tekrarları bu kimliklerle tespit etmek. Eski kimlikleri ilişki alanı olarak korumak. |
+| P0 | Feature cutoff ve availability zamanı | Birçok kaynakta cutoff var. Yeni 1m etiketlerinde giriş cutoff'u, ispatlayan kapanışa dayalı availability ve fiili indirme zamanı var. Diğer ailelerde ortak zaman sözleşmesi gerekiyor. | Olay zamanı, son kaynak zamanı, feature cutoff, tarihsel erişilebilirlik zamanı ve fiili indirme zamanını açık alanlarla saklamak. Bar kapanışına dayalı erişilebilirlik varsayımını ölçülen yayım gecikmesinden ayıran bir dayanak alanı eklemek. Gelecekte erişilebilen kaynakların önceki karara bağlanmasını reddetmek. |
 | P0 | Frozen Movement/Genesis/Tail çıktıları | Movement sabit katsayıları ve GENESIS_V1 var. Tail görünümü gelen alanları okuyor. Tam Tail model ve seed paketi repoda bulunamadı. | Girdiler, model kimliği, sürüm, manifest/hash, skor ve kalite durumunu kalıcı saklamak. Tail için yetkili model/kalibrasyon paketi gerekli. Rolling referansın seed, aday sırası ve güncelleme kuralını sürümlemek. |
-| P0 | Uzun ve farklı takvim blokları | Motor tarih aralığıyla çalışıyor. Araştırma arşivi sınırlı sayıda blok içeriyor. | Kullanıcının belirleyeceği bloklarla çalışmak. Her blok için tarih, dataset kimliği, rol, kaynak kapsamı ve tamamlanma durumunu raporlamak. Bloklar arası örtüşme ve tekrarları ölçmek. |
 | P1 | Scanner'a girmeyen sembollerin paneli | Market breadth altyapısı var ve scanner dışındaki sembolleri de ele alıyor. | Tarihsel sembol evrenini, hacim/uygunluk durumunu, scanner'a girme ve elenme nedenlerini aynı zaman ızgarasında bağlamak. Listeleme ve veri boşluğu kapsamını raporlamak. |
-| P1 | Ham veriden feature'a provenance | Content-addressed payload store ve yapısal provenance mevcut. | Ham kaynak bar/kayıt kimliği ve hash'ini feature girdilerine bağlamak. Formül/sürüm, pencere, cutoff ve kalite bilgisiyle yeniden üretimi doğrulamak. |
+| P1 | Ham veriden feature'a provenance | Content-addressed payload store ve yapısal provenance mevcut. Yeni 1m etiketleri kalıcı ham mumlara sorgu kimliği ve SHA-256 ile bağlı. | Ham kaynak bar/kayıt kimliği ve hash'ini feature girdilerine bağlamak. Formül/sürüm, pencere, cutoff ve kalite bilgisiyle yeniden üretimi doğrulamak. |
 
 Kullanıcının iletisindeki açıklaması boş P1 satırları için ek gereksinim tanımlanmadı.
 
@@ -27,7 +27,7 @@ Uygulama sırası aşağıdaki bağımlılıkları izler.
 3. T−120 ön geçmişini ve mevcut aralıklarda tekrar kullanılabilir ham veri deposunu eklemek.
 4. Seçilen senaryoların 1m First-TP/SL etiketlerini eklemek.
 5. Frozen çıktıları ve scanner dışı panel bağlantısını tamamlamak.
-6. Kısa bir eşdeğerlik denemesinden sonra seçilmiş uzun takvim bloklarını çalıştırmak.
+6. Mevcut arşivden seçilecek kısa örnekte kapsam ve süreyi ölçmek.
 
 Performans değişikliklerinin kabulünde aynı ham girdiler için eski/yeni sinyal,
 sütun değerleri, kalite, eksik veri ve etiket eşitliği ölçülecek. Yeni araştırma
@@ -55,6 +55,51 @@ dört test sıkıştırılmamış JSONL yollarını doğrudan okumaya çalışı
 Bu dört test için test kodu, artifact resolver ile güncellenmeyi bekliyor.
 Geniş karşılaştırma ağ erişimi engellenmiş test ortamında yapıldı.
 
-Uygulama için beklenen kullanıcı kararları Tail model ve referans paketinin
-konumu, uzun testlerin tarih blokları ve First-TP/SL senaryolarıdır. Önerilen
-etiket kapsamı simetrik yüzde 2 ve yüzde 3 bariyerleri ile dört saatlik ufuktur.
+Uygulama için beklenen kullanıcı bilgisi Tail model ve referans paketinin
+konumudur. Kullanıcı First-TP/SL etiketlerini simetrik yüzde 1, yüzde 2 ve yüzde 3
+bariyerleri ve dört saatlik ufuk olarak belirledi.
+
+
+1m First-TP/SL modülü `post_entry_research/first_touch_1m.py` içindedir. Yeni
+batch komutuna `--first-touch-1m` eklenir. Kapsam `firstTouch1mEnabled` alanıyla
+metadata'ya kaydedilir ve resume sırasında geri yüklenir. Mevcut arşivden yeni
+bir çıktı üretmek için aşağıdaki komut kullanılır.
+
+```sh
+python3.13 -m post_entry_research.first_touch_1m \
+  --source-run /tam/yol/mevcut-run \
+  --output-dir /tam/yol/yeni-1m-cikti
+```
+
+Çıktılar `first_touch_1m/source_candles.jsonl`, `first_touch_1m/labels.jsonl` ve
+`first_touch_1m/summary.json` dosyalarıdır. Her lifecycle için üç etiket üretilir.
+Ham kaynak, sorgu kimliği, SHA-256 ve indirme zamanı ile saklanır. Her etikette
+kaynağa referans, dataset kimliği, lifecycle kimliği, ekonomik olay kimliği,
+giriş feature cutoff'u, ilk temasın mum sınırları ve kalite durumu bulunur.
+`labelAvailableAtMs` ispatlayan mumun kapanış sınırını gösterir. Bu alanın
+`availabilityBasis` değeri bar kapanışına dayalı varsayımı açıklar. Fiili kaynak
+indirme zamanı ayrıca `acquiredAtUtc` alanındadır.
+
+Aynı dakikada çift temas `AMBIGUOUS_SAME_BAR` olur. Veri boşluğu ilk ispatlayan
+mumdan önceyse etiket `null` ve kalite `PARTIAL` olur. İlk temas ispatlandıktan
+sonraki boşluklar ilk sıralamayı geçersiz kılmaz. Dört saatin tamamında temas
+olmaması ancak eksiksiz yolda `NEITHER_WITHIN_HORIZON` üretir. Kesintide eksik
+kalan son JSONL parçası kurtarma klasörüne kaydedilerek tamamlanmış kaynaklardan
+devam edilir. Tamamlanmış ham kaynak tekrar HTTP isteği gerektirmez.
+
+
+Sonraki V1 micro-1m aşaması kapsanan aralıkları aynı ham kaynaktan okur. Kapsam
+boşluğu veya dört saatlik yolun dışına taşan bir aralık olduğunda mevcut sağlayıcı
+kullanılır. Böylece üç bariyer çifti ve kapsanan micro pencereleri ortak 1m
+kaynağı kullanır.
+
+Bir arşiv lifecycle'ıyla yapılan son API denemesinde 240 mum ve üç etiket
+1,1024 saniyede üretildi. Aynı girdinin HTTP erişimi engellenerek yeniden
+işlenmesi 0,0176 saniye sürdü ve özetler eşleşti. Kaynak arşivin metadata ve
+tracker dosyalarının SHA-256 değerleri eşleşti. Bu süreler tek lifecycle ölçümüdür.
+
+API denemesindeki 1m mumlar 5m'ye birleştirilip aynı lifecycle'ın arşivdeki 48
+adet gelecek 5m mumuyla karşılaştırıldı. OHLC uyuşmazlığı sıfırdı. Özellik,
+depolama, toplama ve mevcut label/micro akışlarını kapsayan 244 hedefli test
+geçti. Ana test grubunun 321 testinde daha önce kaydedilen dört dosya-yolu hatası
+tekrar gözlendi.
