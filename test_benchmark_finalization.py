@@ -76,6 +76,8 @@ class FinalizationBenchmarkTest(unittest.TestCase):
         self.assertTrue(report["profiled"])
         for item in report["stages"]:
             self.assertGreater(item["diagnosticCounters"]["pathReadBytesReturnedBytes"], 0)
+            self.assertGreater(item["diagnosticCounters"]["jsonDumpsCalls"], 0)
+            self.assertGreater(item["diagnosticCounters"]["jsonLoadsCalls"], 0)
             path = self.root / "result" / (item["stage"] + "_profile.json")
             self.assertTrue(any(row["function"] == "producer" for row in json.loads(path.read_text())))
             self.assertTrue(path.with_name(item["stage"] + ".prof").exists())

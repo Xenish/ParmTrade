@@ -140,7 +140,23 @@ def diagnostic_counters():
         counts["payloadRequestedRawBytes"] += int(ref.get("rawBytes") or 0)
         if use_cache and ref.get("sha256") in store._cache:
             counts["payloadCacheHitCalls"] += 1
-        return decode(store, ref, use_cache=use_cache)
+        started = time.perf_counter()
+        try:
+            return decode(store, ref, use_cache=use_cache)
+        finally:
+            counts["payloadDecodeInclusiveSeconds"] += time.perf_counter() - started
+
+    def observe_json(function, prefix):
+        @functools.wraps(function)
+        def observed(*args, **kwargs):
+            counts[prefix + "Calls"] += 1
+            started = time.perf_counter()
+            try:
+                return function(*args, **kwargs)
+            finally:
+                counts[prefix + "InclusiveSeconds"] += time.perf_counter() - started
+
+        return observed
 
     def observe_loader(function):
         key = function.__module__ + "." + function.__name__
@@ -158,6 +174,8 @@ def diagnostic_counters():
 
     with ExitStack() as stack, patch.object(Path, "read_bytes", counted_read), patch.object(
         ResearchPayloadStore, "_decode_ref", counted_decode,
+    ), patch.object(json, "dumps", observe_json(json.dumps, "jsonDumps")), patch.object(
+        json, "loads", observe_json(json.loads, "jsonLoads"),
     ):
         wrappers = {}
         for name, module in list(sys.modules.items()):
@@ -368,7 +386,9 @@ def run_benchmark(source_run, output_dir, *, profile=False, profile_method="samp
                 item["logicalSha256"] = logical_artifact_sha256(work / rows)
                 item["rowsEqual"] = item["logicalSha256"] == expected[str(rows)]
                 item["summaryEqual"] = json.loads((work / summary).read_text(encoding="utf-8")) == expected[str(summary)]
-                _event("stageFinished", **item)
+                _event("stageFinished", **{key: item[key] for key in (
+                    "stage", "status", "seconds", "processPeakRssBytes", "rowsEqual", "summaryEqual",
+                )})
                 if not item["rowsEqual"] or not item["summaryEqual"]:
                     item["status"] = "FAILED"
                     raise RuntimeError(f"Archive output parity failed: {stage}")
