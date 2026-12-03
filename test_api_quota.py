@@ -345,6 +345,64 @@ class ApiQuotaContractTest(unittest.TestCase):
         self.assertEqual(summary["byStage"]["PHASE_1"]["requestCount"], 1)
         self.assertEqual(summary["byEndpointFamily"]["FUTURES_KLINE"]["requestCount"], 1)
 
+    def test_utilization_projection_matches_full_windows_with_late_events(self):
+        clock = FakeClock()
+        telemetry = RateLimitTelemetry(now_fn=clock.now, monotonic_fn=clock.monotonic)
+        telemetry.set_general_weight_limit_1m(2400)
+        with patch("api_quota.utc_now_iso", side_effect=clock.iso):
+            self._complete_attempt(telemetry, "/fapi/v1/klines", headers={"X-MBX-USED-WEIGHT-1M": "1950"})
+            clock.value += 10
+            self._complete_attempt(telemetry, "/fapi/v1/klines", headers={"X-MBX-USED-WEIGHT-1M": "2100"})
+            clock.value -= 9
+            self._complete_attempt(telemetry, "/fapi/v1/klines", headers={"X-MBX-USED-WEIGHT-1M": "2200"})
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                if edited:
+                    telemetry._events[0]["weightUtilizationPct"] = 83.5
+                full = telemetry._build_windows()
+                projected = telemetry._build_windows(utilization_only=True)
+                self.assertEqual(projected, [
+                    {key: window[key] for key in ("windowStartedAtUtc", "windowSeconds", "peakUtilizationPct")}
+                    for window in full
+                ])
+                expected_seconds = sum(
+                    window["windowSeconds"] for window in full
+                    if window["peakUtilizationPct"] is not None
+                    and 80 <= window["peakUtilizationPct"] <= 90
+                )
+                self.assertEqual(telemetry.summary()["generalWeight"]["secondsInTargetBand"], expected_seconds)
+
+    def test_utilization_projection_retains_restored_window_merge_semantics(self):
+        telemetry = RateLimitTelemetry()
+        self._complete_attempt(telemetry, "/fapi/v1/klines")
+        current = telemetry._build_windows()[0]
+        telemetry._previous_windows = [
+            {**current, "peakUtilizationPct": 83.0},
+            {"windowStartedAtUtc": "2000-01-01T00:00:00+00:00", "windowSeconds": 5, "peakUtilizationPct": 82.0},
+        ]
+        telemetry.restore_summary({"generalWeight": {"secondsInTargetBand": 7}})
+        self.assertEqual(telemetry.summary()["generalWeight"]["secondsInTargetBand"], 12)
+        self.assertEqual(len(telemetry._build_windows()), 2)
+
+    def test_flat_stage_aggregates_keep_retry_packet_counts_separate(self):
+        telemetry = RateLimitTelemetry()
+        self._complete_attempt(telemetry, "/fapi/v1/klines", stage="ONLY_STAGE")
+        telemetry.record_retry()
+        summary = telemetry.summary()
+        self.assertEqual(summary["errors"]["retryCount"], 1)
+        self.assertEqual(summary["byStage"]["ONLY_STAGE"]["retryCount"], 0)
+        self.assertEqual(summary["byEndpointFamily"]["FUTURES_KLINE"]["retryCount"], 0)
+
+    def test_utilization_summary_still_expires_live_quota_windows(self):
+        clock = FakeClock()
+        telemetry = RateLimitTelemetry(now_fn=clock.now, monotonic_fn=clock.monotonic)
+        with patch("api_quota.utc_now_iso", side_effect=clock.iso):
+            self._complete_attempt(telemetry, "/fapi/v1/fundingRate")
+            self.assertEqual(telemetry.summary()["generalWeight"]["current"]["fundingRequestsLast5m"], 1)
+            clock.value += 301
+            self.assertEqual(telemetry.summary()["generalWeight"]["current"]["fundingRequestsLast5m"], 0)
+        self.assertEqual(telemetry.summary()["funding5m"]["peakOwnRequests"], 1)
+
     def test_stage_only_runtime_context_update_preserves_point_attribution(self):
         telemetry = RateLimitTelemetry(telemetry_mode=TELEMETRY_SUMMARY)
         telemetry.set_runtime_context(

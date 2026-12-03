@@ -1330,7 +1330,9 @@ class RateLimitTelemetry:
             "responseBytes": sum(int(item.get("responseBytes") or 0) for item in events),
         }
 
-    def _build_windows(self, window_seconds: int = 5) -> list[dict[str, Any]]:
+    def _build_windows(
+        self, window_seconds: int = 5, *, utilization_only: bool = False,
+    ) -> list[dict[str, Any]]:
         buckets: dict[int, list[dict[str, Any]]] = defaultdict(list)
         with self._lock:
             events = list(self._events)
@@ -1343,7 +1345,18 @@ class RateLimitTelemetry:
             buckets[bucket].append(event)
         windows = list(self._previous_windows)
         for bucket in sorted(buckets):
-            aggregate = self._aggregate_events(buckets[bucket])
+            if utilization_only:
+                utilizations = [
+                    float(event["weightUtilizationPct"])
+                    for event in buckets[bucket]
+                    if event.get("quotaScope") == "FUTURES"
+                    and event.get("weightUtilizationPct") is not None
+                ]
+                aggregate = {
+                    "peakUtilizationPct": max(utilizations) if utilizations else None,
+                }
+            else:
+                aggregate = self._aggregate_events(buckets[bucket])
             windows.append({
                 "windowStartedAtUtc": datetime.fromtimestamp(bucket, timezone.utc).isoformat(timespec="seconds"),
                 "windowSeconds": window_seconds,
@@ -1448,16 +1461,23 @@ class RateLimitTelemetry:
                 "OPEN_INTEREST_HISTORY_5M"
             ]
             active_reservations = len(self._reservations)
-        aggregate = self._aggregate_events(events)
+        raw_aggregate = self._aggregate_events(events)
+        aggregate = dict(raw_aggregate)
         aggregate["retryCount"] = max(
             self._retry_count, int(aggregate.get("retryCount") or 0)
         )
         current_by_stage = {
-            str(name): self._aggregate_events(group)
+            str(name): (
+                dict(raw_aggregate) if len(group) == len(events)
+                else self._aggregate_events(group)
+            )
             for name, group in self._group_events(events, "stage").items()
         }
         current_by_endpoint = {
-            str(name): self._aggregate_events(group)
+            str(name): (
+                dict(raw_aggregate) if len(group) == len(events)
+                else self._aggregate_events(group)
+            )
             for name, group in self._group_events(events, "endpointFamily").items()
         }
         restored_by_stage = restored.get("byStage") or {}
@@ -1543,7 +1563,7 @@ class RateLimitTelemetry:
         )
         funding_pct = funding_peak / 500 * 100
         oi_pct = oi_peak / 1000 * 100
-        windows = self._build_windows()
+        windows = self._build_windows(utilization_only=True)
         seconds_in_target_band = int(
             restored_general.get("secondsInTargetBand") or 0
         ) + sum(
