@@ -3,6 +3,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import socket
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -53,9 +54,9 @@ class FinalizationBenchmarkTest(unittest.TestCase):
         manifest_path.parent.mkdir()
         benchmark._write_json(manifest_path, {"schemaVersion": "1.0", "artifacts": entries, "artifactCount": len(entries)})
 
-    def run_case(self, output="result", *, stages=None, profile=False):
+    def run_case(self, output="result", *, stages=None, profile=False, profile_method="sampling"):
         with patch.object(benchmark, "STAGES", stages or self.stages), redirect_stdout(StringIO()):
-            return benchmark.run_benchmark(self.source, self.root / output, profile=profile)
+            return benchmark.run_benchmark(self.source, self.root / output, profile=profile, profile_method=profile_method)
 
     def test_complete_replay_preserves_sources_and_resolves_sealed_inputs(self):
         before = benchmark.inventory(self.source)
@@ -71,13 +72,47 @@ class FinalizationBenchmarkTest(unittest.TestCase):
         self.assertEqual(manifest["artifactCount"], 1)
 
     def test_profile_is_separate_and_records_calls_and_read_bytes(self):
-        report = self.run_case(profile=True)
+        report = self.run_case(profile=True, profile_method="cprofile")
         self.assertTrue(report["profiled"])
         for item in report["stages"]:
             self.assertGreater(item["diagnosticCounters"]["pathReadBytesReturnedBytes"], 0)
             path = self.root / "result" / (item["stage"] + "_profile.json")
             self.assertTrue(any(row["function"] == "producer" for row in json.loads(path.read_text())))
             self.assertTrue(path.with_name(item["stage"] + ".prof").exists())
+
+    def test_sampling_keeps_stack_coverage_separate_from_call_counters(self):
+        stage, original, rows, summary = self.stages[0]
+
+        def producer(root):
+            time.sleep(0.06)
+            original(root)
+
+        report = self.run_case(profile=True, stages=[(stage, producer, rows, summary)])
+        self.assertEqual(report["profileMethod"], "sampling")
+        data = json.loads((self.root / "result" / (stage + "_sampling.json")).read_text())
+        self.assertGreater(data["samples"], 0)
+        self.assertTrue(data["functionCountsAreSamplesNotCalls"])
+        self.assertTrue(any(row["function"] == "producer" for row in data["functions"]))
+
+    def test_diagnostic_loader_aliases_count_once_and_restore_after_failure(self):
+        def loader():
+            raise ValueError("loader failed")
+
+        loader.__module__ = benchmark.quality_attestation.__name__
+        loader.__name__ = "load_and_validate_benchmark_test"
+        modules = (benchmark.quality_attestation, benchmark.structural_provenance)
+        with patch.object(modules[0], loader.__name__, loader, create=True), patch.object(
+            modules[1], loader.__name__, loader, create=True,
+        ):
+            with benchmark.diagnostic_counters() as counts:
+                for module in modules:
+                    with self.assertRaisesRegex(ValueError, "loader failed"):
+                        getattr(module, loader.__name__)()
+            key = loader.__module__ + "." + loader.__name__
+            self.assertEqual(counts["loaderCallsByFunction"][key], 2)
+            self.assertGreater(counts["loaderInclusiveSecondsByFunction"][key], 0)
+            for module in modules:
+                self.assertIs(getattr(module, loader.__name__), loader)
 
     def test_row_or_summary_mismatch_fails_and_records_source_parity(self):
         for field in ("rows", "summary"):

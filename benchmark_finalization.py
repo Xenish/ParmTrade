@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import cProfile
+import functools
 import hashlib
 import json
 from pathlib import Path
@@ -115,6 +116,9 @@ def offline_guard():
 def diagnostic_counters():
     """Observe byte reads and payload requests only in the separate profile run."""
     counts = Counter()
+    loader_calls, loader_seconds = Counter(), Counter()
+    counts["loaderCallsByFunction"] = loader_calls
+    counts["loaderInclusiveSecondsByFunction"] = loader_seconds
     read_bytes = Path.read_bytes
     decode = ResearchPayloadStore._decode_ref
 
@@ -131,9 +135,36 @@ def diagnostic_counters():
             counts["payloadCacheHitCalls"] += 1
         return decode(store, ref, use_cache=use_cache)
 
-    with patch.object(Path, "read_bytes", counted_read), patch.object(
+    def observe_loader(function):
+        key = function.__module__ + "." + function.__name__
+
+        @functools.wraps(function)
+        def observed(*args, **kwargs):
+            loader_calls[key] += 1
+            started = time.perf_counter()
+            try:
+                return function(*args, **kwargs)
+            finally:
+                loader_seconds[key] += time.perf_counter() - started
+
+        return observed
+
+    with ExitStack() as stack, patch.object(Path, "read_bytes", counted_read), patch.object(
         ResearchPayloadStore, "_decode_ref", counted_decode,
     ):
+        wrappers = {}
+        for name, module in list(sys.modules.items()):
+            if not name.startswith("post_entry_research") or module is None:
+                continue
+            for attribute, value in list(vars(module).items()):
+                if not callable(value) or not getattr(value, "__module__", "").startswith("post_entry_research"):
+                    continue
+                function_name = getattr(value, "__name__", "")
+                if function_name.startswith("load_and_validate_") or function_name == "_authoritative_projection":
+                    if value not in wrappers:
+                        wrappers[value] = observe_loader(value)
+                        wrappers[wrappers[value]] = wrappers[value]
+                    stack.enter_context(patch.object(module, attribute, wrappers[value]))
         yield counts
 
 
@@ -150,6 +181,70 @@ def profile_rows(profile):
             ],
         })
     return sorted(rows, key=lambda row: row["cumulativeSeconds"], reverse=True)
+
+
+class StackSampler:
+    """Sample the callback thread without tracing every recursive Python call.
+
+    Sample counts estimate wall-time distribution, not exact call counts.
+    Exact payload/byte counters are collected separately. Long C operations
+    holding the GIL may delay samples; recorded intervals expose that limitation.
+    """
+
+    def __init__(self, interval=0.02):
+        self.interval = interval
+        self.stopped = threading.Event()
+        self.stacks = Counter()
+        self.intervals = []
+
+    def __enter__(self):
+        self.thread_id = threading.get_ident()
+        self.started = time.perf_counter()
+        self.thread = threading.Thread(target=self._sample, daemon=True)
+        self.thread.start()
+        return self
+
+    def _sample(self):
+        previous = time.perf_counter()
+        while not self.stopped.wait(self.interval):
+            now = time.perf_counter()
+            frame = sys._current_frames().get(self.thread_id)
+            stack = []
+            while frame is not None:
+                code = frame.f_code
+                stack.append((code.co_filename, code.co_firstlineno, code.co_name))
+                frame = frame.f_back
+            del frame
+            self.stacks[tuple(reversed(stack))] += 1
+            self.intervals.append(now - previous)
+            previous = now
+
+    def __exit__(self, *args):
+        self.stopped.set()
+        self.thread.join()
+        self.elapsed = time.perf_counter() - self.started
+
+    def result(self):
+        inclusive, exclusive = Counter(), Counter()
+        for stack, count in self.stacks.items():
+            inclusive.update({key: count for key in set(stack)})
+            if stack:
+                exclusive[stack[-1]] += count
+        samples = sum(self.stacks.values())
+        scale = self.elapsed / samples if samples else 0
+        return {
+            "method": "thread-stack-sampling", "requestedIntervalSeconds": self.interval,
+            "samples": samples, "maxObservedIntervalSeconds": max(self.intervals, default=0),
+            "secondsAreEstimates": True, "functionCountsAreSamplesNotCalls": True,
+            "functions": sorted([
+                {"file": key[0], "line": key[1], "function": key[2],
+                 "inclusiveSamples": count, "selfSamples": exclusive[key],
+                 "estimatedCumulativeSeconds": round(count * scale, 6),
+                 "estimatedSelfSeconds": round(exclusive[key] * scale, 6)}
+                for key, count in inclusive.items()
+            ], key=lambda row: row["inclusiveSamples"], reverse=True),
+            "stacks": [{"frames": stack, "samples": count} for stack, count in self.stacks.most_common()],
+        }
 
 
 def _event(kind, **values):
@@ -175,7 +270,9 @@ def _heartbeat(stage):
         thread.join()
 
 
-def run_benchmark(source_run, output_dir, *, profile=False):
+def run_benchmark(source_run, output_dir, *, profile=False, profile_method="sampling"):
+    if profile_method not in {"sampling", "cprofile"}:
+        raise ValueError("Unsupported profile method")
     source = Path(source_run).resolve()
     output = Path(output_dir).resolve()
     if not (source / "run_metadata.json").is_file():
@@ -186,6 +283,7 @@ def run_benchmark(source_run, output_dir, *, profile=False):
     report = {
         "schemaVersion": "1.0", "status": "RUNNING", "profiled": profile,
         "sourceRun": str(source), "pythonVersion": sys.version,
+        "profileMethod": profile_method if profile else None,
         "timingScope": "Two real finalization callbacks including their official re-read validators; preparation and parity checks excluded",
         "stages": [],
     }
@@ -225,18 +323,25 @@ def run_benchmark(source_run, output_dir, *, profile=False):
                 report["stages"].append(item)
                 _write_json(output / "benchmark.json", report)
                 _event("stageStarted", stage=stage, profiled=profile)
-                profiler = cProfile.Profile() if profile else None
+                profiler = cProfile.Profile() if profile and profile_method == "cprofile" else None
+                sampler = StackSampler() if profile and profile_method == "sampling" else None
                 started = time.perf_counter()
                 try:
                     with _heartbeat(stage):
-                        if profiler is not None:
+                        if profile:
                             with diagnostic_counters() as counters:
-                                profiler.enable()
                                 try:
-                                    callback(work)
+                                    if profiler is not None:
+                                        profiler.enable()
+                                        try:
+                                            callback(work)
+                                        finally:
+                                            profiler.disable()
+                                    else:
+                                        with sampler:
+                                            callback(work)
                                 finally:
-                                    profiler.disable()
-                            item["diagnosticCounters"] = dict(counters)
+                                    item["diagnosticCounters"] = dict(counters)
                         else:
                             callback(work)
                     item["status"] = "COMPLETED"
@@ -249,12 +354,15 @@ def run_benchmark(source_run, output_dir, *, profile=False):
                     if profiler is not None:
                         profiler.dump_stats(str(output / (stage + ".prof")))
                         _write_json(output / (stage + "_profile.json"), profile_rows(profiler))
+                    if sampler is not None and hasattr(sampler, "elapsed"):
+                        _write_json(output / (stage + "_sampling.json"), sampler.result())
                     _write_json(output / "benchmark.json", report)
                 item["logicalSha256"] = logical_artifact_sha256(work / rows)
                 item["rowsEqual"] = item["logicalSha256"] == expected[str(rows)]
                 item["summaryEqual"] = json.loads((work / summary).read_text(encoding="utf-8")) == expected[str(summary)]
                 _event("stageFinished", **item)
                 if not item["rowsEqual"] or not item["summaryEqual"]:
+                    item["status"] = "FAILED"
                     raise RuntimeError(f"Archive output parity failed: {stage}")
         work_after = inventory(work)
         input_after = {key: value for key, value in work_after.items() if key not in TARGETS}
@@ -290,8 +398,10 @@ def main():
     parser.add_argument("--source-run", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--profile", action="store_true", help="Separate diagnostic run; timings include profiling overhead")
+    parser.add_argument("--profile-method", choices=("sampling", "cprofile"), default="sampling",
+                        help="Sampling avoids tracing every recursive call; cprofile records exact function calls")
     args = parser.parse_args()
-    run_benchmark(args.source_run, args.output_dir, profile=args.profile)
+    run_benchmark(args.source_run, args.output_dir, profile=args.profile, profile_method=args.profile_method)
 
 
 if __name__ == "__main__":
