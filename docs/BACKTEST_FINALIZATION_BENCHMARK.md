@@ -73,6 +73,13 @@ JSON içerikleri arşivle eşleşmelidir. Kaynak arşivin tamamı ve çalışma 
 hedef dışındaki girdileri byte düzeyinde aynı kalmalıdır. Bu benchmark toplam
 backtest süresini veya veri indirme hızını ölçmez.
 
+Bu iş yükü tamamlanmış arşivin sealed kaynaklarını okur. İlk batch çalışmasında
+bu iki üretici, son `PHASE_0_ARTIFACT_SEAL` adımından önce çalışır ve kaynakları
+henüz sıkıştırılmamış olabilir. Bu nedenle yeni süreleri eski metadata'daki
+finalization süreleriyle doğrudan hızlanma/yavaşlama karşılaştırmasına çevirmek
+doğru değildir. Sonraki optimizasyonun karşılaştırması aynı arşiv, aynı resolver
+ve aynı kopyalama koşullarında yapılmalıdır.
+
 Performans öncesi motor referansı `406acea` sürümüdür. Benchmark ve testleri
 ayrı commit'lerde tutulur; üretim motorunun hesaplama, doğrulama ve önbellek
 davranışı bu adımda değiştirilmez.
