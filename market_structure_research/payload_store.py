@@ -1161,13 +1161,13 @@ class ResearchPayloadStore:
                         "Manifest journal timelineEntrySha256 geçersiz."
                     )
             self._apply_manifest_delta(manifest, delta)
-            entries.append(copy.deepcopy(entry))
+            entries.append(entry)
             previous_sha = entry["entrySha256"]
         manifest["lastManifestJournalSequence"] = len(entries)
         manifest["lastManifestJournalEntrySha256"] = previous_sha
         self._manifest = manifest
         self._recompute_manifest_totals()
-        return copy.deepcopy(self._manifest), entries, previous_sha
+        return self._manifest, entries, previous_sha
 
     def checkpoint_manifest(
         self,
@@ -1195,7 +1195,9 @@ class ResearchPayloadStore:
         ):
             raise ValueError("timeline_entry_sha256 lowercase SHA-256 olmalıdır.")
         with self._thread_lock, self._locked():
-            local_index = copy.deepcopy(self._manifest.get("blobIndex") or {})
+            # Replay builds a new inventory. Retain the pending index under the
+            # writer lock so its entries can be merged without cloning it.
+            local_index = self._manifest.get("blobIndex") or {}
             durable, entries, previous_sha = self._replay_manifest_journal_locked()
             blob_delta: dict[str, Any] = {}
             for sha, local in local_index.items():

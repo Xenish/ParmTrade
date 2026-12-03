@@ -221,6 +221,23 @@ class ManifestJournalTest(unittest.TestCase):
         self.assertEqual(first.manifest["dedupHitCount"], 3)
         self.assertEqual(first.materialize_manifest(), reopened.materialize_manifest())
 
+    def test_checkpoint_merge_preserves_public_snapshot_isolation(self):
+        first = ResearchPayloadStore(self.root, create=True)
+        first.put("A", {"value": "initial"})
+        first.checkpoint_manifest()
+        snapshot = first.manifest
+        first.put("B", {"value": "pending"})
+        second = ResearchPayloadStore(self.root, create=False)
+        second.put("C", {"value": "another writer"})
+        second.checkpoint_manifest()
+        first.checkpoint_manifest()
+        self.assertEqual(first.manifest["uniqueBlobCount"], 3)
+        self.assertEqual(snapshot["uniqueBlobCount"], 1)
+        self.assertEqual(len(snapshot["blobIndex"]), 1)
+        snapshot["blobIndex"].clear()
+        self.assertEqual(first.manifest["uniqueBlobCount"], 3)
+        self.assertEqual(first.manifest, ResearchPayloadStore(self.root).manifest)
+
     def test_exactly_one_manifest_checkpoint_can_bind_each_timeline_entry(self):
         timeline = TimelineJournal(self.root, create=True)
         store = ResearchPayloadStore(
