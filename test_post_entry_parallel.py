@@ -187,6 +187,56 @@ class PostEntryParallelParityTest(unittest.TestCase):
                 max(event["activeFetchCount"] for event in events), 8
             )
 
+    def test_referenced_collection_materializes_inventory_once(self):
+        from market_structure_research.payload_store import ResearchPayloadStore, artifact_storage_contract
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ResearchPayloadStore(root, create=True)
+            store.checkpoint_manifest()
+            (root / "run_metadata.json").write_text(json.dumps({
+                "mode": "BATCH_HISTORICAL", "artifactStorage": artifact_storage_contract(),
+            }))
+            original = ResearchPayloadStore._materialize_manifest_locked
+            with patch.object(
+                ResearchPayloadStore, "_materialize_manifest_locked",
+                autospec=True, side_effect=original,
+            ) as materialize:
+                run_fixture(directory, 1, InstrumentedProvider(self.payloads))
+            self.assertEqual(materialize.call_count, 1)
+            reopened = ResearchPayloadStore(root)
+            self.assertEqual(json.loads(reopened.manifest_path.read_text()), reopened.manifest)
+
+    def test_referenced_ack_recovers_before_final_inventory_export(self):
+        from market_structure_research.payload_store import ResearchPayloadStore, artifact_storage_contract
+
+        with TemporaryDirectory() as directory, TemporaryDirectory() as reference:
+            for folder in (directory, reference):
+                root = Path(folder)
+                store = ResearchPayloadStore(root, create=True)
+                store.checkpoint_manifest()
+                (root / "run_metadata.json").write_text(json.dumps({
+                    "mode": "BATCH_HISTORICAL", "artifactStorage": artifact_storage_contract(),
+                }))
+            root = Path(directory)
+            def fail_after_first_group(symbol, analysis_time):
+                if symbol == "ETHUSDT":
+                    return RuntimeError("stop after durable ACK")
+                return None
+            with self.assertRaisesRegex(RuntimeError, "durable ACK"):
+                run_fixture(directory, 1, InstrumentedProvider(self.payloads, failure=fail_after_first_group))
+            reopened = ResearchPayloadStore(root)
+            exported = json.loads(reopened.manifest_path.read_text())
+            self.assertGreater(
+                reopened.manifest["lastManifestJournalSequence"],
+                exported["lastManifestJournalSequence"],
+            )
+            state = PostEntryTrackerStateStore(root / "post_entry_tracker_state.json")
+            run_fixture(directory, 1, InstrumentedProvider(self.payloads), repository=state.load())
+            run_fixture(reference, 1, InstrumentedProvider(self.payloads))
+            for filename in PARITY_FILES:
+                self.assertEqual((root / filename).read_bytes(), (Path(reference) / filename).read_bytes(), filename)
+
     def test_completed_artifact_resume_does_not_refetch(self):
         with TemporaryDirectory() as directory:
             first = InstrumentedProvider(self.payloads)

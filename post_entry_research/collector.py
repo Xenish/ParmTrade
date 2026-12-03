@@ -1547,7 +1547,9 @@ def run_post_entry_collection_pass(
         )
         if storage_contract is not None:
             validate_artifact_storage_contract(storage_contract)
-            payload_store = ResearchPayloadStore(run_dir, create=False)
+            payload_store = ResearchPayloadStore(
+                run_dir, create=False, defer_manifest_materialization=True
+            )
         elif run_metadata.get("mode") == "BATCH_HISTORICAL":
             raise PostEntryCollectionIntegrityError(
                 "BATCH_HISTORICAL Stage-4 collection referanslı artifactStorage "
@@ -1771,6 +1773,7 @@ def run_post_entry_collection_pass(
     )
     if payload_store is not None:
         payload_store.checkpoint_manifest()
+        payload_store.materialize_manifest()
     _atomic_write_json(run_dir / COLLECTION_SUMMARY_FILENAME, summary)
     save_progress()
     assert_no_numbered_conflict_copies(run_dir)
