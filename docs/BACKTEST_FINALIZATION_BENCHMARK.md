@@ -88,3 +88,35 @@ ve aynı kopyalama koşullarında yapılmalıdır.
 Performans öncesi motor referansı `406acea` sürümüdür. Benchmark ve testleri
 ayrı commit'lerde tutulur; üretim motorunun hesaplama, doğrulama ve önbellek
 davranışı bu adımda değiştirilmez.
+
+## Tam arşiv başlangıç ölçümü
+
+Kaynak: `14-18AgustosBacktestValpha`, dataset kimliği
+`SEEN_LONG_ALL_FLAGS_20260814_2100_20260818_2100_V1`. Kaynakta 18.475 fiziksel
+dosya ve 531.460.400 byte bulunur; 18.346 dosya payload blob'udur.
+
+Profil kapalı koşu `4aa5404` benchmark sürümüyle tamamlandı. Bu sürüm ile motor
+referansı `406acea` arasındaki değişiklikler yalnızca ölçüm aracı ve testleridir.
+
+| Aşama | Süre | Üretilen kayıt | Arşivle eşitlik |
+| --- | --- | --- | --- |
+| GENESIS_SR_PROVENANCE | 1.742,570 sn / 29,04 dk | 30.500 | JSONL mantıksal SHA-256 ve özet içeriği eşit |
+| QUALITY_MISSINGNESS_ATTESTATION | 5.905,028 sn / 98,42 dk | 69.945 | JSONL mantıksal SHA-256 ve özet içeriği eşit |
+| Toplam | 7.647,597 sn / 127,46 dk | | |
+
+Süreler üreticilerin kendi bağımsız yeniden okuma/doğrulamasını içerir. Süreç
+tepe RSS belleği 4.325.343.232 byte, yaklaşık 4,33 GB / 4,03 GiB oldu.
+Kaynak arşivin başlangıç/bitiş envanterleri eşleşti. Çalışma kopyasında hedef
+dışındaki girdilerde değişiklik bulunmadı.
+
+Mantıksal JSONL SHA-256 değerleri:
+
+```text
+provenance: 057a3fa6b758266daa6b357e980af7c5676692cfc90031475bd09a1f8a2aff76
+quality:    7da1ccf79e36b356be177764385217287ed80470fb3ca545914ad3111ac43e20
+```
+
+Ayrı örneklemeli profil koşusu `bc8629e` sürümüyle başladı. İki koşunun kaynak
+başlangıç envanteri ve hazırlanmış çalışma girdileri tamamen aynı. Profil
+tamamlandığında maliyet sıralaması ve ilk optimizasyonun uygulama tarifi bu
+rapora eklenecek. Bu başlangıç ölçümü bir hızlanma sonucu değildir.
