@@ -133,12 +133,21 @@ class FinalizationBenchmarkTest(unittest.TestCase):
                 self.assertTrue(report["sourceUnchanged"])
 
     def test_offline_guard_blocks_http_and_raw_sockets(self):
-        with benchmark.offline_guard():
-            with self.assertRaisesRegex(RuntimeError, "network request"):
+        with self.assertRaisesRegex(RuntimeError, "network request"):
+            with benchmark.offline_guard():
                 requests.get("https://example.invalid")
-            with socket.socket() as connection:
-                with self.assertRaisesRegex(RuntimeError, "network request"):
-                    connection.connect(("127.0.0.1", 80))
+        with self.assertRaisesRegex(RuntimeError, "network request"):
+            with benchmark.offline_guard(), socket.socket() as connection:
+                connection.connect(("127.0.0.1", 80))
+
+    def test_caught_network_attempt_still_fails_the_offline_pass(self):
+        with self.assertRaisesRegex(RuntimeError, "caught a blocked network request"):
+            with benchmark.offline_guard() as attempts:
+                try:
+                    requests.get("https://example.invalid")
+                except RuntimeError:
+                    pass
+        self.assertEqual(attempts["count"], 1)
 
     def test_network_failure_is_recorded_and_original_is_preserved(self):
         stage, _, rows, summary = self.stages[0]

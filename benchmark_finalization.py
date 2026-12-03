@@ -102,14 +102,21 @@ def prepare_copy(source, work):
 @contextmanager
 def offline_guard():
     """Refuse HTTP and raw socket connections, including from worker threads."""
+    attempts = {"count": 0}
+
     def deny(*args, **kwargs):
+        attempts["count"] += 1
         raise RuntimeError("Offline finalization attempted a network request")
     with patch.object(requests.sessions.Session, "request", deny), patch.object(
         urllib.request, "urlopen", deny,
     ), patch.object(socket, "create_connection", deny), patch.object(
         socket.socket, "connect", deny,
     ), patch.object(socket.socket, "connect_ex", deny):
-        yield
+        try:
+            yield attempts
+        finally:
+            if attempts["count"] and sys.exception() is None:
+                raise RuntimeError("Offline finalization caught a blocked network request")
 
 
 @contextmanager
@@ -300,6 +307,7 @@ def run_benchmark(source_run, output_dir, *, profile=False, profile_method="samp
     _write_json(output / "benchmark.json", report)
     before = None
     failure = None
+    network_attempts = None
     try:
         _event("inventoryStarted", sourceRun=str(source))
         before = inventory(source)
@@ -317,7 +325,7 @@ def run_benchmark(source_run, output_dir, *, profile=False, profile_method="samp
         # These inputs must remain byte-identical even inside the working copy.
         work_before = inventory(work)
         _write_json(output / "work_inventory_before.json", work_before)
-        with offline_guard():
+        with offline_guard() as network_attempts:
             for stage, callback, rows, summary in STAGES:
                 item = {"stage": stage, "status": "RUNNING"}
                 report["stages"].append(item)
@@ -375,6 +383,8 @@ def run_benchmark(source_run, output_dir, *, profile=False, profile_method="samp
         report["status"] = "INTERRUPTED" if isinstance(error, KeyboardInterrupt) else "FAILED"
         report["error"] = {"type": type(error).__name__, "message": str(error), "traceback": traceback.format_exc()}
     finally:
+        if network_attempts is not None:
+            report["networkRequestAttempts"] = network_attempts["count"]
         if before is not None:
             after = inventory(source)
             _write_json(output / "source_inventory_after.json", after)
