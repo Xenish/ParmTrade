@@ -118,15 +118,21 @@ class FinalizationBenchmarkTest(unittest.TestCase):
                 self.assertIs(getattr(module, loader.__name__), loader)
 
     def test_cache_insert_counter_preserves_the_real_cache_operation(self):
-        store = benchmark.ResearchPayloadStore.__new__(benchmark.ResearchPayloadStore)
-        store.cache_bytes, store._cache_size, store._cache = 100, 0, OrderedDict()
+        def new_store():
+            store = benchmark.ResearchPayloadStore.__new__(benchmark.ResearchPayloadStore)
+            store.cache_bytes, store._cache_size, store._cache = 100, 0, OrderedDict()
+            return store
+
+        reference, store = new_store(), new_store()
         value = {"values": [1, 2, 3]}
+        reference._cache_insert("test-hash", 20, 10, value)
         with benchmark.diagnostic_counters() as counts:
             store._cache_insert("test-hash", 20, 10, value)
         self.assertEqual(counts["payloadCacheInsertCalls"], 1)
         self.assertGreater(counts["payloadCacheInsertInclusiveSeconds"], 0)
-        self.assertEqual(store._cache["test-hash"][2], value)
-        self.assertIsNot(store._cache["test-hash"][2], value)
+        self.assertEqual(store._cache, reference._cache)
+        self.assertEqual(store._cache_size, reference._cache_size)
+        self.assertEqual(store._cache["test-hash"][2] is value, reference._cache["test-hash"][2] is value)
 
     def test_row_or_summary_mismatch_fails_and_records_source_parity(self):
         for field in ("rows", "summary"):
