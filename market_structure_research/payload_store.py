@@ -1037,6 +1037,40 @@ class ResearchPayloadStore:
     def _manifest_entry_hash(value: Mapping[str, Any]) -> str:
         return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
 
+    @staticmethod
+    def _apply_manifest_delta(manifest: dict[str, Any], delta: Mapping[str, Any]) -> None:
+        blob_delta = delta["blobIndex"]
+        if not isinstance(blob_delta, Mapping):
+            raise PayloadStoreCorruptionError("Manifest journal blobIndex delta bozuk.")
+        for sha, item in blob_delta.items():
+            if not isinstance(item, Mapping):
+                raise PayloadStoreCorruptionError("Manifest journal blob item bozuk.")
+            existing = manifest["blobIndex"].get(sha)
+            normalized = {
+                "payloadKinds": sorted(set(item.get("payloadKinds") or ())),
+                "rawBytes": int(item["rawBytes"]),
+                "compressedBytes": int(item["compressedBytes"]),
+            }
+            if existing is None:
+                manifest["blobIndex"][sha] = normalized
+            else:
+                for size_field in ("rawBytes", "compressedBytes"):
+                    if int(existing[size_field]) != normalized[size_field]:
+                        raise PayloadStoreCorruptionError(
+                            f"Manifest journal {size_field} uyuşmuyor: {sha}"
+                        )
+                existing["payloadKinds"] = sorted({
+                    *(existing.get("payloadKinds") or ()),
+                    *normalized["payloadKinds"],
+                })
+        for counter in ("dedupHitCount", "dedupRawBytesSaved"):
+            increment = delta[counter]
+            if isinstance(increment, bool) or not isinstance(increment, int) or increment < 0:
+                raise PayloadStoreCorruptionError(
+                    f"Manifest journal {counter} delta geçersiz."
+                )
+            manifest[counter] += increment
+
     def _replay_manifest_journal_locked(
         self,
     ) -> tuple[dict[str, Any], list[dict[str, Any]], str | None]:
@@ -1126,37 +1160,7 @@ class ResearchPayloadStore:
                     raise PayloadStoreCorruptionError(
                         "Manifest journal timelineEntrySha256 geçersiz."
                     )
-            blob_delta = delta["blobIndex"]
-            if not isinstance(blob_delta, Mapping):
-                raise PayloadStoreCorruptionError("Manifest journal blobIndex delta bozuk.")
-            for sha, item in blob_delta.items():
-                if not isinstance(item, Mapping):
-                    raise PayloadStoreCorruptionError("Manifest journal blob item bozuk.")
-                existing = manifest["blobIndex"].get(sha)
-                normalized = {
-                    "payloadKinds": sorted(set(item.get("payloadKinds") or ())),
-                    "rawBytes": int(item["rawBytes"]),
-                    "compressedBytes": int(item["compressedBytes"]),
-                }
-                if existing is None:
-                    manifest["blobIndex"][sha] = normalized
-                else:
-                    for size_field in ("rawBytes", "compressedBytes"):
-                        if int(existing[size_field]) != normalized[size_field]:
-                            raise PayloadStoreCorruptionError(
-                                f"Manifest journal {size_field} uyuşmuyor: {sha}"
-                            )
-                    existing["payloadKinds"] = sorted({
-                        *(existing.get("payloadKinds") or ()),
-                        *normalized["payloadKinds"],
-                    })
-            for counter in ("dedupHitCount", "dedupRawBytesSaved"):
-                increment = delta[counter]
-                if isinstance(increment, bool) or not isinstance(increment, int) or increment < 0:
-                    raise PayloadStoreCorruptionError(
-                        f"Manifest journal {counter} delta geçersiz."
-                    )
-                manifest[counter] += increment
+            self._apply_manifest_delta(manifest, delta)
             entries.append(copy.deepcopy(entry))
             previous_sha = entry["entrySha256"]
         manifest["lastManifestJournalSequence"] = len(entries)
@@ -1231,7 +1235,13 @@ class ResearchPayloadStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             self._fsync_directory(self.root)
-            self._manifest, _, _ = self._replay_manifest_journal_locked()
+            # The existing journal was verified under the same writer lock.
+            # Apply our durable append using the replay projection directly.
+            self._apply_manifest_delta(durable, delta)
+            durable["lastManifestJournalSequence"] = entry["sequence"]
+            durable["lastManifestJournalEntrySha256"] = entry["entrySha256"]
+            self._manifest = durable
+            self._recompute_manifest_totals()
             self._pending_dedup_hits = 0
             self._pending_dedup_raw_bytes_saved = 0
             if materialize:

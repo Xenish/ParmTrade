@@ -194,6 +194,33 @@ class ManifestJournalTest(unittest.TestCase):
         self.assertEqual(final["uniqueBlobCount"], 3)
         self.assertTrue(reopened.manifest_path.exists())
 
+    def test_checkpoint_projects_durable_append_with_one_full_replay(self):
+        first = ResearchPayloadStore(
+            self.root, create=True, defer_manifest_materialization=True
+        )
+        payload = {"value": "shared"}
+        first.put("A", payload)
+        first.checkpoint_manifest(materialize=False)
+        second = ResearchPayloadStore(self.root, create=False)
+        second.put("B", payload)
+        second.put("C", {"value": "other writer"})
+        second.checkpoint_manifest(materialize=False)
+        first.put("D", payload)
+        first.put("D", payload)
+        with patch.object(
+            first, "_replay_manifest_journal_locked",
+            wraps=first._replay_manifest_journal_locked,
+        ) as replay:
+            first.checkpoint_manifest(materialize=False)
+        self.assertEqual(replay.call_count, 1)
+        reopened = ResearchPayloadStore(self.root, create=False)
+        self.assertEqual(first.manifest, reopened.manifest)
+        self.assertEqual(first.manifest["uniqueBlobCount"], 2)
+        self.assertEqual(first.manifest["dedupHitCount"], 3)
+        first.checkpoint_manifest(materialize=False)
+        self.assertEqual(first.manifest["dedupHitCount"], 3)
+        self.assertEqual(first.materialize_manifest(), reopened.materialize_manifest())
+
     def test_exactly_one_manifest_checkpoint_can_bind_each_timeline_entry(self):
         timeline = TimelineJournal(self.root, create=True)
         store = ResearchPayloadStore(
