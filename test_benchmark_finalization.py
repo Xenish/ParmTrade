@@ -1,4 +1,5 @@
 from contextlib import redirect_stdout
+from collections import OrderedDict
 from io import StringIO
 import json
 from pathlib import Path
@@ -115,6 +116,17 @@ class FinalizationBenchmarkTest(unittest.TestCase):
             self.assertGreater(counts["loaderInclusiveSecondsByFunction"][key], 0)
             for module in modules:
                 self.assertIs(getattr(module, loader.__name__), loader)
+
+    def test_cache_insert_counter_preserves_the_real_cache_operation(self):
+        store = benchmark.ResearchPayloadStore.__new__(benchmark.ResearchPayloadStore)
+        store.cache_bytes, store._cache_size, store._cache = 100, 0, OrderedDict()
+        value = {"values": [1, 2, 3]}
+        with benchmark.diagnostic_counters() as counts:
+            store._cache_insert("test-hash", 20, 10, value)
+        self.assertEqual(counts["payloadCacheInsertCalls"], 1)
+        self.assertGreater(counts["payloadCacheInsertInclusiveSeconds"], 0)
+        self.assertEqual(store._cache["test-hash"][2], value)
+        self.assertIsNot(store._cache["test-hash"][2], value)
 
     def test_row_or_summary_mismatch_fails_and_records_source_parity(self):
         for field in ("rows", "summary"):

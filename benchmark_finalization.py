@@ -128,6 +128,7 @@ def diagnostic_counters():
     counts["loaderInclusiveSecondsByFunction"] = loader_seconds
     read_bytes = Path.read_bytes
     decode = ResearchPayloadStore._decode_ref
+    cache_insert = ResearchPayloadStore._cache_insert
 
     def counted_read(path):
         data = read_bytes(path)
@@ -140,11 +141,23 @@ def diagnostic_counters():
         counts["payloadRequestedRawBytes"] += int(ref.get("rawBytes") or 0)
         if use_cache and ref.get("sha256") in store._cache:
             counts["payloadCacheHitCalls"] += 1
+        elif use_cache:
+            counts["payloadCacheMissCalls"] += 1
+        else:
+            counts["payloadIntegrityDecodeCalls"] += 1
         started = time.perf_counter()
         try:
             return decode(store, ref, use_cache=use_cache)
         finally:
             counts["payloadDecodeInclusiveSeconds"] += time.perf_counter() - started
+
+    def counted_insert(store, sha, raw_size, compressed_size, value):
+        counts["payloadCacheInsertCalls"] += 1
+        started = time.perf_counter()
+        try:
+            return cache_insert(store, sha, raw_size, compressed_size, value)
+        finally:
+            counts["payloadCacheInsertInclusiveSeconds"] += time.perf_counter() - started
 
     def observe_json(function, prefix):
         @functools.wraps(function)
@@ -174,6 +187,8 @@ def diagnostic_counters():
 
     with ExitStack() as stack, patch.object(Path, "read_bytes", counted_read), patch.object(
         ResearchPayloadStore, "_decode_ref", counted_decode,
+    ), patch.object(
+        ResearchPayloadStore, "_cache_insert", counted_insert,
     ), patch.object(json, "dumps", observe_json(json.dumps, "jsonDumps")), patch.object(
         json, "loads", observe_json(json.loads, "jsonLoads"),
     ):
