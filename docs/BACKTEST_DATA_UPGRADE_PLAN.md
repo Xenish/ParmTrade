@@ -8,8 +8,15 @@ Kullanıcının 3 Aralık 2026 tarihli gereksinimleri ve uygulama durumları aş
 Uzun tarih blokları kullanıcı isteğiyle kapsamdan çıkarıldı. Önceki arşivler
 üzerinden ek çıktı üretimi desteklenir.
 
+**İlk öncelik P00: mevcut veri ve sonuç eşitliğini koruyarak toplam backtest
+süresini azaltmak.** Aşağıdaki veri kapsamı işleri planda kalır. Sonraki
+uygulama adımları önce veri çekme, checkpoint, hesaplama ve finalization
+maliyetlerine odaklanır. Ölçümler ve geri dönüş commit'leri
+[P00 performans raporunda](BACKTEST_PERFORMANCE_P00.md) kayıtlıdır.
+
 | Öncelik | Gereksinim | Mevcut durum | Yapılacak iş ve kabul ölçütü |
 | --- | --- | --- | --- |
+| P00 | Toplam backtest süresi | Günlük 15m/1h ham mum paylaşımı, daha az envanter kopyası, tek final manifest ihracı ve daha ucuz kota özetleri uygulandı. | Aynı kapsamda sinyal/feature/ham veri eşitliğini doğrulamak; kısa gerçek iş yüklerinde süre ve istek sayısını ölçmek. Tam backtest süresi ayrıca ölçülecek. |
 | P0 | Kesintisiz T−120 → T0 geçmişi | Universal 5m 65 dakikalık geçmiş indiriyor. Kalıcı Universal çıktısı T0'dan başlıyor. Market panelinde 15 dakikalık geçmiş var. | Her lifecycle için T−120 ve T0 dahil 25 kapanış sınırında 5 dakikalık barları saklamak. T−120'de kapanan bar için indirmeyi T−125'ten başlatmak. Gösterge ısınma verisini ayrıca kapsamak. Eksik barları açıkça işaretlemek ve kesintisiz kapsam oranını raporlamak. |
 | P0 | 1m veya daha hassas First-TP/SL sırası | 1m, dört saat ve simetrik yüzde 1/2/3 çiftleri için kaynak, etiket ve özet eklendi. | Yeni batch için `--first-touch-1m`, eski arşiv için ayrı çıktı komutu kullanılabilir. Aynı dakikada çift temas belirsiz kalır. Temas öncesi veri boşluğu kesin sıralama üretmez. Canlı Binance API üzerinden bir lifecycle için 240 mum ve üç etiket doğrulandı. |
 | P0 | Lifecycle benzersiz kimliği | Lifecycle ve path kimlikleri var. Yeni 1m çıktılarında ekonomik olay kimliği ve kaynak içeriğine bağlı kayıt kimliği eklendi. Eski ailelerde bloklar arası ortak bağlama işi sürüyor. | Kaynak borsa, sözleşme, sembol, yön ve başlangıç zamanını içeren ekonomik olay kimliği ile dataset/run gözlem kimliğini saklamak. Bloklar arasında tekrarları bu kimliklerle tespit etmek. Eski kimlikleri ilişki alanı olarak korumak. |
@@ -22,12 +29,13 @@ Kullanıcının iletisindeki açıklaması boş P1 satırları için ek gereksin
 
 Uygulama sırası aşağıdaki bağımlılıkları izler.
 
-1. Checkpoint ve dosya envanteri maliyetlerini ayrı commit'lerde azaltmak.
-2. Lifecycle kimliği, zaman sözleşmesi ve ham kaynak referanslarını eklemek.
-3. T−120 ön geçmişini ve mevcut aralıklarda tekrar kullanılabilir ham veri deposunu eklemek.
-4. Seçilen senaryoların 1m First-TP/SL etiketlerini eklemek.
-5. Frozen çıktıları ve scanner dışı panel bağlantısını tamamlamak.
-6. Mevcut arşivden seçilecek kısa örnekte kapsam ve süreyi ölçmek.
+1. P00: checkpoint, envanter ve kota özeti maliyetlerini ayrı commit'lerde azaltmak.
+2. P00: mevcut 15m/1h ham mum pencerelerini paylaşarak HTTP tekrarlarını azaltmak.
+3. P00: sonuç eşitliği, kesintiden devam, istek sayısı ve süreyi karşılaştırmak.
+4. P00: kalan toplam süre için kalite/provenance finalization ve hesaplama maliyetlerini profillemek.
+5. Lifecycle kimliği, zaman sözleşmesi ve ham kaynak referanslarını tamamlamak.
+6. T−120 ön geçmişini eklemek; uygulanmış 1m First-TP/SL kapsamını korumak.
+7. Frozen çıktıları ve scanner dışı panel bağlantısını tamamlamak.
 
 Performans değişikliklerinin kabulünde aynı ham girdiler için eski/yeni sinyal,
 sütun değerleri, kalite, eksik veri ve etiket eşitliği ölçülecek. Yeni araştırma
@@ -55,9 +63,10 @@ dört test sıkıştırılmamış JSONL yollarını doğrudan okumaya çalışı
 Bu dört test için test kodu, artifact resolver ile güncellenmeyi bekliyor.
 Geniş karşılaştırma ağ erişimi engellenmiş test ortamında yapıldı.
 
-Uygulama için beklenen kullanıcı bilgisi Tail model ve referans paketinin
-konumudur. Kullanıcı First-TP/SL etiketlerini simetrik yüzde 1, yüzde 2 ve yüzde 3
-bariyerleri ve dört saatlik ufuk olarak belirledi.
+Frozen Tail aşamasında model ve referans paketinin konumu gerekecek. P00
+çalışmaları bu girdiye bağlı değildir. Kullanıcı First-TP/SL etiketlerini
+simetrik yüzde 1, yüzde 2 ve yüzde 3 bariyerleri ve dört saatlik ufuk olarak
+belirledi.
 
 
 1m First-TP/SL modülü `post_entry_research/first_touch_1m.py` içindedir. Yeni

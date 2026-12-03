@@ -1,0 +1,83 @@
+# P00: Toplam backtest süresini azaltma
+
+3 Aralık 2026. İlk hedef mevcut kapsamla toplam süreyi azaltmaktır. Veri kapsamı
+gereksinimleri [çalışma planında](BACKTEST_DATA_UPGRADE_PLAN.md) korunur.
+
+## Uygulanan değişiklikler
+
+| Commit | Değişiklik | Korunan sözleşme |
+| --- | --- | --- |
+| `9ae91e9` | Payload günlüğündeki gereksiz derin kopyaları kaldırma | Günlük doğrulama, yazıcı kilidi ve dışarı verilen snapshot'ların bağımsızlığı |
+| `126a089` | Kota özetinde aynı grubu tekrar hesaplamama, kullanım pencerelerinde gereken alanları hesaplama | Tam pencere çıktıları, stage/endpoint sayıları, retry ve canlı kota zaman aşımı |
+| `b7185fd` | Stage 4 materialize envanterini toplama sonunda bir kez yazma | Her grup için kalıcı günlük checkpoint'i, yazım sonrası ACK ve kesintiden devam |
+| `e752385` | Batch taramalarında sembol/zaman dilimi başına UTC günlük 15m/1h ham mum paylaşımı | API'nin ham limit penceresi ve kapanış filtresi, aynı ham değerler ve cutoff |
+
+Günlük mum önbelleği batch içinde otomatik kullanılır. Her sembol/zaman dilimi
+için bir gün ve ısınma aralığı bellekte tutulur. Desteklenmeyen sorgu, boşluk,
+eksik listeleme geçmişi veya başarısız toplu indirmede mevcut doğrudan sorguya
+dönülür. Kota acil durdurma ve kullanıcı kesmesi iletilir. Batch tamamlandığında
+veya hata verdiğinde önceki önbellek bağlamı geri yüklenir. Resume yeni bir
+bellek önbelleği kurar.
+
+15m ve 1h kaynakları kendi zaman dilimlerinden indirilir. Mevcut endpoint
+davranışında tam kapanış sınırındaki yeni oluşan mum ham `limit` içinde yer
+tutar; sonra `closeTime < cutoff` filtresi uygulanır. Örneğin 30 ham 15m mum
+29 kapalı mum verir. Önbellek aynı pencereyi seçer. Gelecek gün içi mumlar
+depolama penceresinde bulunsa da önceki cutoff'un feature girdisine verilmez.
+
+## Ölçümler
+
+| İş yükü | Önce | Sonra | Doğrulama |
+| --- | --- | --- | --- |
+| Kayıtlı Stage 4 depolama/ACK akışı, 12 lifecycle ve 204 gözlem | 109,779 sn | 69,061 sn | Sekiz çıktı dosyasının SHA-256 değerleri eşit; %37,1 süre azalması |
+| Gerçek Binance geçmişinden 12 adet 15m/1h pencere sorgusu | 12 HTTP, 3,8569 sn | 4 HTTP, 1,1962 sn | Ham mum listeleri birebir eşit |
+| Normal scanner girişinden 13 zaman noktası, gerçek mumlar | 10 mum isteği | 2 mum isteği | Süre alanları hariç tüm tarama çıktıları eşit; bir eşleşen sinyal içeriyor |
+| Sentetik iki gün boyunca her 15 dakikalık sınırda iki zaman dilimi | 384 ayrı pencere | 4 aralık indirmesi | Her pencere doğrudan sorgunun ham limit/kapanış filtresiyle eşit |
+
+Stage 4 karşılaştırmasının başlangıcı `f7ef0ed` sürümüdür. Aynı yaklaşık
+280 MB'lık arşiv deposunun ayrı kopyaları, aynı 17.949 blob envanteri ve aynı
+kayıtlı gözlemler kullanıldı. Zamanlayıcı, durable yazım, ACK, tracker,
+checkpoint ve kota özeti yolları çalıştırıldı. Ağ ve feature hesaplamaları
+kayıtlı girdilerle sağlandı; kaynak kopyalama süreye dahil edilmedi. Profil aracı
+kapalı tek eski/yeni ölçüm çifti raporlandı.
+
+Eşleşen sekiz çıktı: feature JSONL, ham market-structure JSONL, tracker,
+collection summary, collection progress, kota özeti, manifest ve manifest
+günlüğü. Kaynak arşivin kontrol edilen metadata, tracker, manifest ve günlük
+hash'leri de eşleşti.
+
+Gerçek API sorgu denemesi BTCUSDT için 15 Ağustos 2026 UTC gününde ve ertesi
+gün sınırında altı cutoff kullandı. İki yöntem aynı kapanmış mum sayılarını
+verdi. Ağ süreleri tek denemedir ve bağlantı koşullarından etkilenir.
+
+Normal scanner karşılaştırması 1000RATSUSDT için sinyal çevresindeki 13 noktada
+çalıştırıldı. Mevcut saatlik ticker önbelleği her iki tarafta da kullanıldı.
+Funding, OI, spot evreni ve market-structure çıktıları kontrollü tutuldu.
+Bu karşılaştırma mum indirme değişikliğinin scanner çıktısına etkisini sınar.
+
+Bu ölçümler tüm backtest süresindeki kazanım değildir. Arşivdeki yaklaşık
+20 saatlik çalışmanın ağ, tam feature hesaplaması ve finalization maliyetlerini
+içeren yeni bir uçtan uca süre henüz ölçülmedi. Sıradaki P00 işi aynı kapsamlı
+çalışmanın süre dağılımı ve kalite/provenance finalization maliyetidir.
+
+Yerel ölçüm ayrıntıları `integration_backups/performance-p00/` altında tutulur
+ve ham arşivlerle birlikte Git dışında bırakılır.
+
+## Kontroller ve geri dönüş
+
+269 hedefli test geçti. Kapsam: kota, depolama, paralel toplama, Stage 4,
+kesintiden devam, 1m First-TP/SL, market-structure entegrasyonu ve yeni mum
+önbelleği. Testlerde gerçek ağ erişimi engellendi.
+
+Ana test grubunda 321 test çalıştı; 317 geçti. Başlangıç sürümünde de bulunan
+aynı dört test, sıkıştırılmamış JSONL yolunu doğrudan okumaya çalışırken hata
+verdi. Yeni hata veya assertion başarısızlığı gözlenmedi. Eski/yeni logları
+`integration_backups/performance-stage1-checks/` altındadır.
+
+Çalışma dalı `codex/performance-2026-12-03`. Başlangıç yedeği
+`backup/pre-performance-2026-12-03` (`ced2e40`), bu P00 paketinin öncesindeki
+1m özellikli sürüm `backup/pre-p00-2026-12-03` (`f7ef0ed`) etiketindedir.
+Değişiklikler GitHub'da ayrı commit'ler olarak saklanır. İstenilen performans
+adımı kendi commit'i üzerinden `git revert <commit>` ile geri alınabilir.
+Tam paketi geri almak için performans commit'leri en yeniden eskiye
+`e752385`, `b7185fd`, `126a089`, `9ae91e9` sırasıyla revert edilir.
