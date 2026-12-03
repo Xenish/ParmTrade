@@ -20,6 +20,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import requests
 from requests.adapters import HTTPAdapter
 
+from historical_market_data import DailyHistoricalCandleCache
+
 from artifact_catalog import (
     artifact_catalog_contract, artifact_exists, logical_artifact_sha256, open_artifact_text,
     recover_incomplete_artifact_seals, resolve_artifact_path,
@@ -1008,6 +1010,7 @@ ACTIVE_PARALLEL_PROFILE_NAME = "P0"
 DISCOVERED_FUTURES_WEIGHT_LIMIT_1M = None
 ACTIVE_SNAPSHOT_OUTCOME_RECORDS = None
 ACTIVE_EVALUATION_CANDLE_CACHE = None
+ACTIVE_HISTORICAL_CANDLE_CACHE = None
 
 
 class RequestMetrics:
@@ -4164,6 +4167,12 @@ def get_all_funding_rates():
 
 
 def get_futures_klines(symbol, interval, limit, cutoff_time_ms, historical=False):
+    if historical and ACTIVE_HISTORICAL_CANDLE_CACHE is not None:
+        cached = ACTIVE_HISTORICAL_CANDLE_CACHE.get(
+            symbol, interval, limit, cutoff_time_ms
+        )
+        if cached is not None:
+            return cached
     params = {
         "symbol": symbol, "interval": interval, "limit": limit,
     }
@@ -4174,7 +4183,8 @@ def get_futures_klines(symbol, interval, limit, cutoff_time_ms, historical=False
 
 
 def get_market_structure_candle_range(
-    symbol, interval, start_time_ms, end_time_ms,
+    symbol, interval, start_time_ms, end_time_ms, *,
+    page_limit=MARKET_STRUCTURE_BACKTEST_PAGE_LIMIT,
 ):
     """Fetch one exact closed-candle range with deterministic pagination."""
     interval_ms_by_name = {
@@ -4184,6 +4194,8 @@ def get_market_structure_candle_range(
     }
     if interval not in interval_ms_by_name:
         raise ValueError("MarketStructure range timeframe geçersiz.")
+    if type(page_limit) is not int or not 1 <= page_limit <= 1500:
+        raise ValueError("MarketStructure range page limit geçersiz.")
     start_time_ms, end_time_ms = int(start_time_ms), int(end_time_ms)
     if start_time_ms < 0 or end_time_ms <= start_time_ms:
         raise ValueError("MarketStructure range aralığı geçersiz.")
@@ -4196,7 +4208,7 @@ def get_market_structure_candle_range(
             "interval": interval,
             "startTime": cursor,
             "endTime": end_time_ms - 1,
-            "limit": MARKET_STRUCTURE_BACKTEST_PAGE_LIMIT,
+            "limit": page_limit,
         })
         if not isinstance(batch, list):
             raise TypeError("MarketStructure range kline yanıtı list olmalıdır.")
@@ -4210,9 +4222,17 @@ def get_market_structure_candle_range(
         if next_cursor <= cursor:
             raise RuntimeError("MarketStructure range pagination ilerlemedi.")
         cursor = next_cursor
-        if len(batch) < MARKET_STRUCTURE_BACKTEST_PAGE_LIMIT:
+        if len(batch) < page_limit:
             break
     return [by_open_time[key] for key in sorted(by_open_time)]
+
+
+def _load_historical_base_candles(symbol, interval, start_time_ms, end_time_ms):
+    interval_ms = {"15m": 900_000, "1h": 3_600_000}[interval]
+    page_limit = min(499, max(1, (end_time_ms - start_time_ms) // interval_ms))
+    return get_market_structure_candle_range(
+        symbol, interval, start_time_ms, end_time_ms, page_limit=page_limit,
+    )
 
 
 def _market_structure_acquisition_record(
@@ -11025,7 +11045,7 @@ def run_batch_historical(
         enable_first_touch_1m=None):
     global ACTIVE_REQUEST_METRICS, ACTIVE_RATE_LIMIT_TELEMETRY
     global ACTIVE_ENDPOINT_LIMITERS, ACTIVE_PARALLEL_PROFILE_NAME
-    global DISCOVERED_FUTURES_WEIGHT_LIMIT_1M
+    global DISCOVERED_FUTURES_WEIGHT_LIMIT_1M, ACTIVE_HISTORICAL_CANDLE_CACHE
 
     if enable_first_touch_1m is not None and type(enable_first_touch_1m) is not bool:
         raise TypeError("enable_first_touch_1m bool veya None olmalıdır.")
@@ -11035,6 +11055,7 @@ def run_batch_historical(
     ):
         raise ValueError("1m First-TP/SL tam post-entry backtest gerektirir.")
 
+    previous_historical_candle_cache = ACTIVE_HISTORICAL_CANDLE_CACHE
     quota_mode_explicit = quota_mode is not None
     telemetry_mode_explicit = telemetry_mode is not None
     benchmark_scope_explicit = benchmark_scope is not None
@@ -11405,6 +11426,11 @@ def run_batch_historical(
                 spot_catalog = get_spot_symbols(); spot_catalog_available = True
             except RuntimeError:
                 spot_catalog = set(); spot_catalog_available = False
+        ACTIVE_HISTORICAL_CANDLE_CACHE = DailyHistoricalCandleCache(
+            int(batch_context.effective_times_utc[-1].timestamp() * 1000),
+            _load_historical_base_candles,
+            passthrough_exceptions=(QuotaEmergencyError,),
+        )
         market_structure_history_cache = {}
         historical_ticker_cache = {}
         (
@@ -13006,6 +13032,7 @@ def run_batch_historical(
         if ACTIVE_ENDPOINT_LIMITERS is limiter_registry:
             ACTIVE_ENDPOINT_LIMITERS = None
         ACTIVE_PARALLEL_PROFILE_NAME = "P0"
+        ACTIVE_HISTORICAL_CANDLE_CACHE = previous_historical_candle_cache
         release_batch_lock(lock_path)
         if run_dir is None and not runs_root_existed:
             try:
