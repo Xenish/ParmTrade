@@ -32,7 +32,7 @@ Uygulama sırası aşağıdaki bağımlılıkları izler.
 1. P00: checkpoint, envanter ve kota özeti maliyetlerini ayrı commit'lerde azaltmak.
 2. P00: mevcut 15m/1h ham mum pencerelerini paylaşarak HTTP tekrarlarını azaltmak.
 3. P00: sonuç eşitliği, kesintiden devam, istek sayısı ve süreyi karşılaştırmak.
-4. P00: kalan toplam süre için kalite/provenance finalization ve hesaplama maliyetlerini profillemek.
+4. P00: tamamlanan finalization profilindeki alan adı normalizasyon/tokenizasyon adayını uygulayıp aynı arşivde toplam süre ve çıktı eşitliğini karşılaştırmak.
 5. Lifecycle kimliği, zaman sözleşmesi ve ham kaynak referanslarını tamamlamak.
 6. T−120 ön geçmişini eklemek; uygulanmış 1m First-TP/SL kapsamını korumak.
 7. Frozen çıktıları ve scanner dışı panel bağlantısını tamamlamak.
@@ -42,6 +42,16 @@ sütun değerleri, kalite, eksik veri ve etiket eşitliği ölçülecek. Yeni ar
 çıktıları kendi sürüm ve kaynak bağlarını taşıyacak. Süreler aynı veri kapsamı ve
 aynı soğuk/sıcak önbellek koşullarında karşılaştırılacak. Her adım için kesintiden
 devam ve tekrar çalıştırma davranışı kontrol edilecek.
+
+4 Aralık 2026 ölçüm adımında mevcut arşivin tamamı iki ayrı kopyada işlendi.
+Profil kapalı provenance ve kalite toplamı 127,46 dakika oldu; iki JSONL çıktısı,
+iki özet ve bütün kaynak dosyaları için eşitlik doğrulandı. Ayrı profil 26 adet
+Stage-4 kaynak yükleme/doğrulama çağrısı ve tekrarlanan alan adı işlemlerini
+gösterdi. İlk aday, saf normalizasyon/tokenizasyon helper'larına sınırlı önbellek
+eklemektir. İzole anahtar mikrodenemesinde aynı sonuçlarla 3,53 kat hız görüldü;
+toplam backtest kazanımı henüz ölçülmedi. [Tam ölçüm ve uygulama tarifi](BACKTEST_FINALIZATION_BENCHMARK.md)
+96 test ve 24 alt testle kontrol edildi. Veri kapsamı işleri yukarıdaki planda
+kalır; ilk uygulama önceliği P00'dır.
 
 İlk performans değişikliği `ResearchPayloadStore.checkpoint_manifest` içinde
 aynı yazıcı kilidi altında yapılan ikinci tam günlük okumasını kaldırır. Mevcut

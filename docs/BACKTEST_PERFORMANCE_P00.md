@@ -57,8 +57,16 @@ Bu karşılaştırma mum indirme değişikliğinin scanner çıktısına etkisin
 
 Bu ölçümler tüm backtest süresindeki kazanım değildir. Arşivdeki yaklaşık
 20 saatlik çalışmanın ağ, tam feature hesaplaması ve finalization maliyetlerini
-içeren yeni bir uçtan uca süre henüz ölçülmedi. Sıradaki P00 işi aynı kapsamlı
-çalışmanın süre dağılımı ve kalite/provenance finalization maliyetidir.
+içeren yeni bir uçtan uca süre henüz ölçülmedi.
+
+Sonraki finalization ölçüm adımı tamamlandı: mevcut arşivde provenance ve kalite
+üreticileri profil kapalı toplam 127,46 dakika sürdü. Ayrı profil, aynı Stage-4
+girdilerinin tekrar doğrulanması ile alan adı işlemlerinin maliyetini gösterdi.
+İlk aday normalizasyon/tokenizasyon helper'larının sınırlı önbelleğidir; bu
+fonksiyonların mikrodenemesinde aynı sonuçlarla 3,53 kat hız görüldü. Her iki
+tam koşuda çıktılar eşleşti ve bütün kaynak dosyaları aynı kaldı.
+[Tam rapor ve ilk optimizasyonun uygulama tarifi](BACKTEST_FINALIZATION_BENCHMARK.md)
+ayrı belgede kayıtlıdır. Bu yeni ölçüm adımında motor davranışı değiştirilmedi.
 
 Yerel ölçüm ayrıntıları `integration_backups/performance-p00/` altında tutulur
 ve ham arşivlerle birlikte Git dışında bırakılır.
