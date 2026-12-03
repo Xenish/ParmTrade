@@ -178,6 +178,10 @@ from pareto_selection import (
 )
 from movement_viability import run_movement_viability
 from mfe_path import build_mfe_path_analysis, write_mfe_path_artifacts
+from live_operation import (
+    build_live_operation_context,
+    current_rvol as live_operation_current_rvol,
+)
 from feature_snapshot import (
     FEATURE_SNAPSHOT_CORE_VERSION,
     build_15m_base_feature_context, build_breakout_rvol_feature_context,
@@ -415,6 +419,7 @@ MINIMUM_HOURLY_CANDLES = 51
 HISTORICAL_HOURLY_FETCH_LIMIT = 70
 HISTORICAL_VOLUME_WINDOW_HOURS = 24
 OI_SAMPLE_COUNT = 5
+LIVE_OPERATION_OI_SAMPLE_COUNT = 7
 OI_WINDOW_MINIMUM_MINUTES = 55
 OI_WINDOW_MAXIMUM_MINUTES = 65
 SPOT_RVOL_LOOKBACK_CANDLES = 20
@@ -5168,7 +5173,8 @@ def get_funding_rate_history_range(symbol, start_time_ms, end_time_ms):
 
 def get_open_interest_history(symbol, end_time):
     return get_json(FUTURES_BASE_URL, "/futures/data/openInterestHist", {
-        "symbol": symbol, "period": "15m", "limit": OI_SAMPLE_COUNT, "endTime": end_time,
+        "symbol": symbol, "period": "15m", "limit": LIVE_OPERATION_OI_SAMPLE_COUNT,
+        "endTime": end_time,
     })
 
 
@@ -5544,6 +5550,7 @@ def _evaluate_legacy_hourly_gate(context):
 def analyze_symbol_phase_1(ticker, cutoff_time_ms, historical=False, hourly_klines=None):
     symbol = ticker["symbol"]
     pre_oi_eligible = False
+    operation_rvol = None
     try:
         closed_15m = get_futures_klines(symbol, "15m", 30, cutoff_time_ms, historical)
         if len(closed_15m) < MINIMUM_CLOSED_15M_CANDLES:
@@ -5551,14 +5558,19 @@ def analyze_symbol_phase_1(ticker, cutoff_time_ms, historical=False, hourly_klin
                 "insufficient15mData", False, False, pre_oi_eligible=False
             )
 
+        operation_rvol = live_operation_current_rvol(closed_15m)
         context = _build_phase1_15m_feature_context(closed_15m)
         price_rejection = _evaluate_legacy_price_gate(context)
         if price_rejection is not None:
+            if not historical:
+                price_rejection["result"]["_liveOperationRvol15m"] = operation_rvol
             return price_rejection
 
         _extend_phase1_breakout_rvol_features(context)
         rvol_rejection = _evaluate_legacy_rvol_gate(context)
         if rvol_rejection is not None:
+            if not historical:
+                rvol_rejection["result"]["_liveOperationRvol15m"] = operation_rvol
             return rvol_rejection
 
         pre_oi_eligible = True
@@ -5567,16 +5579,22 @@ def analyze_symbol_phase_1(ticker, cutoff_time_ms, historical=False, hourly_klin
         )
         hourly = calculate_hourly_metrics(closed_1h)
         if hourly is None:
-            return _legacy_phase1_rejection(
+            rejection = _legacy_phase1_rejection(
                 "hourlyDataInsufficient", True, True, pre_oi_eligible=True
             )
+            if not historical:
+                rejection["result"]["_liveOperationRvol15m"] = operation_rvol
+            return rejection
         _extend_phase1_hourly_features(context, hourly)
         hourly_rejection = _evaluate_legacy_hourly_gate(context)
         if hourly_rejection is not None:
+            if not historical:
+                hourly_rejection["result"]["_liveOperationRvol15m"] = operation_rvol
             return hourly_rejection
 
         # Preserve the pre-Stage-2 phase-1 context contract used by runtime/tests.
-        return {"status": "CONTINUE", "preOiEligible": True, "context": {
+        return {"status": "CONTINUE", "preOiEligible": True,
+                "_liveOperationRvol15m": operation_rvol, "context": {
             "closed15m": context["closed15m"], "latest": context["latest"],
             "latestClose": context["latestClose"],
             "close4CandlesAgo": context["close4CandlesAgo"],
@@ -5606,9 +5624,12 @@ def analyze_symbol_phase_1(ticker, cutoff_time_ms, historical=False, hourly_klin
     except QuotaEmergencyError:
         raise
     except (KeyError, TypeError, ValueError, RuntimeError) as error:
-        return {"status": "UNCERTAIN", "result": {
+        uncertain = {"status": "UNCERTAIN", "result": {
             "error": f"{symbol}: {error}", "symbol": symbol,
         }, "preOiEligible": pre_oi_eligible}
+        if not historical:
+            uncertain["result"]["_liveOperationRvol15m"] = operation_rvol
+        return uncertain
 
 
 def _evaluate_legacy_oi_context(oi_context, symbol):
@@ -6027,9 +6048,21 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
         analysis_cutoff_time = int(latest[6]) + 1
 
         raw_oi_history = get_open_interest_history(symbol, analysis_cutoff_time)
-        oi_context = build_oi_feature_context(raw_oi_history, analysis_cutoff_time)
+        ordered_oi_history = sorted(
+            (
+                item for item in raw_oi_history
+                if int(item["timestamp"]) <= analysis_cutoff_time
+            ),
+            key=lambda item: int(item["timestamp"]),
+        )
+        scanner_oi_history = ordered_oi_history[-OI_SAMPLE_COUNT:]
+        oi_context = build_oi_feature_context(scanner_oi_history, analysis_cutoff_time)
         oi_rejection = _evaluate_legacy_oi_context(oi_context, symbol)
         if oi_rejection is not None:
+            if not historical:
+                oi_rejection["_liveOperationRvol15m"] = phase_1.get(
+                    "_liveOperationRvol15m"
+                )
             return oi_rejection
 
         oi_change = oi_context["openInterestChange1hPct"]
@@ -6220,12 +6253,23 @@ def analyze_symbol(ticker, funding, cutoff_time_ms, scanned_at, spot_symbols,
                 symbol, cutoff_time_ms, latest_close, historical,
                 listing_start_ms=listing_start_ms,
             ))
+        if not historical:
+            result["_liveOperationRaw"] = {
+                "candles15m": copy.deepcopy(phase_context["closed15m"]),
+                "oiRecords": copy.deepcopy(ordered_oi_history),
+                "rvol15m": phase_1.get("_liveOperationRvol15m"),
+            }
         finalize_role_policy_status(result)
         return build_candidate_observation(result)
     except QuotaEmergencyError:
         raise
     except (KeyError, TypeError, ValueError, RuntimeError) as error:
-        return {"error": f"{symbol}: {error}", "symbol": symbol}
+        failed = {"error": f"{symbol}: {error}", "symbol": symbol}
+        if not historical:
+            failed["_liveOperationRvol15m"] = phase_1.get(
+                "_liveOperationRvol15m"
+            )
+        return failed
 
 
 def _post_entry_historical_ticker_from_hourly(symbol, hourly_klines):
@@ -9577,6 +9621,67 @@ def update_live_role_policy_tracking(results, scanned_at, server_time_ms):
     }
 
 
+def enrich_live_operation_results(results, market_rvol_values):
+    """Attach display-only live context after the full market scan is known."""
+
+    clean_rvol = [
+        float(value) for value in market_rvol_values
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    ]
+    market_median_rvol = statistics.median(clean_rvol) if clean_rvol else None
+    for item in results:
+        raw = item.pop("_liveOperationRaw", None)
+        if not isinstance(raw, dict):
+            continue
+        try:
+            try:
+                target_aware = _target_aware_structure_from_result(item)
+            except (KeyError, TypeError, ValueError, RuntimeError):
+                target_aware = None
+            try:
+                downside_target_aware = _downside_target_aware_structure_from_result(item)
+            except (KeyError, TypeError, ValueError, RuntimeError):
+                downside_target_aware = None
+            item["liveOperation"] = build_live_operation_context(
+                item,
+                candles15m=raw.get("candles15m") or [],
+                oi_records=raw.get("oiRecords") or [],
+                market_median_rvol15m=market_median_rvol,
+                target_aware=target_aware,
+                downside_target_aware=downside_target_aware,
+            )
+        except (KeyError, TypeError, ValueError, RuntimeError) as error:
+            item["liveOperation"] = {
+                "version": "live-operation-visibility-v1.0.0",
+                "movementCapabilityStatus": "UNAVAILABLE",
+                "movementCapabilityPass": None,
+                "genesisState": None,
+                "isHighOverextended": None,
+                "fresh": None,
+                "downFloorCapable": None,
+                "upperBurdenTP3": None,
+                "tailState": "UNAVAILABLE",
+                "tailRiskPercentile": None,
+                "strictT0Candidate": False,
+                "strictT0Status": "UNKNOWN",
+                "positiveContext": [],
+                "warnings": [f"LIVE_CONTEXT_UNAVAILABLE:{error}"],
+                "decisionImpact": "DISPLAY_ONLY",
+            }
+    return market_median_rvol
+
+
+def _operation_cell(value, *, unavailable="N/A"):
+    if value is True:
+        return "YES"
+    if value is False:
+        return "NO"
+    if value is None:
+        return unavailable
+    return str(value)
+
+
 def print_results(summary, results):
     views = build_long_entry_views(results)
     long_results = [
@@ -9605,6 +9710,46 @@ def print_results(summary, results):
     print(f"Outcome tamamlanan sinyal: {summary['completedOutcomeSignals']}")
     print(f"Outcome hâlâ bekleyen sinyal: {summary['pendingOutcomeSignals']}")
     print(f"Outcome veri isteği başarısız sembol: {summary['failedOutcomeSymbols']}")
+    operational_results = [
+        item for item in results if isinstance(item.get("liveOperation"), dict)
+    ]
+    if operational_results:
+        print()
+        print("LIVE OPERATIONAL VIEW (display-only; seçim mantığını etkilemez)")
+        print(
+            f"{'SYMBOL':<15}{'MOV':<8}{'STRICT':<15}{'GENESIS':<25}"
+            f"{'HIGHOVER':<10}{'FRESH':<8}{'FLOOR':<8}{'BURDEN':<8}{'TAIL':<18}"
+        )
+        for item in operational_results:
+            operation = item["liveOperation"]
+            movement = operation.get("movementCapabilityStatus")
+            strict = operation.get("strictT0Status")
+            genesis = operation.get("genesisState") or "N/A"
+            tail = operation.get("tailState") or "N/A"
+            percentile = operation.get("tailRiskPercentile")
+            if isinstance(percentile, (int, float)) and not isinstance(percentile, bool):
+                tail = f"{tail}/{float(percentile):.2f}"
+            print(
+                f"{item.get('symbol', 'N/A'):<15}{movement:<8}{strict:<15}{genesis:<25}"
+                f"{_operation_cell(operation.get('isHighOverextended')):<10}"
+                f"{_operation_cell(operation.get('fresh')):<8}"
+                f"{_operation_cell(operation.get('downFloorCapable')):<8}"
+                f"{_operation_cell(operation.get('upperBurdenTP3')):<8}{tail:<18}"
+            )
+            positives = operation.get("positiveContext") or []
+            warnings = operation.get("warnings") or []
+            context_parts = []
+            if positives:
+                context_parts.append("+ " + ", ".join(positives))
+            if warnings:
+                context_parts.append("WARN: " + ", ".join(warnings))
+            if context_parts:
+                print(" " * 3 + " | ".join(context_parts))
+        strict_count = sum(
+            item["liveOperation"].get("strictT0Candidate") is True
+            for item in operational_results
+        )
+        print(f"STRICT_T0_CANDIDATE: {strict_count}/{len(operational_results)}")
     if not long_results:
         print("Bu taramada LONG girişe uygun aday bulunamadı.")
         return
@@ -13645,6 +13790,7 @@ def main(argv=None):
         spot_universe_available = False
     scanned_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     results, failed_symbols = [], failed_snapshot_symbols
+    live_operation_rvol_values = []
     uncertain_symbols = set()
     rejection_summary = {
         "insufficient15mData": 0, "priceChangeTooLow": 0, "priceChangeTooHigh": 0,
@@ -13669,6 +13815,19 @@ def main(argv=None):
                 uncertain_symbols.add(future_symbol)
                 print(f"Beklenmeyen worker hatası: {error}", file=sys.stderr)
                 continue
+            if analysis_context.mode != HISTORICAL_MODE and isinstance(item, dict):
+                raw_operation = item.get("_liveOperationRaw")
+                operation_rvol = (
+                    raw_operation.get("rvol15m")
+                    if isinstance(raw_operation, dict)
+                    else item.pop("_liveOperationRvol15m", None)
+                )
+                if (
+                    isinstance(operation_rvol, (int, float))
+                    and not isinstance(operation_rvol, bool)
+                    and math.isfinite(float(operation_rvol))
+                ):
+                    live_operation_rvol_values.append(float(operation_rvol))
             if item and "error" in item:
                 failed_symbols += 1
                 uncertain_symbols.add(item["symbol"])
@@ -13688,6 +13847,8 @@ def main(argv=None):
                 results.append(item)
                 prefilter_passed_symbols += 1
                 hourly_analyzed_symbols += 1
+    if analysis_context.mode != HISTORICAL_MODE:
+        enrich_live_operation_results(results, live_operation_rvol_values)
     results.sort(key=lambda item: (item["signalStatus"] != "CONFIRMED", -item["score"],
                                    -item["normalizedMove1h"], -item["relativeVolume15m"]))
     if analysis_context.mode == HISTORICAL_MODE:

@@ -1,0 +1,488 @@
+{
+  "J23": {
+    "scanner": 146,
+    "movement": 113,
+    "symbols": 63,
+    "uniqueIds": 146,
+    "repeatedSymbols": 37,
+    "maxSymbol": [
+      [
+        "VVVUSDT",
+        8
+      ],
+      [
+        "SYNUSDT",
+        6
+      ],
+      [
+        "SLXUSDT",
+        5
+      ]
+    ],
+    "overlap": {
+      "overlappingPairs": 1890,
+      "sameSymbolPairs": 32,
+      "crossPeriodPairs": 0,
+      "sameSymbolCrossPeriodPairs": 0
+    },
+    "coverage": {
+      "120": {
+        "implied15m": 1,
+        "15m": 114,
+        "5m": 31
+      },
+      "60": {
+        "15m": 109,
+        "5m": 37
+      },
+      "30": {
+        "15m": 110,
+        "5m": 36
+      },
+      "20": {
+        "missing": 111,
+        "5m": 35
+      },
+      "15": {
+        "15m": 111,
+        "5m": 35
+      },
+      "10": {
+        "implied5m": 112,
+        "5m": 34
+      },
+      "5": {
+        "implied5m": 112,
+        "5m": 34
+      },
+      "0": {
+        "5m": 146
+      }
+    },
+    "risk": {
+      "iidSE": 18.286723956509526,
+      "symbolSE": 20.047035417071694,
+      "utc4hSE": 20.97825541569457,
+      "symbolCI": "-70.1418/7.1676",
+      "utc4hCI": "-66.6311/12.1865",
+      "symbolMDE": 56.13169916780074,
+      "utc4hMDE": 58.73911516394479,
+      "iidMDE": 51.20282707822666,
+      "timeGroups": 12,
+      "effNTime": 85.8640806444522,
+      "effNSymbol": 94.0264298616289,
+      "iidRequiredFor10bps": 2962.5543359071435
+    },
+    "passSymbols": 47,
+    "slotN": 42,
+    "slotMean": -2.6416002144746824,
+    "firstSymbolMean": -13.697274679492693,
+    "sameTickPairs": 44,
+    "sameTickSignAgreement": 0.5909090909090909,
+    "independentSignAgreement": 0.514135797634897,
+    "missingness": {
+      "pre120Ret": {
+        "missing": 0,
+        "availableMeanAtr": 2.9852308368832783,
+        "missingMeanAtr": null
+      },
+      "fundingRatePct": {
+        "missing": 0,
+        "availableMeanAtr": 2.9852308368832783,
+        "missingMeanAtr": null
+      },
+      "spotRvol15m": {
+        "missing": 72,
+        "availableMeanAtr": 2.7301699560676393,
+        "missingMeanAtr": 3.247376742166018
+      },
+      "oiAcceleration15": {
+        "missing": 0,
+        "availableMeanAtr": 2.9852308368832783,
+        "missingMeanAtr": null
+      }
+    },
+    "statuses": {
+      "TP": 45,
+      "SL": 60,
+      "TIME": 5,
+      "BOTH": 3
+    },
+    "both": 27,
+    "mfe200": 72,
+    "reuse": 21.0,
+    "canonicalMismatches": 0
+  },
+  "J25": {
+    "scanner": 183,
+    "movement": 127,
+    "symbols": 68,
+    "uniqueIds": 183,
+    "repeatedSymbols": 48,
+    "maxSymbol": [
+      [
+        "LAUSDT",
+        11
+      ],
+      [
+        "1000PEPEUSDT",
+        9
+      ],
+      [
+        "ZAMAUSDT",
+        6
+      ]
+    ],
+    "overlap": {
+      "overlappingPairs": 2556,
+      "sameSymbolPairs": 52,
+      "crossPeriodPairs": 0,
+      "sameSymbolCrossPeriodPairs": 0
+    },
+    "coverage": {
+      "120": {
+        "missing": 4,
+        "implied15m": 3,
+        "5m": 50,
+        "15m": 126
+      },
+      "60": {
+        "implied5m": 4,
+        "15m": 129,
+        "5m": 50
+      },
+      "30": {
+        "implied15m": 1,
+        "15m": 127,
+        "5m": 55
+      },
+      "20": {
+        "missing": 130,
+        "5m": 52,
+        "1m": 1
+      },
+      "15": {
+        "implied5m": 1,
+        "15m": 129,
+        "5m": 52,
+        "1m": 1
+      },
+      "10": {
+        "implied5m": 131,
+        "5m": 52
+      },
+      "5": {
+        "implied5m": 131,
+        "5m": 52
+      },
+      "0": {
+        "5m": 183
+      }
+    },
+    "risk": {
+      "iidSE": 17.466550773070473,
+      "symbolSE": 19.45505418923975,
+      "utc4hSE": 16.34773077136129,
+      "symbolCI": "-23.7896/53.6573",
+      "utc4hCI": "-17.2518/47.3937",
+      "symbolMDE": 54.474151729871295,
+      "utc4hMDE": 45.77364615981161,
+      "iidMDE": 48.90634216459731,
+      "timeGroups": 14,
+      "effNTime": 144.97832196240344,
+      "effNSymbol": 102.36538699951151,
+      "iidRequiredFor10bps": 3037.6244859792496
+    },
+    "passSymbols": 54,
+    "slotN": 47,
+    "slotMean": 34.957298593187005,
+    "firstSymbolMean": 2.54319734298705,
+    "sameTickPairs": 62,
+    "sameTickSignAgreement": 0.5645161290322581,
+    "independentSignAgreement": 0.5037510075020151,
+    "missingness": {
+      "pre120Ret": {
+        "missing": 4,
+        "availableMeanAtr": 2.7921544230825655,
+        "missingMeanAtr": 1.7565924877689685
+      },
+      "fundingRatePct": {
+        "missing": 0,
+        "availableMeanAtr": 2.769519189523798,
+        "missingMeanAtr": null
+      },
+      "spotRvol15m": {
+        "missing": 63,
+        "availableMeanAtr": 2.616925627056917,
+        "missingMeanAtr": 3.0601735942226203
+      },
+      "oiAcceleration15": {
+        "missing": 0,
+        "availableMeanAtr": 2.769519189523798,
+        "missingMeanAtr": null
+      }
+    },
+    "statuses": {
+      "TP": 65,
+      "SL": 55,
+      "TIME": 5,
+      "BOTH": 2
+    },
+    "both": 24,
+    "mfe200": 89,
+    "reuse": 32.0,
+    "canonicalMismatches": 0
+  },
+  "A14": {
+    "scanner": 361,
+    "movement": 284,
+    "symbols": 106,
+    "uniqueIds": 361,
+    "repeatedSymbols": 75,
+    "maxSymbol": [
+      [
+        "PRLUSDT",
+        10
+      ],
+      [
+        "HEIUSDT",
+        9
+      ],
+      [
+        "ALLOUSDT",
+        9
+      ]
+    ],
+    "overlap": {
+      "overlappingPairs": 5594,
+      "sameSymbolPairs": 98,
+      "crossPeriodPairs": 0,
+      "sameSymbolCrossPeriodPairs": 0
+    },
+    "coverage": {
+      "120": {
+        "missing": 3,
+        "implied15m": 2,
+        "15m": 268,
+        "5m": 87,
+        "1m": 1
+      },
+      "60": {
+        "implied5m": 3,
+        "15m": 254,
+        "5m": 103,
+        "1m": 1
+      },
+      "30": {
+        "implied15m": 2,
+        "15m": 255,
+        "5m": 103,
+        "1m": 1
+      },
+      "20": {
+        "missing": 260,
+        "5m": 100,
+        "1m": 1
+      },
+      "15": {
+        "implied5m": 2,
+        "15m": 258,
+        "5m": 100,
+        "1m": 1
+      },
+      "10": {
+        "implied5m": 265,
+        "5m": 95,
+        "1m": 1
+      },
+      "5": {
+        "implied5m": 265,
+        "5m": 95,
+        "1m": 1
+      },
+      "0": {
+        "5m": 360,
+        "1m": 1
+      }
+    },
+    "risk": {
+      "iidSE": 11.794760881204523,
+      "symbolSE": 11.788655747203633,
+      "utc4hSE": 12.353577963632718,
+      "symbolCI": "-35.7742/9.9236",
+      "utc4hCI": "-37.9126/9.8762",
+      "symbolMDE": 33.00823609217017,
+      "utc4hMDE": 34.59001829817161,
+      "iidMDE": 33.02533046737266,
+      "timeGroups": 25,
+      "effNTime": 258.8875113232928,
+      "effNSymbol": 284.2942332120785,
+      "iidRequiredFor10bps": 3097.509765040851
+    },
+    "passSymbols": 91,
+    "slotN": 102,
+    "slotMean": -19.607843137254903,
+    "firstSymbolMean": 4.496079832559212,
+    "sameTickPairs": 131,
+    "sameTickSignAgreement": 0.5267175572519084,
+    "independentSignAgreement": 0.5396746677246578,
+    "missingness": {
+      "pre120Ret": {
+        "missing": 3,
+        "availableMeanAtr": 3.0270601927878835,
+        "missingMeanAtr": 2.807392125069167
+      },
+      "fundingRatePct": {
+        "missing": 0,
+        "availableMeanAtr": 3.0252346963802488,
+        "missingMeanAtr": null
+      },
+      "spotRvol15m": {
+        "missing": 134,
+        "availableMeanAtr": 2.784650905000257,
+        "missingMeanAtr": 3.4327908205836692
+      },
+      "oiAcceleration15": {
+        "missing": 0,
+        "availableMeanAtr": 3.0252346963802488,
+        "missingMeanAtr": null
+      }
+    },
+    "statuses": {
+      "SL": 145,
+      "TP": 132,
+      "TIME": 5,
+      "BOTH": 2
+    },
+    "both": 53,
+    "mfe200": 185,
+    "reuse": 57.0,
+    "canonicalMismatches": 0
+  },
+  "pooled": {
+    "scanner": 690,
+    "movement": 524,
+    "symbols": 157,
+    "uniqueIds": 690,
+    "repeatedSymbols": 115,
+    "maxSymbol": [
+      [
+        "VVVUSDT",
+        19
+      ],
+      [
+        "LAUSDT",
+        17
+      ],
+      [
+        "ALLOUSDT",
+        14
+      ]
+    ],
+    "overlap": {
+      "overlappingPairs": 10111,
+      "sameSymbolPairs": 184,
+      "crossPeriodPairs": 71,
+      "sameSymbolCrossPeriodPairs": 2
+    },
+    "coverage": {
+      "120": {
+        "implied15m": 6,
+        "15m": 508,
+        "5m": 168,
+        "missing": 7,
+        "1m": 1
+      },
+      "60": {
+        "15m": 492,
+        "5m": 190,
+        "implied5m": 7,
+        "1m": 1
+      },
+      "30": {
+        "15m": 492,
+        "5m": 194,
+        "implied15m": 3,
+        "1m": 1
+      },
+      "20": {
+        "missing": 501,
+        "5m": 187,
+        "1m": 2
+      },
+      "15": {
+        "15m": 498,
+        "5m": 187,
+        "implied5m": 3,
+        "1m": 2
+      },
+      "10": {
+        "implied5m": 508,
+        "5m": 181,
+        "1m": 1
+      },
+      "5": {
+        "implied5m": 508,
+        "5m": 181,
+        "1m": 1
+      },
+      "0": {
+        "5m": 689,
+        "1m": 1
+      }
+    },
+    "risk": {
+      "iidSE": 8.631421775076962,
+      "symbolSE": 8.718417368730567,
+      "utc4hSE": 8.889507072814014,
+      "symbolCI": "-27.6588/7.0179",
+      "utc4hCI": "-28.5739/6.7137",
+      "symbolMDE": 24.411568632445587,
+      "utc4hMDE": 24.89061980387924,
+      "iidMDE": 24.167980970215492,
+      "timeGroups": 50,
+      "effNTime": 494.0155340371789,
+      "effNSymbol": 513.5948418820167,
+      "iidRequiredFor10bps": 3060.6384338858984
+    },
+    "passSymbols": 130,
+    "slotN": 191,
+    "slotMean": -2.4500218593096736,
+    "firstSymbolMean": 8.860331033321476,
+    "sameTickPairs": 237,
+    "sameTickSignAgreement": 0.5485232067510548,
+    "independentSignAgreement": 0.522033972379232,
+    "missingness": {
+      "pre120Ret": {
+        "missing": 7,
+        "availableMeanAtr": 2.9565547480743786,
+        "missingMeanAtr": 2.206935189469054
+      },
+      "fundingRatePct": {
+        "missing": 0,
+        "availableMeanAtr": 2.948949911972585,
+        "missingMeanAtr": null
+      },
+      "spotRvol15m": {
+        "missing": 269,
+        "availableMeanAtr": 2.7272670010235003,
+        "missingMeanAtr": 3.2958960291085133
+      },
+      "oiAcceleration15": {
+        "missing": 0,
+        "availableMeanAtr": 2.948949911972585,
+        "missingMeanAtr": null
+      }
+    },
+    "statuses": {
+      "TP": 242,
+      "SL": 260,
+      "TIME": 15,
+      "BOTH": 7
+    },
+    "both": 104,
+    "mfe200": 346,
+    "reuse": 110.0,
+    "canonicalMismatches": 0
+  }
+}

@@ -1,0 +1,27 @@
+# R01 · T0 is a gate-crossing observation
+
+**PARTIALLY SUPPORTED.** A developed one-hour rise is a necessary entry condition. The economic penalty from that delay is a plausible secondary mechanism. Its contribution to the integrated failures is unidentified.
+
+The historical grid samples every 15 minutes. The scanner requests 30 closed 15m bars and requires at least 28. It requires at least $10m trailing quote volume, a 1.5%–10% rise across four completed 15m candles, RVOL ≥1.5 against the preceding 20 candles, closed-hour SMA true range over 14 hours ≥1% of the hourly close, and the four-bar price displacement ≥1 ATR. OI needs five samples, a 55–65 minute span and nonzero starting OI. Gates do not require positive OI growth, a fresh breakout at the decision candle or positive return in the last five minutes. Historical analysis uses the latest closed price. One ordinary missed grid step is tolerated by the default lifecycle grace. Live wall-clock polling frequency cannot be inferred from these runs. See main.py:356, :4162, :5191, :5458, :5511, :5538, :5635, :6050 and :8868.
+
+|Minutes before T0|Usable close / 690|Interpretation|
+|---:|---:|---|
+|120|683|Mostly run-local market panel, some overlapping bars or algebra from a prior panel return. Seven histories remain left-censored.|
+|60|690|Panel or co-timed symbol bars, with a T0 rolling-return fallback.|
+|30|690|Panel/bars or T0 panel's stored 30m return.|
+|20|189|Timestamped 5m/1m bars from overlapping symbol coverage. The subset overrepresents repeat coverage.|
+|15|690|Panel/bars or exact return-implied close.|
+|10 and 5|690 each|508 at each lag are implied by T0 close and its stored cumulative return. This reconstructs price only.|
+|0|690|Recorded signal price and closed path bar.|
+
+The availability time of an algebraic reconstruction is T0. It cannot stand in for a complete predictor observable at an earlier decision. The 15m panel is an actual historical replay output at its own cutoff. Bar-source priority and counts are in [dependence_and_coverage.json](dependence_and_coverage.json). Exact prior 5m taker shares can be recovered by subtracting the stored share delta from the current share. The pre-event finest common price path is coarse before T−15 and fine thereafter. There is no continuous pre-event 1m tape for the population.
+
+**Maturity is heterogeneous.** Across scanner entries median prior 1h, 15m and 5m gains were 3.86%, 1.75% and 0.40%. The last five minutes were negative in 194/690 cases and the last 15 minutes were negative in 38. Median change in successive 15m returns was +1.11 percentage points, but 195/687 decelerated. The median four-return root sum of squares was 2.86%, the median change in RVOL +1.33 and the change in 15m taker share +0.99 points. The latest visible breakout had age zero in the median of 516 populated ages. These observations admit fresh acceleration, expanding momentum, pauses and local reversals at the same scanner clock. Identifying an episode as exhausted from its eventual peak would use the outcome.
+
+**Alternative clocks.** Within a trailing two-hour panel window, the first observed upward RVOL crossing of 1.5 preceded T0 by a median 45m (673 events). The first move through 50% taker share had median lead 75m (675). A return sign crossing had median lead 90m (671). The first observed turn from nonpositive to positive 15m acceleration had median lead 75m (684 events); the corresponding turn in trailing four-return realized volatility had median lead 30m (576). These clocks have different warm-up requirements. A crossing can be recognized when its bar closes. Choosing the first crossing before an eventual scanner event uses retrospective selection. Liquidity/ATR/BTC rank associations with volume-anchor age were weak in all blocks (absolute rho below 0.09); exact latent detection latency by symbol remains unknown.
+
+As a check on selection, evaluate every liquid symbol's upward current-RVOL crossing on adjacent observed grid points, then observe its next 15m return. There were 1,797 / 1,888 / 3,941 such crossings, of which 83 / 108 / 226 coincided with scanner NEW. Mean next returns were −0.031% / −0.029% / −0.037%. This control has a different population and horizon from Movement TP2. An early volume alarm is frequent and conditioning retrospectively on later scanner admission changes the question.
+
+**Subsequent economics.** In chronological block order, the rank correlation of prior 1h return with subsequent MFE was +0.44/+0.41/+0.28, with signed MAE −0.39/−0.46/−0.52, and with fixed LONG value −0.01/−0.02/−0.15. Prior 15m return versus the terminal signed return was −0.12/−0.07/−0.13. The 1h extension is more consistently related to two-sided range. Fixed waiting 15m before opening, with the same T+240 deadline, improved gross mean by 15.25 bps per PASS, with a pooled symbol interval spanning zero. This comparison changes both entry price and time at risk. It is diagnostic and leaves Q07's separate staged-entry closure intact. Ranks for both directions, TP/SL, excursions, waiting, flow and volatility are retained in [numerical_results.csv](numerical_results.csv).
+
+**Counterevidence.** J25 had positive immediate LONG economics despite the same mandatory prior move. Standardizing other blocks to its maturity mix barely changed their means. A prospective, timestamped cohort of every early alarm, including those never admitted by the scanner, is required to estimate an economic opportunity cost of detection.

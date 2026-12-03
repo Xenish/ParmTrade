@@ -1,0 +1,104 @@
+{
+  "J23": {
+    "scanner": 146,
+    "symbols": 63,
+    "scanFirst": "2026-07-23T21:00:00+00:00",
+    "scanLast": "2026-07-25T17:00:00+00:00",
+    "hours": 44.0,
+    "ticks": 177,
+    "tickStatus": {
+      "COMPLETED": 177
+    },
+    "missingTicks": 0,
+    "uncertainSymbolTicks": 0,
+    "firstEntry": "2026-07-23T22:30:00+00:00",
+    "lastEntry": "2026-07-25T16:15:00+00:00",
+    "labelEnd": "2026-07-25T20:15:00+00:00",
+    "signalSnapshots": 271,
+    "snapshotDuplicates": 0,
+    "stage4Rows": 2482,
+    "universalRows": 7154,
+    "unique1mBars": 150,
+    "datasetIds": [
+      "DEV_ALL_FLAGS_20260724_0000_20260725_2000_V1"
+    ],
+    "runId": "2026-07-23T21-00-00Z__2026-07-25T17-00-00Z__15m",
+    "panel": {
+      "rows": 93633,
+      "openInterestMissing": 69207,
+      "spotReturn15mPctMissing": 76287
+    },
+    "controlCrossings": 1797,
+    "controlNext15Pct": -0.03139450413269877,
+    "controlScannerSameTick": 83,
+    "snapshotIdsSharedWithOtherRuns": 1
+  },
+  "J25": {
+    "scanner": 183,
+    "symbols": 68,
+    "scanFirst": "2026-07-25T17:00:00+00:00",
+    "scanLast": "2026-07-27T21:00:00+00:00",
+    "hours": 52.0,
+    "ticks": 209,
+    "tickStatus": {
+      "COMPLETED": 209
+    },
+    "missingTicks": 0,
+    "uncertainSymbolTicks": 0,
+    "firstEntry": "2026-07-25T17:00:00+00:00",
+    "lastEntry": "2026-07-27T21:00:00+00:00",
+    "labelEnd": "2026-07-28T01:00:00+00:00",
+    "signalSnapshots": 369,
+    "snapshotDuplicates": 0,
+    "stage4Rows": 3111,
+    "universalRows": 8967,
+    "unique1mBars": 120,
+    "datasetIds": [
+      "DEV_ALL_FLAGS_20260724_0000_20260725_2000_V1"
+    ],
+    "runId": "2026-07-25T17-00-00Z__2026-07-27T21-00-00Z__15m",
+    "panel": {
+      "rows": 110561,
+      "openInterestMissing": 80675,
+      "spotReturn15mPctMissing": 89452
+    },
+    "controlCrossings": 1888,
+    "controlNext15Pct": -0.028580261244869273,
+    "controlScannerSameTick": 108,
+    "snapshotIdsSharedWithOtherRuns": 1
+  },
+  "A14": {
+    "scanner": 361,
+    "symbols": 106,
+    "scanFirst": "2026-08-14T18:00:00+00:00",
+    "scanLast": "2026-08-18T18:00:00+00:00",
+    "hours": 96.0,
+    "ticks": 385,
+    "tickStatus": {
+      "COMPLETED": 385
+    },
+    "missingTicks": 0,
+    "uncertainSymbolTicks": 0,
+    "firstEntry": "2026-08-14T18:00:00+00:00",
+    "lastEntry": "2026-08-18T16:30:00+00:00",
+    "labelEnd": "2026-08-18T20:30:00+00:00",
+    "signalSnapshots": 708,
+    "snapshotDuplicates": 0,
+    "stage4Rows": 6137,
+    "universalRows": 17689,
+    "unique1mBars": 315,
+    "datasetIds": [
+      "SEEN_LONG_ALL_FLAGS_20260814_2100_20260818_2100_V1"
+    ],
+    "runId": "2026-08-14T18-00-00Z__2026-08-18T18-00-00Z__15m",
+    "panel": {
+      "rows": 202895,
+      "openInterestMissing": 138603,
+      "spotReturn15mPctMissing": 157850
+    },
+    "controlCrossings": 3941,
+    "controlNext15Pct": -0.03696880378943515,
+    "controlScannerSameTick": 226,
+    "snapshotIdsSharedWithOtherRuns": 0
+  }
+}
