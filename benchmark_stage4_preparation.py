@@ -64,6 +64,15 @@ def new_history(data):
     return prepared.covers, prepared.contiguous, phase, prepared.closed, research
 
 
+def calibrated_loops(task, minimum):
+    timings = []
+    for _ in range(3):
+        started = time.perf_counter()
+        task()
+        timings.append(time.perf_counter() - started)
+    return max(minimum, math.ceil(.5 / max(statistics.median(timings), 1e-6)))
+
+
 def run(output, repetitions=5):
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -72,7 +81,9 @@ def run(output, repetitions=5):
     hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in code_files}
     report = {"baselineCommit": git("rev-parse", BASELINE), "optimizedCommit": git("rev-parse", "HEAD"),
               "python": platform.python_version(), "repetitions": repetitions,
-              "networkRequestAttempts": 0, "trials": [], "summaries": []}
+              "networkRequestAttempts": 0, "trials": [], "summaries": [],
+              "minimumBaselineTrialSeconds": .5,
+              "loopCalibration": "Three untimed baseline calls; same loop count for both implementations"}
     cases = []
     inputs = []
     for label, wave in (("monotonic", False), ("wave", True)):
@@ -107,6 +118,7 @@ def run(output, repetitions=5):
     try:
         with patch.object(socket.socket, "connect", deny), patch.object(socket, "create_connection", deny), patch.object(socket, "getaddrinfo", deny):
             for label, kind, loops, old, new in cases:
+                loops = calibrated_loops(old, loops)
                 records = []
                 for repeat in range(repetitions):
                     pair = []
