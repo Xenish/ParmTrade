@@ -902,6 +902,16 @@ def build_post_entry_market_structure_persistence(
     summary = build_post_entry_market_structure_summary(
         shadow, include_telemetry=include_telemetry,
     )
+    return _persistence_from_summary(
+        raw, summary, analysis_time_ms=analysis_time_ms,
+        include_telemetry=include_telemetry,
+    )
+
+
+def _persistence_from_summary(raw, summary, *, analysis_time_ms, include_telemetry):
+    """Consume an owned summary without recomputing its semantic projection."""
+    if raw.get("artifactProjection") in _POST_ENTRY_MARKET_STRUCTURE_PROJECTIONS:
+        return copy.deepcopy(dict(raw))
     if summary.get("summaryVersion") != MARKET_STRUCTURE_SUMMARY_VERSION:
         return copy.deepcopy(dict(raw))
     integration = raw.get("integrationProjection") if isinstance(raw.get("integrationProjection"), Mapping) else {}
@@ -940,9 +950,20 @@ def build_market_structure_raw_record(
     summary = build_post_entry_market_structure_summary(
         shadow, include_telemetry=include_telemetry,
     )
+    return _raw_record_from_summary(
+        symbol=symbol, analysis_time_ms=analysis_time_ms, shadow=shadow,
+        config_hash=config_hash, include_telemetry=include_telemetry,
+        summary=summary,
+    )
+
+
+def _raw_record_from_summary(
+    *, symbol, analysis_time_ms, shadow, config_hash, include_telemetry, summary,
+):
+    raw = shadow["marketStructure"]
     semantic_v2 = summary.get("summaryVersion") in _SEMANTIC_SUMMARY_VERSIONS
-    persisted_data = build_post_entry_market_structure_persistence(
-        shadow, analysis_time_ms=analysis_time_ms,
+    persisted_data = _persistence_from_summary(
+        raw, summary, analysis_time_ms=analysis_time_ms,
         include_telemetry=include_telemetry,
     )
     projection_version = str(
