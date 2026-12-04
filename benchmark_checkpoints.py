@@ -63,6 +63,26 @@ def load_baseline(ref):
     return modules[0].ResearchPayloadStore, modules[1].TimelineJournal
 
 
+def payload_prefixes(journal_lines, payload_journal, points):
+    """Use only the durable inventory preceding each requested scan point."""
+    lines = payload_journal.splitlines(keepends=True)
+    bindings = {}
+    for index, line in enumerate(lines):
+        checkpoint = json.loads(line)["checkpoint"]
+        if checkpoint is not None:
+            sha = checkpoint["timelineEntrySha256"]
+            if sha in bindings:
+                raise ValueError("Source contains duplicate timeline checkpoint bindings")
+            bindings[sha] = index
+    prefixes = {}
+    for point in points:
+        sha = json.loads(journal_lines[point - 1])["entrySha256"]
+        if sha not in bindings:
+            raise ValueError(f"Source manifest checkpoint missing for point {point}")
+        prefixes[point] = b"".join(lines[:bindings[sha]])
+    return prefixes
+
+
 def one_trial(source, output, journal_lines, payload_journal, point, implementation, classes, warm):
     store_class, journal_class = classes
     with tempfile.TemporaryDirectory(prefix="checkpoint-", dir=output) as directory:
@@ -131,6 +151,13 @@ def one_trial(source, output, journal_lines, payload_journal, point, implementat
         store.checkpoint_manifest(materialize=False, timeline_entry_sha256=entry["entrySha256"])
         manifest_seconds = time.perf_counter() - started
         store.materialize_manifest()
+        bindings = [
+            row["checkpoint"]["timelineEntrySha256"]
+            for line in store.manifest_journal_path.read_bytes().splitlines()
+            if (row := json.loads(line))["checkpoint"] is not None
+        ]
+        if len(bindings) != len(set(bindings)) or len(bindings) != point:
+            raise AssertionError("Projected checkpoint bindings are not one-to-one")
         hashes = {
             name: file_hash(root / name) for name in (
                 TIMELINE_JOURNAL_FILENAME, "research_payload_store/manifest_journal.jsonl",
@@ -147,6 +174,7 @@ def one_trial(source, output, journal_lines, payload_journal, point, implementat
             "verificationCache": "warm" if warm else "cold",
             "appendSeconds": append_seconds, "manifestCheckpointSeconds": manifest_seconds,
             "checkpointSeconds": append_seconds + manifest_seconds,
+            "inventoryBlobCount": store._manifest["uniqueBlobCount"],
             **metrics, "hashes": hashes,
         }
 
@@ -164,6 +192,7 @@ def run_benchmark(source_run, output_dir, *, baseline_ref=BASELINE_REF, points=(
         raise ValueError("Benchmark requires complete source journals; it will not repair the source")
     if not points or any(point < 1 or point > len(journal_lines) for point in points):
         raise ValueError("points must identify existing source entries")
+    prefixes = payload_prefixes(journal_lines, payload_journal, points)
     classes = {
         "baseline": load_baseline(baseline_ref),
         "optimized": (ResearchPayloadStore, TimelineJournal),
@@ -177,6 +206,7 @@ def run_benchmark(source_run, output_dir, *, baseline_ref=BASELINE_REF, points=(
         "python": sys.version, "platform": platform.platform(), "repetitions": repetitions,
         "cacheConditions": "Verification cache cold/warm; OS filesystem cache is not flushed",
         "timingBoundary": "timeline append plus durable manifest checkpoint; setup, priming and materialization excluded",
+        "inventoryBoundary": "Source manifest journal prefix before each requested timeline checkpoint; no later scan or Stage-4 inventory",
         "trials": [], "summaries": [], "networkRequestAttempts": 0,
     }
 
@@ -198,7 +228,7 @@ def run_benchmark(source_run, output_dir, *, baseline_ref=BASELINE_REF, points=(
                     for implementation in order:
                         print(json.dumps({"starting": implementation, "point": point, "warm": iteration > 0, "iteration": iteration}), flush=True)
                         trial = one_trial(
-                            source, output, journal_lines, payload_journal, point,
+                            source, output, journal_lines, prefixes[point], point,
                             implementation, classes[implementation], warm=iteration > 0,
                         )
                         trial["iteration"] = iteration
@@ -223,7 +253,7 @@ def run_benchmark(source_run, output_dir, *, baseline_ref=BASELINE_REF, points=(
                 })
                 print(json.dumps(report["summaries"][-1]), flush=True)
         report["acceptancePassed"] = (
-            report["summaries"][-1]["warmSpeedup"] >= 4
+            max(report["summaries"], key=lambda summary: summary["point"])["warmSpeedup"] >= 4
             and report["networkRequestAttempts"] == 0
         )
     except BaseException as error:
