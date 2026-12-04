@@ -739,7 +739,10 @@ class ResearchPayloadStore:
     def validate_ref_integrity(self, payload_ref: Mapping[str, Any]) -> None:
         """Verify a blob without retaining its hydrated object in the LRU."""
         ref = self._validate_ref(payload_ref)
-        self._decode_ref(ref, use_cache=False)
+        self._validate_blob_bytes(ref, self._read_blob_bytes(ref))
+        self._merge_verified_ref(ref)
+
+    def _merge_verified_ref(self, ref: Mapping[str, Any]) -> None:
         # A crash may durably publish a ref immediately before the next
         # manifest checkpoint.  Treat the ref+verified blob as authoritative
         # and repair this instance's pending inventory; the next locked
@@ -779,6 +782,15 @@ class ResearchPayloadStore:
                     )
                 self._cache.move_to_end(sha)
                 return copy.deepcopy(cached_value)
+        value = self._validate_blob_bytes(ref, self._read_blob_bytes(ref))
+        if use_cache:
+            self._cache_insert(
+                sha, ref["rawBytes"], ref["compressedBytes"], value
+            )
+        return copy.deepcopy(value)
+
+    def _read_blob_bytes(self, ref: Mapping[str, Any]) -> bytes:
+        sha = ref["sha256"]
         path = self._blob_path(sha)
         if not path.exists():
             raise PayloadStoreCorruptionError(f"Referans verilen blob eksik: {sha}")
@@ -788,6 +800,11 @@ class ResearchPayloadStore:
             raise PayloadStoreCorruptionError(f"Blob okunamadı {sha}: {error}") from error
         if len(compressed) != ref["compressedBytes"]:
             raise PayloadStoreCorruptionError(f"Blob compressedBytes uyuşmuyor: {sha}")
+        return compressed
+
+    @staticmethod
+    def _validate_blob_bytes(ref: Mapping[str, Any], compressed: bytes) -> Any:
+        sha = ref["sha256"]
         try:
             raw = zstd.ZstdDecompressor().decompress(
                 compressed, max_output_size=max(1, ref["rawBytes"])
@@ -804,11 +821,7 @@ class ResearchPayloadStore:
             raise PayloadStoreCorruptionError(f"Blob canonical JSON bozuk {sha}: {error}") from error
         if canonical_json_bytes(value) != raw:
             raise PayloadStoreCorruptionError(f"Blob canonical JSON byte contract bozuk: {sha}")
-        if use_cache:
-            self._cache_insert(
-                sha, ref["rawBytes"], ref["compressedBytes"], value
-            )
-        return copy.deepcopy(value)
+        return value
 
     def _cache_insert(
         self, sha: str, raw_size: int, compressed_size: int, value: Any

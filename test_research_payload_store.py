@@ -160,6 +160,25 @@ class ResearchPayloadStoreTest(unittest.TestCase):
         self.assertEqual(self.store._cache_size, 0)
         self.assertEqual(len(self.store._cache), 0)
 
+    def test_integrity_validation_does_not_copy_unused_hydrated_value(self):
+        ref = self.store.put("marketStructureResearch", self.payload("NO-COPY"))
+        with mock.patch(
+            "market_structure_research.payload_store.copy.deepcopy",
+            wraps=copy.deepcopy,
+        ) as clone:
+            self.store.validate_ref_integrity(ref)
+        self.assertEqual(clone.call_count, 0)
+        self.assertEqual(self.store._cache_size, 0)
+
+    def test_integrity_validation_reads_blob_even_when_hydration_cache_is_warm(self):
+        ref = self.store.put("marketStructureResearch", self.payload("CHECK-DISK"))
+        self.store.resolve(ref)
+        blob = self.store._blob_path(ref["sha256"])
+        content = blob.read_bytes()
+        blob.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
+        with self.assertRaises(PayloadStoreCorruptionError):
+            self.store.validate_ref_integrity(ref)
+
     def test_run_jsonl_integrity_scan_is_streamed_and_cache_cold(self):
         compact = self.store.compact_copy({
             "marketStructureResearch": self.payload("STREAM"),
