@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from .payload_store import canonical_json_bytes
+from .payload_store import _ContentVerificationCache, canonical_json_bytes
 
 
 RUN_STORAGE_SCHEMA_VERSION = "2.0"
@@ -112,6 +112,7 @@ class TimelineJournal:
         self.metrics_path = self.run_dir / TIMELINE_METRICS_FILENAME
         self.lock_path = self.run_dir / TIMELINE_JOURNAL_LOCK_FILENAME
         self.recovery_root = self.run_dir / RECOVERY_DIRECTORY_NAME
+        self._checkpoint_blob_verifications = _ContentVerificationCache()
         if create:
             self.run_dir.mkdir(parents=True, exist_ok=True)
             if not self.path.exists():
@@ -151,11 +152,17 @@ class TimelineJournal:
         source = scanner_source_record(record)
         if payload_store is not None:
             source = payload_store.compact_copy(source)
-            payload_store.validate_references(source)
+            payload_store.validate_references(
+                source,
+                _content_verification_cache=self._checkpoint_blob_verifications,
+            )
         effective_time = source["effectiveTimeUtc"]
         status = source["status"]
         with self._thread_lock, self._locked():
-            replay = self._replay_locked(recover_tail=True, payload_store=payload_store)
+            replay = self._replay_locked(
+                recover_tail=True, payload_store=payload_store,
+                _content_verification_cache=self._checkpoint_blob_verifications,
+            )
             history = replay.retry_attempt_history.get(effective_time, [])
             if history and history[-1]["recordStatus"] == RECORD_COMPLETED:
                 raise TimelineJournalContractError(
@@ -203,7 +210,8 @@ class TimelineJournal:
             )
 
     def _replay_locked(
-        self, *, recover_tail: bool, payload_store=None
+        self, *, recover_tail: bool, payload_store=None,
+        _content_verification_cache: _ContentVerificationCache | None = None,
     ) -> TimelineJournalReplay:
         try:
             raw = self.path.read_bytes()
@@ -261,6 +269,7 @@ class TimelineJournal:
                 line_number=line_number,
                 previous_sha=previous_sha,
                 payload_store=payload_store,
+                _content_verification_cache=_content_verification_cache,
             )
             effective_time = envelope["effectiveTimeUtc"]
             history = attempts.setdefault(effective_time, [])
@@ -294,6 +303,7 @@ class TimelineJournal:
         line_number: int,
         previous_sha: str | None,
         payload_store=None,
+        _content_verification_cache: _ContentVerificationCache | None = None,
     ) -> dict[str, Any]:
         if not isinstance(value, Mapping) or set(value) != _ENVELOPE_FIELDS:
             raise TimelineJournalCorruptionError(
@@ -329,7 +339,9 @@ class TimelineJournal:
         if _entry_hash(base) != envelope["entrySha256"]:
             raise TimelineJournalCorruptionError("Timeline journal entry SHA uyuşmuyor.")
         if payload_store is not None:
-            payload_store.validate_references(source)
+            payload_store.validate_references(
+                source, _content_verification_cache=_content_verification_cache
+            )
         return envelope
 
     def append_metrics(self, metrics: Mapping[str, Any]) -> dict[str, Any]:

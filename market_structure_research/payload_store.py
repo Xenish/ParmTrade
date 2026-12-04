@@ -468,6 +468,39 @@ def build_storage_acceptance_report(
     }
 
 
+class _ContentVerificationCache:
+    """Bounded facts about verified bytes, never hydrated values or file metadata."""
+
+    def __init__(self, max_entries: int = 32768) -> None:
+        if max_entries < 0:
+            raise ValueError("max_entries non-negative olmalıdır.")
+        self.max_entries = max_entries
+        self._entries: OrderedDict[tuple[Any, ...], None] = OrderedDict()
+        self._lock = threading.RLock()
+
+    def contains(self, key: tuple[Any, ...]) -> bool:
+        with self._lock:
+            if key not in self._entries:
+                return False
+            self._entries.move_to_end(key)
+            return True
+
+    def remember(self, key: tuple[Any, ...]) -> None:
+        with self._lock:
+            self._entries[key] = None
+            self._entries.move_to_end(key)
+            while len(self._entries) > self.max_entries:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+
 class ResearchPayloadStore:
     """Durable content-addressed blob store with a bounded process-local LRU."""
 
@@ -742,6 +775,26 @@ class ResearchPayloadStore:
         self._validate_blob_bytes(ref, self._read_blob_bytes(ref))
         self._merge_verified_ref(ref)
 
+    def _validate_ref_with_content_cache(
+        self, payload_ref: Mapping[str, Any], cache: _ContentVerificationCache
+    ) -> None:
+        ref = self._validate_ref(payload_ref)
+        # Always read the actual file, including on hits. A filename, stat tuple,
+        # or a warm hydration cache cannot establish that its bytes are intact.
+        compressed = self._read_blob_bytes(ref)
+        key = (
+            ref["storageSchemaVersion"], ref["codec"], ref["payloadKind"],
+            ref["sha256"], ref["rawBytes"], ref["compressedBytes"],
+            hashlib.sha256(compressed).digest(),
+        )
+        verified = cache.contains(key)
+        if not verified:
+            self._validate_blob_bytes(ref, compressed)
+        # Cache hits must still repair pending inventory and check its sizes.
+        self._merge_verified_ref(ref)
+        if not verified:
+            cache.remember(key)
+
     def _merge_verified_ref(self, ref: Mapping[str, Any]) -> None:
         # A crash may durably publish a ref immediately before the next
         # manifest checkpoint.  Treat the ref+verified blob as authoritative
@@ -948,7 +1001,8 @@ class ResearchPayloadStore:
         return value
 
     def validate_references(
-        self, value: Any, *, _integrity_cache: set[tuple[Any, ...]] | None = None
+        self, value: Any, *, _integrity_cache: set[tuple[Any, ...]] | None = None,
+        _content_verification_cache: _ContentVerificationCache | None = None,
     ) -> int:
         """Validate compact reference shape and blob integrity.
 
@@ -957,7 +1011,13 @@ class ResearchPayloadStore:
         need not decompress the same immutable content-addressed blob hundreds
         of times during a run-wide integrity scan.  Normal callers keep the
         historical behavior because the cache defaults to ``None``.
+
+        Timeline appends may instead supply ``_content_verification_cache``.
+        This cache requires a fresh file read and compressed-content hash for
+        every occurrence, including hits. Public replay never opts into it.
         """
+        if _integrity_cache is not None and _content_verification_cache is not None:
+            raise ValueError("Integrity cache modes cannot be combined.")
         count = 0
         if isinstance(value, Mapping):
             for field, (ref_key, _, minimum_bytes) in _EXTERNALIZED_FIELDS.items():
@@ -993,19 +1053,25 @@ class ResearchPayloadStore:
                         ref["sha256"], ref["payloadKind"],
                         ref["rawBytes"], ref["compressedBytes"],
                     )
-                    if _integrity_cache is None or cache_key not in _integrity_cache:
+                    if _content_verification_cache is not None:
+                        self._validate_ref_with_content_cache(
+                            ref, _content_verification_cache
+                        )
+                    elif _integrity_cache is None or cache_key not in _integrity_cache:
                         self.validate_ref_integrity(ref)
                         if _integrity_cache is not None:
                             _integrity_cache.add(cache_key)
                     count += 1
                 else:
                     count += self.validate_references(
-                        child, _integrity_cache=_integrity_cache
+                        child, _integrity_cache=_integrity_cache,
+                        _content_verification_cache=_content_verification_cache,
                     )
         elif isinstance(value, list):
             for child in value:
                 count += self.validate_references(
-                    child, _integrity_cache=_integrity_cache
+                    child, _integrity_cache=_integrity_cache,
+                    _content_verification_cache=_content_verification_cache,
                 )
         return count
 
