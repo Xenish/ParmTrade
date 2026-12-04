@@ -70,7 +70,7 @@ def calibrated_loops(task, minimum):
         started = time.perf_counter()
         task()
         timings.append(time.perf_counter() - started)
-    return max(minimum, math.ceil(.5 / max(statistics.median(timings), 1e-6)))
+    return max(minimum, math.ceil(1.0 / max(statistics.median(timings), 1e-6)))
 
 
 def run(output, repetitions=5):
@@ -82,7 +82,8 @@ def run(output, repetitions=5):
     report = {"baselineCommit": git("rev-parse", BASELINE), "optimizedCommit": git("rev-parse", "HEAD"),
               "python": platform.python_version(), "repetitions": repetitions,
               "networkRequestAttempts": 0, "trials": [], "summaries": [],
-              "minimumBaselineTrialSeconds": .5,
+              "targetBaselineTrialSeconds": 1.0,
+              "pairing": "Ten interleaved blocks per repetition; alternating implementation order per block",
               "loopCalibration": "Three untimed baseline calls; same loop count for both implementations"}
     cases = []
     inputs = []
@@ -122,17 +123,28 @@ def run(output, repetitions=5):
                 records = []
                 for repeat in range(repetitions):
                     pair = []
-                    ordered = (("baseline", old), ("optimized", new))
-                    if repeat % 2:
-                        ordered = tuple(reversed(ordered))
-                    for implementation, task in ordered:
-                        task()  # warm pure helper caches on both sides
-                        gc.collect()
-                        started = time.perf_counter()
-                        for _ in range(loops):
-                            value = task()
-                        seconds = time.perf_counter() - started
-                        record = {"case": label, "implementation": implementation, "repeat": repeat, "loops": loops, "seconds": seconds, "sha256": digest(value)}
+                    old()
+                    new()
+                    gc.collect()
+                    elapsed = {"baseline": 0.0, "optimized": 0.0}
+                    cpu = {"baseline": 0.0, "optimized": 0.0}
+                    results = {}
+                    block_count = min(10, loops)
+                    for block in range(block_count):
+                        block_loops = loops // block_count + (block < loops % block_count)
+                        ordered = (("baseline", old), ("optimized", new))
+                        if (repeat + block) % 2:
+                            ordered = tuple(reversed(ordered))
+                        for implementation, task in ordered:
+                            cpu_started = time.process_time()
+                            started = time.perf_counter()
+                            for _ in range(block_loops):
+                                value = task()
+                            elapsed[implementation] += time.perf_counter() - started
+                            cpu[implementation] += time.process_time() - cpu_started
+                            results[implementation] = value
+                    for implementation in ("baseline", "optimized"):
+                        record = {"case": label, "implementation": implementation, "repeat": repeat, "loops": loops, "seconds": elapsed[implementation], "cpuSeconds": cpu[implementation], "sha256": digest(results[implementation])}
                         pair.append(record)
                         records.append(record)
                         report["trials"].append(record)
