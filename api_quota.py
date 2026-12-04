@@ -7,13 +7,14 @@ pause submissions at configured safety ceilings.
 from __future__ import annotations
 
 import json
+import pickle
 import math
 import queue
 import statistics
 import threading
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,32 @@ from typing import Any, Callable, Iterable, Mapping
 from contextlib import contextmanager
 
 API_QUOTA_TELEMETRY_VERSION = "1.1"
+
+# Every field read by historical aggregates, grouping and window assignment.
+_STAT_FIELDS = (
+    "latencyMs", "queueWaitMs", "quotaScope", "weightUtilizationPct",
+    "usedWeight1m", "fundingRequestsLast5m", "oiRequestsLast5m",
+    "estimatedWeight", "httpStatus", "concurrencyAtRequest", "errorType",
+    "httpAttempt", "responseBytes", "stage", "endpointFamily", "completedAtUtc",
+)
+_STAT_SCALAR_TYPES = frozenset((str, int, float, bool, type(None)))
+
+
+def _stat_projection(events):
+    rows = tuple(tuple(map(event.get, _STAT_FIELDS)) for event in events)
+    if any(
+        type(value) not in _STAT_SCALAR_TYPES
+        or (type(value) is float and not math.isfinite(value))
+        for row in rows for value in row
+    ):
+        return None
+    return rows
+
+
+def _stat_signature(rows):
+    # Serialization only, never unpickled or persisted. Preserve scalar types
+    # and IEEE signed zero; list length or object identity cannot detect edits.
+    return pickle.dumps(rows, protocol=5)
 
 TELEMETRY_OFF = "OFF"
 TELEMETRY_SUMMARY = "SUMMARY"
@@ -365,6 +392,9 @@ class RateLimitTelemetry:
         self._peak_inflight_estimated_futures_weight = 0
         self._reservations: dict[str, dict[str, Any]] = {}
         self._events: list[dict[str, Any]] = []
+        self._stats_cache_lock = threading.RLock()
+        self._historical_cache = None
+        self._window_cache = OrderedDict()
         self._point_events: dict[int, list[dict[str, Any]]] = defaultdict(list)
         self._status_counts: dict[int, int] = defaultdict(int)
         self._error_type_counts: dict[str, int] = defaultdict(int)
@@ -475,6 +505,7 @@ class RateLimitTelemetry:
     def restore_summary(self, summary: Mapping[str, Any] | None) -> None:
         if not summary:
             return
+        self._invalidate_statistics_cache()
         now = self._now()
         with self._lock:
             self._restored_summary = dict(summary)
@@ -496,6 +527,7 @@ class RateLimitTelemetry:
             }
 
     def attach_run_directory(self, run_dir: Path | str, *, resume: bool = False) -> None:
+        self._invalidate_statistics_cache()
         run_dir = Path(run_dir)
         run_dir.mkdir(parents=True, exist_ok=True)
         self._run_dir = run_dir
@@ -1343,12 +1375,115 @@ class RateLimitTelemetry:
             "responseBytes": sum(int(item.get("responseBytes") or 0) for item in events),
         }
 
+    def _invalidate_statistics_cache(self):
+        with self._stats_cache_lock:
+            self._historical_cache = None
+            self._window_cache.clear()
+
+    def _historical_statistics(self, events, projection):
+        if projection is None:
+            raw = self._aggregate_events(events)
+            return raw, {
+                name: dict(raw) if len(group) == len(events) else self._aggregate_events(group)
+                for name, group in self._group_events(events, "stage").items()
+            }, {
+                name: dict(raw) if len(group) == len(events) else self._aggregate_events(group)
+                for name, group in self._group_events(events, "endpointFamily").items()
+            }
+        signature = _stat_signature(projection)
+        with self._stats_cache_lock:
+            previous = self._historical_cache
+            if previous is not None and previous[0] == signature:
+                return previous[1]
+            frozen = [dict(zip(_STAT_FIELDS, row)) for row in projection]
+            raw = self._aggregate_events(frozen)
+            groups_out, group_cache = [], {}
+            old_groups = previous[2] if previous is not None else {}
+            for field in ("stage", "endpointFamily"):
+                grouped = defaultdict(list)
+                for row, event in zip(projection, frozen):
+                    grouped[str(event.get(field) or "UNKNOWN")].append(row)
+                result = {}
+                for name, rows in grouped.items():
+                    key = (field, name)
+                    group_signature = _stat_signature(rows)
+                    old = old_groups.get(key)
+                    if len(rows) == len(frozen):
+                        aggregate = dict(raw)
+                    elif old is not None and old[0] == group_signature:
+                        aggregate = old[1]
+                    else:
+                        aggregate = self._aggregate_events([dict(zip(_STAT_FIELDS, row)) for row in rows])
+                    result[name] = aggregate
+                    group_cache[key] = (group_signature, aggregate)
+                groups_out.append(result)
+            result = (raw, *groups_out)
+            self._historical_cache = (signature, result, group_cache)
+            return result
+
     def _build_windows(
         self, window_seconds: int = 5, *, utilization_only: bool = False,
+        _snapshot=None, _projection=None,
     ) -> list[dict[str, Any]]:
+        if _snapshot is None:
+            with self._lock:
+                events = list(self._events)
+            projection = _stat_projection(events)
+        else:
+            events, projection = _snapshot, _projection
+        if projection is None:
+            return self._build_windows_uncached(window_seconds, utilization_only=utilization_only, events=events)
+        signature = _stat_signature(projection)
+        duration_key = (type(window_seconds), window_seconds)
+        with self._stats_cache_lock:
+            duration = self._window_cache.get(duration_key, {})
+            old = duration.get(utilization_only)
+            if old is not None and old[0] == signature:
+                current = old[1]
+            else:
+                buckets = defaultdict(list)
+                time_index = _STAT_FIELDS.index("completedAtUtc")
+                for row in projection:
+                    try:
+                        parsed = datetime.fromisoformat(row[time_index])
+                        timestamp = parsed.timestamp()
+                    except (TypeError, ValueError):
+                        continue
+                    # Naive timestamps depend on mutable host timezone settings.
+                    if parsed.tzinfo is None:
+                        return self._build_windows_uncached(window_seconds, utilization_only=utilization_only, events=events)
+                    buckets[int(timestamp // window_seconds) * window_seconds].append(row)
+                current, bucket_cache = [], {}
+                for bucket in sorted(buckets):
+                    rows = buckets[bucket]
+                    fingerprint = _stat_signature(rows)
+                    previous = old[2].get(bucket) if old is not None else None
+                    if previous is not None and previous[0] == fingerprint:
+                        aggregate = previous[1]
+                    elif utilization_only:
+                        values = [float(row[3]) for row in rows if row[2] == "FUTURES" and row[3] is not None]
+                        aggregate = {"peakUtilizationPct": max(values) if values else None}
+                    else:
+                        aggregate = self._aggregate_events([dict(zip(_STAT_FIELDS, row)) for row in rows])
+                    bucket_cache[bucket] = (fingerprint, aggregate)
+                    current.append({
+                        "windowStartedAtUtc": datetime.fromtimestamp(bucket, timezone.utc).isoformat(timespec="seconds"),
+                        "windowSeconds": window_seconds, **aggregate,
+                    })
+                duration[utilization_only] = (signature, current, bucket_cache)
+                self._window_cache[duration_key] = duration
+            if duration_key in self._window_cache:
+                self._window_cache.move_to_end(duration_key)
+            while len(self._window_cache) > 4:
+                self._window_cache.popitem(last=False)
+            # Restored windows are deliberately merged afresh, not cached.
+            by_key = {(row.get("windowStartedAtUtc"), row.get("windowSeconds")): dict(row)
+                      for row in self._previous_windows}
+            by_key.update({(row["windowStartedAtUtc"], row["windowSeconds"]): dict(row) for row in current})
+            return [by_key[key] for key in sorted(by_key)]
+
+    def _build_windows_uncached(self, window_seconds, *, utilization_only, events):
         buckets: dict[int, list[dict[str, Any]]] = defaultdict(list)
-        with self._lock:
-            events = list(self._events)
         for event in events:
             try:
                 timestamp = datetime.fromisoformat(event["completedAtUtc"]).timestamp()
@@ -1474,25 +1609,12 @@ class RateLimitTelemetry:
                 "OPEN_INTEREST_HISTORY_5M"
             ]
             active_reservations = len(self._reservations)
-        raw_aggregate = self._aggregate_events(events)
+        projection = _stat_projection(events)
+        raw_aggregate, current_by_stage, current_by_endpoint = self._historical_statistics(events, projection)
         aggregate = dict(raw_aggregate)
         aggregate["retryCount"] = max(
             self._retry_count, int(aggregate.get("retryCount") or 0)
         )
-        current_by_stage = {
-            str(name): (
-                dict(raw_aggregate) if len(group) == len(events)
-                else self._aggregate_events(group)
-            )
-            for name, group in self._group_events(events, "stage").items()
-        }
-        current_by_endpoint = {
-            str(name): (
-                dict(raw_aggregate) if len(group) == len(events)
-                else self._aggregate_events(group)
-            )
-            for name, group in self._group_events(events, "endpointFamily").items()
-        }
         restored_by_stage = restored.get("byStage") or {}
         restored_by_endpoint = restored.get("byEndpointFamily") or {}
         by_stage = {
@@ -1576,7 +1698,7 @@ class RateLimitTelemetry:
         )
         funding_pct = funding_peak / 500 * 100
         oi_pct = oi_peak / 1000 * 100
-        windows = self._build_windows(utilization_only=True)
+        windows = self._build_windows(utilization_only=True, _snapshot=events, _projection=projection)
         seconds_in_target_band = int(
             restored_general.get("secondsInTargetBand") or 0
         ) + sum(
