@@ -11,6 +11,7 @@ gereksinimleri [çalışma planında](BACKTEST_DATA_UPGRADE_PLAN.md) korunur.
 | `126a089` | Kota özetinde aynı grubu tekrar hesaplamama, kullanım pencerelerinde gereken alanları hesaplama | Tam pencere çıktıları, stage/endpoint sayıları, retry ve canlı kota zaman aşımı |
 | `b7185fd` | Stage 4 materialize envanterini toplama sonunda bir kez yazma | Her grup için kalıcı günlük checkpoint'i, yazım sonrası ACK ve kesintiden devam |
 | `e752385` | Batch taramalarında sembol/zaman dilimi başına UTC günlük 15m/1h ham mum paylaşımı | API'nin ham limit penceresi ve kapanış filtresi, aynı ham değerler ve cutoff |
+| `75c83c5`, `ef8eaf8` | Timeline append'inde doğrulanmış sıkıştırılmış içeriğe bağlı önbellek ve kullanılmayan nesne kopyasını kaldırma | Her referansta dosya okuma/hash kontrolü, tam journal zinciri, fsync, envanter onarımı ve public replay doğrulaması |
 
 Günlük mum önbelleği batch içinde otomatik kullanılır. Her sembol/zaman dilimi
 için bir gün ve ısınma aralığı bellekte tutulur. Desteklenmeyen sorgu, boşluk,
@@ -75,6 +76,14 @@ oldu; önceki kayıtlı değer 127,46 dakikaydı. Bu iki farklı zamandaki tek k
 gözlenen farkıdır; sistem/cache koşulları tamamen sabitlenmedi ve toplam
 backtest hızlanması anlamına gelmez. Çıktılar ve bütün kaynak dosyaları eşleşti.
 226 test ve 148 alt test geçti. Ayrıntılar aynı raporun uygulama bölümündedir.
+
+4 Aralık checkpoint uygulaması tamamlandı. Aynı kayıtlı girdilerle timeline
+append + kalıcı manifest checkpoint'i, 385. noktada üç sıcak denemenin
+ortancasında 31,7966 → 1,4847 saniye oldu (21,42 kat). 25. ve 100. noktalarda
+11,93 ve 22,49 kat ölçüldü. Üç çıktı dosyası birebir eşleşti, bütün 18.475 kaynak
+dosya aynı kaldı ve ağ isteği olmadı. İlgili toplam 157 test ve 98 alt test geçti.
+Bu, toplam backtest veya main'in tüm checkpoint işleri için hızlanma oranı
+değildir. [Yöntem, güvenlik sınırları ve geri dönüş](BACKTEST_CHECKPOINT_CACHE.md).
 
 Yerel ölçüm ayrıntıları `integration_backups/performance-p00/` altında tutulur
 ve ham arşivlerle birlikte Git dışında bırakılır.

@@ -86,6 +86,13 @@ Frozen Tail aşamasında model ve referans paketinin konumu gerekecek. P00
 simetrik yüzde 1, yüzde 2 ve yüzde 3 bariyerleri ve dört saatlik ufuk olarak
 belirledi.
 
+4 Aralık'ta timeline checkpoint doğrulama önbelleği de motora uygulandı.
+Dosya içeriği her referansta okunup hash'lenir; daha önce doğrulanmış aynı
+içerikte açma ve JSON doğrulaması tekrarlanmaz. Kayıtlı 385. noktanın sıcak
+timeline append + manifest checkpoint'i ortancası 31,80 → 1,48 saniye oldu.
+Tam backtest çalıştırılmadı; kapsam ve kalıcı yazım güvenceleri korunur.
+[Uygulama, kabul ölçümleri ve geri dönüş](BACKTEST_CHECKPOINT_CACHE.md).
+
 
 1m First-TP/SL modülü `post_entry_research/first_touch_1m.py` içindedir. Yeni
 batch komutuna `--first-touch-1m` eklenir. Kapsam `firstTouch1mEnabled` alanıyla
