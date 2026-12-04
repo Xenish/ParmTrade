@@ -218,7 +218,7 @@ from post_entry_research.temporal_prefetch import (
     ATTESTATION_SCHEMA_VERSION,
     MANIFEST_FILENAME as POST_ENTRY_TEMPORAL_CACHE_MANIFEST_FILENAME,
     POST_ENTRY_CACHE_DEFAULT_MODE, PostEntryTemporalPrefetch,
-    normalize_post_entry_cache_mode,
+    normalize_post_entry_cache_mode, _load_attestation, _initialize_cache_manifest,
 )
 from post_entry_research.artifact_conflicts import (
     assert_no_artifact_conflicts, assert_no_numbered_conflict_copies,
@@ -3181,7 +3181,10 @@ def parse_arguments(argv=None):
     parser.add_argument(
         "--post-entry-cache-mode", choices=("off", "shadow", "safe"),
         default=None,
-        help="Stage-4 funding/spot cache modu; yeni run varsayılanı shadow",
+        help=(
+            f"Stage-4 funding/spot cache modu; yeni run varsayılanı {POST_ENTRY_CACHE_DEFAULT_MODE} "
+            "(PASSED attestation gerekir); eski doğrudan sorgu/karşılaştırma modu shadow"
+        ),
     )
     parser.add_argument(
         "--first-touch-1m", action="store_const", const=True, default=None,
@@ -11097,6 +11100,20 @@ def run_batch_historical(
         if quota_mode == QUOTA_ADAPTIVE_PROBE:
             raise ValueError("Adaptive mode legacy worker override ile birlikte kullanılamaz.")
 
+    # A fresh safe run needs proof before expensive scanning or run creation.
+    # Resumes restore their persisted mode and embedded proof below instead.
+    initial_cache_attestation = initial_cache_attestation_hash = None
+    if (
+        not resume_directory
+        and enable_post_entry_collection
+        and POST_ENTRY_CONFIG.enabled
+        and benchmark_scope != BENCHMARK_SCAN_ONLY
+        and post_entry_cache_mode == "safe"
+    ):
+        initial_cache_attestation, initial_cache_attestation_hash = (
+            _load_attestation(post_entry_cache_attestation)
+        )
+
     run_started = datetime.now(timezone.utc)
     run_started_monotonic = time.monotonic()
     requested_run_id = (
@@ -11255,6 +11272,14 @@ def run_batch_historical(
                         "Temporal cache manifestsiz başlamış Stage-4 yalnız off modda resume edilebilir."
                     )
                 post_entry_cache_mode = "off"
+            elif not post_entry_cache_mode_explicit:
+                # Before this default change, pre-Stage-4 runs without a
+                # manifest implicitly used shadow. Keep that legacy choice.
+                post_entry_cache_mode = "shadow"
+            if post_entry_cache_attestation is not None and post_entry_cache_mode != "safe":
+                raise ValueError(
+                    "post-entry cache attestation yalnız safe modda kullanılabilir."
+                )
             if must_resume_post_entry_stage4 and not enable_post_entry_collection:
                 raise ValueError(
                     "POST_ENTRY_STAGE_4 başlamış bir run resume sırasında "
@@ -11472,6 +11497,17 @@ def run_batch_historical(
 
         if not resume_directory:
             run_dir = create_batch_run_directory(batch_context)
+            if (
+                enable_post_entry_collection and POST_ENTRY_CONFIG.enabled
+                and benchmark_scope != BENCHMARK_SCAN_ONLY
+            ):
+                _initialize_cache_manifest(
+                    run_dir, post_entry_cache_mode,
+                    initial_cache_attestation, initial_cache_attestation_hash,
+                )
+                # The validated proof is frozen in the run. An external proof
+                # file need not remain available throughout a long scan.
+                post_entry_cache_attestation = None
             timeline = []
             payload_store = ResearchPayloadStore(
                 run_dir, create=True, defer_manifest_materialization=True

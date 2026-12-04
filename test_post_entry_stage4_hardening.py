@@ -664,7 +664,8 @@ class BatchEndToEndStage4Test(unittest.TestCase):
                  patch("main.get_micro_reversal_5m_klines", return_value=[]) as universal_5m, \
                  patch("main.build_post_entry_point_in_time_observation", side_effect=lambda s, t, **k: point_calls.append((s, t)) or observation(s, t)):
                 code = main.run_batch_historical(
-                    context, enable_tp_sl=False, parallel_profile="P0"
+                    context, enable_tp_sl=False, parallel_profile="P0",
+                    post_entry_cache_mode="shadow",
                 )
             network.assert_not_called()
             universal_5m.assert_called_once()
@@ -782,7 +783,9 @@ class BatchEndToEndStage4Test(unittest.TestCase):
                  patch("main.get_market_structure_backtest_history", return_value={"15m": [], "1h": []}), \
                  patch("main.build_post_entry_point_in_time_observation", side_effect=point_observation):
                 with self.assertRaisesRegex(RuntimeError, "written=1/17"):
-                    main.run_batch_historical(context, enable_tp_sl=False)
+                    main.run_batch_historical(
+                        context, enable_tp_sl=False, post_entry_cache_mode="shadow"
+                    )
                 run_dir = next(root.iterdir())
                 with self.assertRaisesRegex(
                     ValueError, "resume sırasında post-entry collection kapatılamaz"

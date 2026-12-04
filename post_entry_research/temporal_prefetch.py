@@ -14,7 +14,7 @@ from .durability import fsync_parent_directory
 
 POST_ENTRY_CACHE_VERSION = "1.1"
 POST_ENTRY_CACHE_MODES = ("off", "shadow", "safe")
-POST_ENTRY_CACHE_DEFAULT_MODE = "shadow"
+POST_ENTRY_CACHE_DEFAULT_MODE = "safe"
 FUNDING_LOOKBACK_MS = 7 * 86_400_000
 SPOT_INTERVAL_MS = 15 * 60_000
 SPOT_ENDPOINT_LIMIT = 30
@@ -368,13 +368,43 @@ def _validate_attestation_payload(payload) -> tuple[dict, str]:
 
 def _load_attestation(path: str | Path | None) -> tuple[dict, str]:
     if path is None:
-        raise ValueError("safe post-entry cache mode attestation gerektirir.")
+        raise ValueError(
+            "safe post-entry cache modu PASSED attestation gerektirir: "
+            "--post-entry-cache-attestation <parity.json>. "
+            "Kanıt üretmek için --post-entry-cache-mode shadow kullanın."
+        )
     source = Path(path).expanduser().resolve()
     try:
         payload = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f"Post-entry cache attestation okunamadı: {error}") from error
     return _validate_attestation_payload(payload)
+
+
+def _initialize_cache_manifest(run_dir, mode, attestation_payload, attestation_hash):
+    """Freeze the selection before scanning, also for pre-Stage-4 resumes."""
+    path = Path(run_dir) / MANIFEST_FILENAME
+    expected = {
+        "schemaVersion": "1.0",
+        "cacheVersion": POST_ENTRY_CACHE_VERSION,
+        "policyHash": POST_ENTRY_CACHE_POLICY_HASH,
+        "mode": mode,
+        "attestationHash": attestation_hash,
+        "attestation": copy.deepcopy(attestation_payload),
+    }
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise TemporalPrefetchArtifactError(
+                f"Temporal cache manifest okunamadı: {error}"
+            ) from error
+        if existing != expected:
+            raise TemporalPrefetchArtifactError(
+                "Resume temporal cache mode/sürüm/attestation sözleşmesi değiştirilemez."
+            )
+        return
+    _atomic_write_json(path, expected)
 
 
 class PostEntryTemporalPrefetch:
@@ -582,28 +612,10 @@ class PostEntryTemporalPrefetch:
         self.expected_comparison_count = len(self._workload_comparison_keys)
 
     def _initialize_manifest(self) -> None:
-        path = self.run_dir / MANIFEST_FILENAME
-        expected = {
-            "schemaVersion": "1.0",
-            "cacheVersion": POST_ENTRY_CACHE_VERSION,
-            "policyHash": POST_ENTRY_CACHE_POLICY_HASH,
-            "mode": self.mode,
-            "attestationHash": self._attestation_hash,
-            "attestation": copy.deepcopy(self._attestation_payload),
-        }
-        if path.exists():
-            try:
-                existing = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError) as error:
-                raise TemporalPrefetchArtifactError(
-                    f"Temporal cache manifest okunamadı: {error}"
-                ) from error
-            if existing != expected:
-                raise TemporalPrefetchArtifactError(
-                    "Resume temporal cache mode/sürüm/attestation sözleşmesi değiştirilemez."
-                )
-            return
-        _atomic_write_json(path, expected)
+        _initialize_cache_manifest(
+            self.run_dir, self.mode,
+            self._attestation_payload, self._attestation_hash,
+        )
 
     def _symbol_lock(self, symbol: str) -> threading.Lock:
         with self._locks_guard:

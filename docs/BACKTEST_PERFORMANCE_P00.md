@@ -106,3 +106,31 @@ Değişiklikler GitHub'da ayrı commit'ler olarak saklanır. İstenilen performa
 adımı kendi commit'i üzerinden `git revert <commit>` ile geri alınabilir.
 Tam paketi geri almak için performans commit'leri en yeniden eskiye
 `e752385`, `b7185fd`, `126a089`, `9ae91e9` sırasıyla revert edilir.
+
+## Funding/spot cache modları — 4 Aralık 2026
+
+Yeni tam backtest'lerde varsayılan `safe` oldu. Eski varsayılan davranış
+`--post-entry-cache-mode shadow` ile açıkça seçilebilir.
+
+| Mod | Davranış | PASSED kanıtı |
+| --- | --- | --- |
+| `safe` (varsayılan) | Uygun önbelleği kullanır; karşılanamayan noktada doğrudan sorguya döner | Gerekli |
+| `shadow` | Doğrudan sorgu sonucunu kullanır, önbellekle eşleşmesini kaydeder | Üretir |
+| `off` | Funding/spot veri önbelleği kullanmadan doğrudan sorgular | Gerekmez |
+
+Yeni `safe` run için `--post-entry-cache-attestation /yol/parity.json` verilmelidir.
+Dosyanın PASSED, schema ve policy kontrolleri taramadan önce yapılır; eksik veya
+geçersiz kanıt başlangıçta açık hata verir. Sembol/zaman ve spot eşlemesi kapsamı
+Stage 4 başlamadan doğrulanır; kapsamı karşılamayan kanıtla cache kullanılmaz.
+
+Mod ve doğrulanmış kanıt, run oluşturulunca mevcut temporal manifest biçiminde
+saklanır. Böylece tarama sırasında kesilen run da kayıtlı seçimiyle devam eder;
+harici kanıt dosyasının tarama boyunca yerinde kalması gerekmez. Devam eden
+run'ın modu sessizce değiştirilmez. Eski, manifestsiz run'larda Stage 4 başlamışsa
+`off`, henüz başlamamışsa eski varsayılan `shadow` korunur.
+
+Bu değişiklik cache seçim/cutoff kurallarını veya veri sütunlarını değiştirmez.
+Geri dönüş etiketi: `backup/pre-default-safe-20261204T083450Z` (`97a4779`).
+Varsayılan seçim, erken kanıt kontrolü, kayıtlı kanıtla devam, açık shadow/off
+modları ve mevcut Stage 4/storage kontrollerinde 182 test ve 102 alt test geçti.
+Testlerde ağ engellendi; ağ isteği girişimi 0. Gerçek backtest çalıştırılmadı.

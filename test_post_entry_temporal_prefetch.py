@@ -2,15 +2,17 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import main
 from post_entry_research.temporal_prefetch import (
     ATTESTATION_SCHEMA_VERSION, FUNDING_FILENAME, MANIFEST_FILENAME,
     PARITY_FILENAME, POST_ENTRY_CACHE_POLICY_HASH,
-    POST_ENTRY_CACHE_VERSION,
+    POST_ENTRY_CACHE_VERSION, POST_ENTRY_CACHE_DEFAULT_MODE,
     PostEntryTemporalPrefetch, TemporalPrefetchArtifactError,
-    TemporalPrefetchLegacyMigrationRequired,
+    TemporalPrefetchLegacyMigrationRequired, normalize_post_entry_cache_mode,
+    _initialize_cache_manifest, _load_attestation,
 )
 
 
@@ -440,6 +442,110 @@ class RangePaginationTest(unittest.TestCase):
         self.assertTrue(result["complete"])
         self.assertEqual(len(result["records"]), 1001)
         self.assertEqual(get.call_count, 2)
+
+
+class SafeDefaultConfigurationTest(unittest.TestCase):
+    def test_default_is_safe_and_cli_keeps_unspecified_mode_for_resume(self):
+        self.assertEqual(POST_ENTRY_CACHE_DEFAULT_MODE, "safe")
+        self.assertEqual(normalize_post_entry_cache_mode(None), "safe")
+        self.assertIsNone(main.parse_arguments([]).post_entry_cache_mode)
+        for mode in ("shadow", "off", "safe"):
+            args = main.parse_arguments(["--post-entry-cache-mode", mode])
+            self.assertEqual(normalize_post_entry_cache_mode(args.post_entry_cache_mode), mode)
+
+    def test_default_safe_uses_prefetch_with_passed_proof(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proof = passed_attestation(Path(tmp) / "passed.json")
+            cache = PostEntryTemporalPrefetch(
+                run_dir=Path(tmp) / "run", mode=None,
+                bounds_by_symbol={"TESTUSDT": (CUTOFF, CUTOFF)},
+                funding_fetcher=complete_funding, spot_fetcher=complete_spot,
+                spot_symbols={"TESTUSDT"}, spot_aliases={},
+                attestation_path=proof, expected_comparison_count=1,
+            )
+            with patch.object(cache, "funding_fetcher", wraps=complete_funding) as fetch:
+                result = cache.resolve_funding(
+                    "TESTUSDT", CUTOFF,
+                    lambda: self.fail("Default safe mode must use the verified cache"),
+                )
+            self.assertEqual(result, 0.01)
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(cache.mode, "safe")
+
+    def test_proof_is_embedded_before_stage4_and_external_file_is_not_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proof = Path(passed_attestation(Path(tmp) / "passed.json"))
+            payload, sha = _load_attestation(proof)
+            root = Path(tmp) / "run"
+            _initialize_cache_manifest(root, "safe", payload, sha)
+            proof.unlink()
+            cache = PostEntryTemporalPrefetch(
+                run_dir=root, mode=None,
+                bounds_by_symbol={"TESTUSDT": (CUTOFF, CUTOFF)},
+                funding_fetcher=complete_funding, spot_fetcher=complete_spot,
+                spot_symbols={"TESTUSDT"}, spot_aliases={},
+                expected_comparison_count=1,
+            )
+            self.assertEqual(cache.mode, "safe")
+            self.assertEqual(cache._attestation_hash, sha)
+
+    def test_early_manifest_preserves_explicit_modes_and_rejects_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for mode in ("shadow", "off"):
+                with self.subTest(mode=mode):
+                    root = Path(tmp) / mode
+                    _initialize_cache_manifest(root, mode, None, None)
+                    self.assertEqual(json.loads((root / MANIFEST_FILENAME).read_text())["mode"], mode)
+                    _initialize_cache_manifest(root, mode, None, None)
+                    with self.assertRaises(TemporalPrefetchArtifactError):
+                        _initialize_cache_manifest(root, "safe", None, None)
+
+    def test_missing_proof_fails_before_lock_catalog_or_scan(self):
+        with patch.object(main, "POST_ENTRY_CONFIG", SimpleNamespace(enabled=True)), \
+             patch.object(main, "acquire_batch_lock") as lock, \
+             patch.object(main, "get_exchange_symbols") as catalog:
+            with self.assertRaisesRegex(ValueError, "--post-entry-cache-attestation.*shadow"):
+                main.run_batch_historical(object())
+        lock.assert_not_called()
+        catalog.assert_not_called()
+
+    def test_invalid_proof_fails_before_lock_catalog_or_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proof = Path(tmp) / "failed.json"
+            proof.write_text(json.dumps({"overallStatus": "FAILED"}))
+            with patch.object(main, "POST_ENTRY_CONFIG", SimpleNamespace(enabled=True)), \
+                 patch.object(main, "acquire_batch_lock") as lock, \
+                 patch.object(main, "get_exchange_symbols") as catalog:
+                with self.assertRaisesRegex(ValueError, "PASSED"):
+                    main.run_batch_historical(object(), post_entry_cache_attestation=proof)
+            lock.assert_not_called()
+            catalog.assert_not_called()
+
+    def assert_reaches_startup(self, **kwargs):
+        # Stop before starting a run, invoking APIs, or writing any artifacts.
+        with patch.object(main, "POST_ENTRY_CONFIG", SimpleNamespace(enabled=True)), \
+             patch.object(main, "batch_run_base_name", return_value="dry-config"), \
+             patch.object(main, "acquire_batch_lock", side_effect=RuntimeError("startup sentinel")) as lock, \
+             patch.object(main, "get_exchange_symbols") as catalog:
+            with self.assertRaisesRegex(RuntimeError, "startup sentinel"):
+                main.run_batch_historical(object(), **kwargs)
+        lock.assert_called_once()
+        catalog.assert_not_called()
+
+    def test_valid_proof_allows_default_safe_startup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proof = passed_attestation(Path(tmp) / "passed.json")
+            self.assert_reaches_startup(post_entry_cache_attestation=proof)
+
+    def test_explicit_shadow_and_off_do_not_require_proof(self):
+        for mode in ("shadow", "off"):
+            with self.subTest(mode=mode):
+                self.assert_reaches_startup(post_entry_cache_mode=mode)
+
+    def test_scan_only_disabled_collection_and_resume_skip_fresh_proof_requirement(self):
+        self.assert_reaches_startup(benchmark_scope=main.BENCHMARK_SCAN_ONLY)
+        self.assert_reaches_startup(enable_post_entry_collection=False)
+        self.assert_reaches_startup(resume_directory="existing-run")
 
 
 if __name__ == "__main__":
