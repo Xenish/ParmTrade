@@ -68,6 +68,14 @@ tam koşuda çıktılar eşleşti ve bütün kaynak dosyaları aynı kaldı.
 [Tam rapor ve ilk optimizasyonun uygulama tarifi](BACKTEST_FINALIZATION_BENCHMARK.md)
 ayrı belgede kayıtlıdır. Bu yeni ölçüm adımında motor davranışı değiştirilmedi.
 
+Ardından normalizasyon/tokenizasyon önbelleği `b1b8f72` ile motora uygulandı.
+Gerçek eski/yeni kodun kontrollü anahtar mikroölçümünde aynı sonuçlarla 3,31 kat
+hız görüldü. Yeni motorla aynı arşivde provenance ve kalite toplamı 61,01 dakika
+oldu; önceki kayıtlı değer 127,46 dakikaydı. Bu iki farklı zamandaki tek koşunun
+gözlenen farkıdır; sistem/cache koşulları tamamen sabitlenmedi ve toplam
+backtest hızlanması anlamına gelmez. Çıktılar ve bütün kaynak dosyaları eşleşti.
+226 test ve 148 alt test geçti. Ayrıntılar aynı raporun uygulama bölümündedir.
+
 Yerel ölçüm ayrıntıları `integration_backups/performance-p00/` altında tutulur
 ve ham arşivlerle birlikte Git dışında bırakılır.
 

@@ -16,7 +16,7 @@ maliyetlerine odaklanır. Ölçümler ve geri dönüş commit'leri
 
 | Öncelik | Gereksinim | Mevcut durum | Yapılacak iş ve kabul ölçütü |
 | --- | --- | --- | --- |
-| P00 | Toplam backtest süresi | Günlük 15m/1h ham mum paylaşımı, daha az envanter kopyası, tek final manifest ihracı ve daha ucuz kota özetleri uygulandı. | Aynı kapsamda sinyal/feature/ham veri eşitliğini doğrulamak; kısa gerçek iş yüklerinde süre ve istek sayısını ölçmek. Tam backtest süresi ayrıca ölçülecek. |
+| P00 | Toplam backtest süresi | Günlük 15m/1h ham mum paylaşımı, daha az envanter kopyası, tek final manifest ihracı, daha ucuz kota özetleri ve sınırlı anahtar normalizasyon/tokenizasyon önbelleği uygulandı. | Aynı kapsamda sinyal/feature/ham veri eşitliğini doğrulamak; kısa gerçek iş yüklerinde süre ve istek sayısını ölçmek. Tam backtest süresi ayrıca ölçülecek. |
 | P0 | Kesintisiz T−120 → T0 geçmişi | Universal 5m 65 dakikalık geçmiş indiriyor. Kalıcı Universal çıktısı T0'dan başlıyor. Market panelinde 15 dakikalık geçmiş var. | Her lifecycle için T−120 ve T0 dahil 25 kapanış sınırında 5 dakikalık barları saklamak. T−120'de kapanan bar için indirmeyi T−125'ten başlatmak. Gösterge ısınma verisini ayrıca kapsamak. Eksik barları açıkça işaretlemek ve kesintisiz kapsam oranını raporlamak. |
 | P0 | 1m veya daha hassas First-TP/SL sırası | 1m, dört saat ve simetrik yüzde 1/2/3 çiftleri için kaynak, etiket ve özet eklendi. | Yeni batch için `--first-touch-1m`, eski arşiv için ayrı çıktı komutu kullanılabilir. Aynı dakikada çift temas belirsiz kalır. Temas öncesi veri boşluğu kesin sıralama üretmez. Canlı Binance API üzerinden bir lifecycle için 240 mum ve üç etiket doğrulandı. |
 | P0 | Lifecycle benzersiz kimliği | Lifecycle ve path kimlikleri var. Yeni 1m çıktılarında ekonomik olay kimliği ve kaynak içeriğine bağlı kayıt kimliği eklendi. Eski ailelerde bloklar arası ortak bağlama işi sürüyor. | Kaynak borsa, sözleşme, sembol, yön ve başlangıç zamanını içeren ekonomik olay kimliği ile dataset/run gözlem kimliğini saklamak. Bloklar arasında tekrarları bu kimliklerle tespit etmek. Eski kimlikleri ilişki alanı olarak korumak. |
@@ -32,7 +32,7 @@ Uygulama sırası aşağıdaki bağımlılıkları izler.
 1. P00: checkpoint, envanter ve kota özeti maliyetlerini ayrı commit'lerde azaltmak.
 2. P00: mevcut 15m/1h ham mum pencerelerini paylaşarak HTTP tekrarlarını azaltmak.
 3. P00: sonuç eşitliği, kesintiden devam, istek sayısı ve süreyi karşılaştırmak.
-4. P00: tamamlanan finalization profilindeki alan adı normalizasyon/tokenizasyon adayını uygulayıp aynı arşivde toplam süre ve çıktı eşitliğini karşılaştırmak.
+4. P00: uygulanan normalizasyon/tokenizasyon önbelleğinin ardından kalan loader/decode tekrarlarını ve uçtan uca toplam süreyi ölçmek.
 5. Lifecycle kimliği, zaman sözleşmesi ve ham kaynak referanslarını tamamlamak.
 6. T−120 ön geçmişini eklemek; uygulanmış 1m First-TP/SL kapsamını korumak.
 7. Frozen çıktıları ve scanner dışı panel bağlantısını tamamlamak.
@@ -52,6 +52,14 @@ eklemektir. İzole anahtar mikrodenemesinde aynı sonuçlarla 3,53 kat hız gör
 toplam backtest kazanımı henüz ölçülmedi. [Tam ölçüm ve uygulama tarifi](BACKTEST_FINALIZATION_BENCHMARK.md)
 96 test ve 24 alt testle kontrol edildi. Veri kapsamı işleri yukarıdaki planda
 kalır; ilk uygulama önceliği P00'dır.
+
+Normalizasyon/tokenizasyon önbelleği daha sonra `b1b8f72` ile motora uygulandı.
+Gerçek kod mikroölçümünde aynı sonuçlarla 3,31 kat hız, yeni tam arşiv koşusunda
+provenance ve kalite için 61,01 dakika gözlendi. Önceki kayıtlı değer 127,46
+dakikaydı; farklı zamandaki bu tek koşulardan kesin uçtan uca hızlanma oranı
+çıkarılmaz. İki JSONL ve iki özet eşleşti, bütün kaynak dosyaları aynı kaldı.
+226 test ve 148 alt test geçti. Geri dönüş noktası
+`backup/pre-key-cache-2026-12-04` etiketidir. Veri kapsamı öncelikleri korunur.
 
 İlk performans değişikliği `ResearchPayloadStore.checkpoint_manifest` içinde
 aynı yazıcı kilidi altında yapılan ikinci tam günlük okumasını kaldırır. Mevcut

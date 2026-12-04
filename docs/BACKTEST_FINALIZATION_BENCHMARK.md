@@ -258,4 +258,69 @@ konumlandırma, sayaçlar ise kapsadıkları çağrıların doğrudan gözlemidi
 `406acea`; benchmark ilk commit'i `4aa5404`, tam profil aracı `bc8629e`.
 Kaynak/çalışma kopyaları, JSON raporları, profiller, mikrodeneme ve test logları
 `integration_backups/performance-finalization-2026-12-03/` altında Git dışında
-tutulur. Motor için yeni bir performans commit'i bu adımda üretilmedi.
+tutulur. Yukarıdaki ölçüm adımında motor için performans commit'i üretilmedi.
+
+## 4 Aralık 2026: Önbellek motora uygulandı
+
+Motor değişikliği `b1b8f72` commit'indedir. `feature_snapshot.py` içindeki iki
+metin dönüşümü artık exact `str` girdilerde ayrı, 8.192 girişle sınırlı LRU
+önbellekleri kullanır. Mevcut hesaplar cache dışı helper'larda korunur;
+non-string girdiler ve string subclass'lar eski dönüşüm yolundan geçer.
+Sonuçlar immutable string/tuple'dır. Orijinal harf ve ayraç farkları anahtarda
+korunur. Cache yalnızca süreç belleğinde tutulur.
+
+Future-key predicate'i, yasak alan kümeleri, recursive tarama, collector'ın
+path istisnaları ve kayıt doğrulama sıklığı değişmedi. Feature/schema sürümü
+aynıdır. Scanner'ın feature core üretimi ve Stage-4 doğrulamaları bu helper'ları
+doğrudan kullanır; değişiklik normal motor akışında otomatik etkindir.
+
+### Gerçek eski/yeni motor koduyla mikroölçüm
+
+Eski `80a21e0` motor kodu ayrı module namespace'ine yüklenip yeni motorla aynı
+süreçte karşılaştırıldı. İlk 100 compact kaydın 180.241 anahtar kullanımında
+normalizasyon, tokenizasyon ve bütün future-key sonuçları eşleşti. Beş eski/yeni
+çiftinde yeni önbellekler her ölçüm öncesinde temizlendi.
+
+| Yalnızca anahtar sınıflandırması | Medyan |
+| --- | --- |
+| Eski motor | 0,467758 sn |
+| Yeni motor | 0,141357 sn |
+
+Bu iş yükünde 3,31 kat hız görüldü. Bu değer tam validator veya toplam backtest
+hızlanması değildir; yukarıdaki eski 3,53 katlık prototype deneyinden ayrıdır.
+
+### Motor değişikliği sonrası tam arşiv kontrolü
+
+Profil kapalı yeni koşu, `b1b8f72` sürümü ve temiz çalışma ağacıyla tamamlandı.
+Kaynak başlangıç envanteri ve hazırlanmış çalışma girdileri eski koşuyla aynı.
+
+| Aşama | Önceki kayıtlı süre | Yeni motor | Gözlenen azalma |
+| --- | --- | --- | --- |
+| Provenance | 1.742,570 sn / 29,04 dk | 966,278 sn / 16,10 dk | %44,55 |
+| Kalite | 5.905,028 sn / 98,42 dk | 2.694,306 sn / 44,91 dk | %54,37 |
+| Toplam | 7.647,597 sn / 127,46 dk | 3.660,584 sn / 61,01 dk | %52,13 |
+
+Bu tablo aynı arşivdeki tek eski ve tek yeni koşunun gözlenen sürelerini
+gösterir. Koşular farklı zamanlarda alındı; sistem yükü ve işletim sistemi
+cache koşulları tamamen sabitlenmedi. Bu yüzden %52,13 evrensel veya yalnızca
+bu kod değişikliğinden kaynaklanan kesin bir oran olarak sunulmaz. Kontrollü
+mikroölçüm helper hızlanmasını, bu koşu ise tam arşivde işleyen motoru ve çıktı
+eşitliğini doğrular. Veri indirme ve tüm backtestin uçtan uca toplam süresi bu
+karşılaştırmanın kapsamı dışındadır.
+
+Yeni koşuda 30.500 provenance ve 69.945 kalite kaydının mantıksal SHA-256
+değerleri ile iki özet arşivle eşleşti. Her iki üreticinin resmi bağımsız yeniden
+doğrulaması da çalıştı. 18.475 kaynak dosyasında ve çalışma kopyasının hedef dışı
+girdilerinde değişiklik yok; `networkRequestAttempts=0`. Süreç tepe RSS belleği
+5.470.470.144 byte, yaklaşık 5,47 GB / 5,09 GiB oldu.
+
+226 test ve 148 alt test geçti. Altı yeni regresyon testi cold/warm cache,
+eviction/boyut sınırı, Unicode/casing/ayraçlar, unhashable ve mutable `__str__`
+girdileri, string subclass'lar, değişen yasak alan kuralları, warm cache sonrası
+nested leakage ve causal path istisnalarını kapsar. İlgili core, Stage-4,
+Stage-5/6 ve provenance/quality kontrolleri de geçti; testlerde gerçek HTTP
+engellendi.
+
+Geri dönüş etiketi `backup/pre-key-cache-2026-12-04`, önceki motor `80a21e0`.
+Yalnızca bu optimizasyon `git revert b1b8f72` ile geri alınabilir. Bu adımın ham
+ölçüm ve test dosyaları `integration_backups/key-cache-2026-12-04/` altındadır.
