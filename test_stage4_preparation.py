@@ -4,6 +4,9 @@ import subprocess
 import sys
 import types
 import unittest
+import tempfile
+import json
+from pathlib import Path
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -16,6 +19,9 @@ from post_entry_research.models import build_lifecycle_plan
 from post_entry_research.config import DEFAULT_POST_ENTRY_CONFIG
 from post_entry_research.tracker import PostEntryTrackerRepository
 from post_entry_research.scheduler import get_due_snapshot_obligations
+from post_entry_research.acquisition import FrozenMarketDataProvider
+from post_entry_research.state_store import PostEntryTrackerStateStore
+from market_structure_research.payload_store import ResearchPayloadStore, artifact_storage_contract
 
 
 BASELINE = "c57309439560f135cd16dd6494494f57fecf2f1e"
@@ -150,6 +156,28 @@ class GroupPreparationTest(unittest.TestCase):
             self.assertEqual(obs, before)
             actual[0][1]["data"].clear()
             self.assertEqual(collector._build_feature_row(obligations[0], obs, observation_source="POINT_IN_TIME_FETCH", thresholds=thresholds(), _prepared=context), expected[0])
+
+    def test_referenced_collector_bytes_and_dedup_counters_equal_reference(self):
+        outputs = []
+        for module in (self.old, collector):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                store = ResearchPayloadStore(root, create=True, defer_manifest_materialization=True)
+                store.checkpoint_manifest(materialize=False)
+                (root / "run_metadata.json").write_text(json.dumps({"mode": "BATCH_HISTORICAL", "artifactStorage": artifact_storage_contract()}))
+                repo = PostEntryTrackerRepository()
+                for i in range(3):
+                    repo.register_plan(build_lifecycle_plan(f"L{i}", "TESTUSDT", "LONG", ENTRY, 100. + i, DEFAULT_POST_ENTRY_CONFIG))
+                state = PostEntryTrackerStateStore(root / "post_entry_tracker_state.json")
+                state.save(repo)
+                provider = FrozenMarketDataProvider({("TESTUSDT", ENTRY): observation("TESTUSDT", ENTRY, market_structure=self.native)})
+                module.run_post_entry_collection_pass(
+                    repository=repo, state_store=state, timeline=[], provider=provider,
+                    run_dir=root, scan_end_ms=ENTRY, collection_as_of_ms=ENTRY,
+                    thresholds=thresholds(), max_workers=2,
+                )
+                outputs.append({str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()})
+        self.assertEqual(outputs[0], outputs[1])
 
 
 if __name__ == "__main__":
