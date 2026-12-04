@@ -94,6 +94,13 @@ class HistoryPreparationTest(unittest.TestCase):
             self.assertEqual(outputs[0], outputs[1])
             self.assertEqual(history, before)
 
+    def test_valid_observation_prepares_each_primary_timeframe_once(self):
+        data = {"15m": series(200, IV15, ENTRY), "1h": series(200, IV1H, ENTRY),
+                "historyCoverageByTimeframeMs": {"15m": ENTRY, "1h": ENTRY}}
+        with patch.object(main, "_closed_contiguous_history_view", wraps=main._closed_contiguous_history_view) as prepare:
+            observation_from_history(main.build_post_entry_point_in_time_observation, data)
+        self.assertEqual(prepare.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
