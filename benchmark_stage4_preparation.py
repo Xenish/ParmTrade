@@ -70,7 +70,7 @@ def calibrated_loops(task, minimum):
         started = time.perf_counter()
         task()
         timings.append(time.perf_counter() - started)
-    return max(minimum, math.ceil(1.0 / max(statistics.median(timings), 1e-6)))
+    return max(minimum, math.ceil(2.0 / max(statistics.median(timings), 1e-6)))
 
 
 def run(output, repetitions=5):
@@ -82,7 +82,8 @@ def run(output, repetitions=5):
     report = {"baselineCommit": git("rev-parse", BASELINE), "optimizedCommit": git("rev-parse", "HEAD"),
               "python": platform.python_version(), "repetitions": repetitions,
               "networkRequestAttempts": 0, "trials": [], "summaries": [],
-              "targetBaselineTrialSeconds": 1.0,
+              "targetBaselineTrialSeconds": 2.0,
+              "minimumNativeLoops": 32,
               "pairing": "Ten interleaved blocks per repetition; alternating implementation order per block",
               "loopCalibration": "Three untimed baseline calls; same loop count for both implementations"}
     cases = []
@@ -105,7 +106,7 @@ def run(output, repetitions=5):
                 current, _ = observation_from_history(function, data)
                 ctx = module._prepare_group_observation(obligations, current, "POINT_IN_TIME_FETCH", thresholds()) if module is collector else None
                 return current, [module._build_feature_row(o, current, observation_source="POINT_IN_TIME_FETCH", thresholds=thresholds(), **({"_prepared": ctx} if module is collector else {})) for o in obligations]
-            cases.append((f"{label}-native-{count}", "native", 8,
+            cases.append((f"{label}-native-{count}", "native", 32,
                           lambda native=native: native(old_rows, old_history_env["build_post_entry_point_in_time_observation"]),
                           lambda native=native: native(collector, main.build_post_entry_point_in_time_observation)))
     for count in (200, 2000, 20000):
