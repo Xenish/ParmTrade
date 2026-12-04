@@ -134,3 +134,14 @@ Geri dönüş etiketi: `backup/pre-default-safe-20261204T083450Z` (`97a4779`).
 Varsayılan seçim, erken kanıt kontrolü, kayıtlı kanıtla devam, açık shadow/off
 modları ve mevcut Stage 4/storage kontrollerinde 182 test ve 102 alt test geçti.
 Testlerde ağ engellendi; ağ isteği girişimi 0. Gerçek backtest çalıştırılmadı.
+
+## Kota istatistiklerinin yeniden kullanılması — 4 Aralık 2026
+
+`992686f` ve `49a0be8` ile tekrar sıralamalar azaltıldı; geçmiş toplam/grup ve
+pencere hesapları içerik kontrolüyle yeniden kullanılıyor. Canlı safety/resume
+alanları her çağrıda tazeleniyor; yazım sınırları korunuyor. 231 test ve 121 alt
+test geçti. Beş tekrarlı çevrimdışı ölçümde değişmeyen geçmişin özet hesabı
+4,81–6,32 kat, karma akış 2,02–2,62 kat hızlandı. 5.500 event'te her çağrıda yeni
+kayıt gelen özet yolunda %2,81 yavaşlama görüldü; planın %10 sınırının altındaydı.
+Dosyalı checkpoint yolu ve çıktı eşitliği koşulları da geçti. Tam backtest
+çalıştırılmadı. [Ölçümler, bellek davranışı ve geri dönüş](BACKTEST_QUOTA_STATISTICS_CACHE.md).
