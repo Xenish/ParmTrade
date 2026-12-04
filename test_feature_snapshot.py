@@ -8,6 +8,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+
+import feature_snapshot as snapshot_module
 
 from feature_snapshot import (
     FEATURE_SNAPSHOT_CORE_VERSION,
@@ -128,6 +131,106 @@ class FeatureSnapshotPurityTest(unittest.TestCase):
                 cwd=directory, env=env, check=True, capture_output=True, text=True,
             )
             self.assertEqual(before, sorted(Path(directory).iterdir()))
+
+
+class ContractKeyMemoizationTest(unittest.TestCase):
+    def setUp(self):
+        self.caches = (
+            snapshot_module._normalized_contract_key_text,
+            snapshot_module._contract_key_tokens_text,
+        )
+        for cache in self.caches:
+            cache.cache_clear()
+            self.addCleanup(cache.cache_clear)
+
+    def test_original_text_preserves_camel_case_and_separator_semantics(self):
+        cases = (
+            ("timeToMfeMinutes", "timetomfeminutes", ("time", "to", "mfe", "minutes"), True),
+            ("timetomfeminutes", "timetomfeminutes", ("timetomfeminutes",), False),
+            ("Take-Profit_Hit", "takeprofithit", ("take", "profit", "hit"), True),
+            ("breakoutLevel", "breakoutlevel", ("breakout", "level"), False),
+            ("未来_2", "未来2", ("2",), False),
+            ("", "", (), False),
+        )
+        for _ in range(2):
+            for key, normalized, tokens, forbidden in cases:
+                with self.subTest(key=key):
+                    self.assertEqual(snapshot_module._normalized_contract_key(key), normalized)
+                    self.assertEqual(snapshot_module._contract_key_tokens(key), tokens)
+                    self.assertEqual(snapshot_module._is_forbidden_future_key(key), forbidden)
+        self.assertTrue(all(cache.cache_info().hits > 0 for cache in self.caches))
+
+    def test_each_cache_remains_bounded_and_eviction_preserves_results(self):
+        for index in range(8300):
+            key = f"safeField_{index}"
+            self.assertEqual(snapshot_module._normalized_contract_key(key), f"safefield{index}")
+            self.assertEqual(snapshot_module._contract_key_tokens(key), ("safe", "field", str(index)))
+        for cache in self.caches:
+            self.assertEqual(cache.cache_info().maxsize, 8192)
+            self.assertLessEqual(cache.cache_info().currsize, 8192)
+        self.assertEqual(snapshot_module._normalized_contract_key("safeField_0"), "safefield0")
+        self.assertEqual(snapshot_module._contract_key_tokens("safeField_0"), ("safe", "field", "0"))
+
+    def test_non_string_and_string_subclass_conversion_is_not_cached(self):
+        class ChangingKey:
+            __hash__ = None
+
+            def __init__(self):
+                self.text, self.calls = "futureThing", 0
+
+            def __str__(self):
+                self.calls += 1
+                return self.text
+
+        class ChangingString(str):
+            __hash__ = None
+
+            def __str__(self):
+                self.calls += 1
+                return self.text
+
+        first, second = ChangingKey(), ChangingString("original")
+        second.text, second.calls = "futureThing", 0
+        for key in (first, second):
+            self.assertEqual(snapshot_module._normalized_contract_key(key), "futurething")
+            self.assertEqual(snapshot_module._contract_key_tokens(key), ("future", "thing"))
+            key.text = "priceNow"
+            self.assertEqual(snapshot_module._normalized_contract_key(key), "pricenow")
+            self.assertEqual(snapshot_module._contract_key_tokens(key), ("price", "now"))
+            self.assertEqual(key.calls, 4)
+        self.assertEqual(snapshot_module._normalized_contract_key([1, 2]), "12")
+        self.assertEqual(snapshot_module._contract_key_tokens([1, 2]), ("1", "2"))
+        self.assertTrue(all(cache.cache_info().currsize == 0 for cache in self.caches))
+
+    def test_warm_transforms_do_not_cache_rule_decisions(self):
+        self.assertFalse(snapshot_module._is_forbidden_future_key("freshSignalKey"))
+        with patch.object(snapshot_module, "_FORBIDDEN_NORMALIZED_EXACT", frozenset({"freshsignalkey"})):
+            self.assertTrue(snapshot_module._is_forbidden_future_key("freshSignalKey"))
+        self.assertFalse(snapshot_module._is_forbidden_future_key("freshSignalKey"))
+
+    def test_nested_mutation_is_still_rejected_after_cache_warmup(self):
+        core = valid_core()
+        validate_feature_snapshot_core(core)
+        for key in ("futureLongMfe4h", "futureLongMae1h", "tpSlOutcome", "remainingLongMfePct"):
+            expected_path = f"$.breakoutObservationWindow.nested[0].{key}"
+            self.assertEqual(snapshot_module.find_forbidden_future_paths({key: 1}), (f"$.{key}",))
+            mutated = copy.deepcopy(core)
+            mutated["breakoutObservationWindow"] = {"nested": [{key: 1}]}
+            self.assertIn(expected_path, find_forbidden_feature_paths(mutated))
+            with self.assertRaises(ValueError) as raised:
+                validate_feature_snapshot_core(mutated)
+            self.assertIn(expected_path, str(raised.exception))
+
+    def test_causal_path_exception_is_not_shared_with_other_paths(self):
+        from post_entry_research.collector import _find_forbidden_feature_record_paths
+
+        allowed = {"features": {"targetAwareStructure": {"targets": {
+            "one": {"bearishFvg": {"levels": [{"remainingLower": 1}]}}
+        }}}}
+        self.assertEqual(_find_forbidden_feature_record_paths(allowed), ())
+        forbidden = {"other": [{"remainingLower": 1}]}
+        self.assertEqual(_find_forbidden_feature_record_paths(forbidden), ("$.other[0].remainingLower",))
+        self.assertEqual(_find_forbidden_feature_record_paths(allowed), ())
 
 
 class FilterNeutralCalculationTest(unittest.TestCase):

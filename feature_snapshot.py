@@ -2,7 +2,8 @@
 
 Stage 2 contract:
 - standard-library only
-- no network/filesystem/runtime side effects
+- no network/filesystem/external runtime side effects
+- bounded internal memoization of pure string-key transforms
 - no candidate/WATCH/CONFIRMED decisions
 - no future outcome, MFE/MAE, TP/SL or post-entry label data
 """
@@ -15,6 +16,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 
 FEATURE_SNAPSHOT_CORE_VERSION = "1.1-pre-entry-context"
 
@@ -196,16 +198,43 @@ def _deep_numeric_safety(value, path="$" ) -> None:
             _deep_numeric_safety(item, f"{path}[{index}]")
 
 
-def _normalized_contract_key(key) -> str:
+_CONTRACT_KEY_CACHE_SIZE = 8192
+
+
+def _normalized_contract_key_uncached(key) -> str:
     return "".join(character.lower() for character in str(key) if character.isalnum())
 
 
-def _contract_key_tokens(key) -> tuple[str, ...]:
+@lru_cache(maxsize=_CONTRACT_KEY_CACHE_SIZE)
+def _normalized_contract_key_text(key: str) -> str:
+    return _normalized_contract_key_uncached(key)
+
+
+def _normalized_contract_key(key) -> str:
+    # Exact text is the cache key: casing and separators affect tokenization.
+    # Preserve str() behavior for arbitrary objects and string subclasses.
+    if type(key) is str:
+        return _normalized_contract_key_text(key)
+    return _normalized_contract_key_uncached(key)
+
+
+def _contract_key_tokens_uncached(key) -> tuple[str, ...]:
     text = str(key)
     text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", text)
     return tuple(
         token.lower() for token in re.split(r"[^A-Za-z0-9]+", text) if token
     )
+
+
+@lru_cache(maxsize=_CONTRACT_KEY_CACHE_SIZE)
+def _contract_key_tokens_text(key: str) -> tuple[str, ...]:
+    return _contract_key_tokens_uncached(key)
+
+
+def _contract_key_tokens(key) -> tuple[str, ...]:
+    if type(key) is str:
+        return _contract_key_tokens_text(key)
+    return _contract_key_tokens_uncached(key)
 
 
 def _is_forbidden_future_key(key) -> bool:
