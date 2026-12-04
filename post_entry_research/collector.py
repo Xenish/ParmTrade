@@ -49,6 +49,7 @@ from .market_structure_snapshot import (
     POST_ENTRY_MARKET_STRUCTURE_PROJECTION,
     build_market_structure_raw_record, build_market_structure_ref,
     build_post_entry_market_structure_summary,
+    _raw_record_from_summary,
     market_structure_summary_from_raw_record,
     validate_post_entry_market_structure_summary,
 )
@@ -1117,16 +1118,105 @@ def _normalized_row_quality(feature_core: Mapping, observation: Mapping, ms_summ
         reasons.append("PARTIAL_OBSERVATION")
     return quality, reasons
 
-def _build_feature_row(obligation, observation, *, observation_source, thresholds) -> tuple[dict, dict | None]:
-    feature_core = copy.deepcopy(observation["featureCore"])
+class _PreparedGroupObservation:
+    """Owned inputs and lazy projection variants for one synchronous group."""
+
+    def __init__(self, obligation, observation, observation_source, thresholds, *, _owned=False, _variant_uses=None):
+        self.origin = observation
+        self.identity = (obligation.symbol, obligation.analysis_time_ms, observation_source)
+        # Research/policy sidecars are not inputs of the Stage-4 row builders.
+        # Detach the consumed shadow surface, without copying unused sidecars.
+        inputs = dict(observation)
+        shadow = observation.get("marketStructureShadow")
+        if isinstance(shadow, Mapping):
+            inputs["marketStructureShadow"] = {key: shadow.get(key) for key in (
+                "marketStructure", "marketStructureStatus",
+                "marketStructureQualityReasons", "marketStructureError",
+            )}
+        # Acquisition and timeline projection already detach their output.
+        # The collector transfers that owned result; standalone callers copy.
+        self.observation = inputs if _owned else copy.deepcopy(inputs)
+        self.thresholds = copy.deepcopy(thresholds)
+        validate_feature_snapshot_core(self.observation["featureCore"])
+        # These aliases are wholly inside the owned snapshot. Each public row
+        # receives a deep copy of the combined base, never these objects.
+        self.features = dict(self.observation["featureCore"])
+        derived = self.observation.get("derived") or {}
+        for key in _DERIVED_RESEARCH_FIELDS:
+            self.features[key] = derived.get(key)
+        self.summaries = {}
+        self.raw_records = {}
+        self.variant_uses = _variant_uses or {}
+
+    @property
+    def shadow(self):
+        return self.observation.get("marketStructureShadow") or {
+            "marketStructure": None, "marketStructureStatus": "UNAVAILABLE",
+            "marketStructureQualityReasons": ["MARKET_STRUCTURE_UNAVAILABLE"],
+            "marketStructureError": None,
+        }
+
+    def summary(self, telemetry=False):
+        if telemetry not in self.summaries:
+            self.summaries[telemetry] = build_post_entry_market_structure_summary(
+                self.shadow, include_telemetry=telemetry,
+            )
+        return self.summaries[telemetry]
+
+    def raw(self, telemetry):
+        if self.variant_uses.get(telemetry) == 1:
+            if not isinstance(self.shadow, Mapping) or not isinstance(self.shadow.get("marketStructure"), Mapping):
+                return None
+            return _raw_record_from_summary(
+                symbol=self.identity[0], analysis_time_ms=self.identity[1], shadow=self.shadow,
+                config_hash=self.observation.get("marketStructureConfigHash") or self.thresholds["marketStructureConfigHash"],
+                include_telemetry=telemetry, summary=copy.deepcopy(self.summary(telemetry)),
+            )
+        if telemetry not in self.raw_records:
+            if not isinstance(self.shadow, Mapping) or not isinstance(self.shadow.get("marketStructure"), Mapping):
+                self.raw_records[telemetry] = None
+            else:
+                self.raw_records[telemetry] = _raw_record_from_summary(
+                    symbol=self.identity[0], analysis_time_ms=self.identity[1],
+                    shadow=self.shadow,
+                    config_hash=self.observation.get("marketStructureConfigHash") or self.thresholds["marketStructureConfigHash"],
+                    include_telemetry=telemetry, summary=self.summary(telemetry),
+                )
+        return copy.deepcopy(self.raw_records[telemetry])
+
+
+def _prepare_group_observation(obligations, observation, source, thresholds):
+    if len(obligations) <= 1:
+        return None
+    return _PreparedGroupObservation(
+        obligations[0], observation, source, thresholds, _owned=True,
+        _variant_uses={mode: sum(o.identity.is_entry_snapshot == mode for o in obligations) for mode in (False, True)},
+    )
+
+
+def _build_feature_row(obligation, observation, *, observation_source, thresholds, _prepared=None) -> tuple[dict, dict | None]:
+    if _prepared is not None:
+        if (
+            _prepared.origin is not observation
+            or _prepared.identity != (obligation.symbol, obligation.analysis_time_ms, observation_source)
+            or _prepared.thresholds != thresholds
+        ):
+            raise PostEntryCollectionIntegrityError("Prepared observation group/context mismatch")
+        observation = _prepared.observation
+        thresholds = _prepared.thresholds
+    feature_core = observation["featureCore"] if _prepared is not None else copy.deepcopy(observation["featureCore"])
     # Provider output is an artifact boundary: even injected/custom providers may
     # not bypass the Stage-2 core contract or its temporal/future-safety guards.
-    validate_feature_snapshot_core(feature_core)
-    derived = copy.deepcopy(observation.get("derived") or {})
-    features = dict(feature_core)
-    # Derived score/type/phase fields are observation metadata, not candidate side effects.
-    for key in _DERIVED_RESEARCH_FIELDS:
-        features[key] = copy.deepcopy(derived.get(key))
+    if _prepared is None:
+        validate_feature_snapshot_core(feature_core)
+    if _prepared is not None:
+        features = copy.deepcopy(_prepared.features)
+    else:
+        derived = copy.deepcopy(observation.get("derived") or {})
+        features = dict(feature_core)
+        # These are observation metadata, not candidate side effects.
+        for key in _DERIVED_RESEARCH_FIELDS:
+            features[key] = copy.deepcopy(derived.get(key))
     ms_shadow = observation.get("marketStructureShadow") or {
         "marketStructure": None, "marketStructureStatus": "UNAVAILABLE",
         "marketStructureQualityReasons": ["MARKET_STRUCTURE_UNAVAILABLE"],
@@ -1147,15 +1237,25 @@ def _build_feature_row(obligation, observation, *, observation_source, threshold
     if downside_target_aware is not None:
         features["downsideTargetAwareStructure"] = downside_target_aware
     ms_config_hash = observation.get("marketStructureConfigHash") or thresholds["marketStructureConfigHash"]
-    raw_ms = build_market_structure_raw_record(
-        symbol=obligation.symbol, analysis_time_ms=obligation.analysis_time_ms,
-        shadow=ms_shadow, config_hash=ms_config_hash,
-        include_telemetry=obligation.identity.is_entry_snapshot,
-    )
+    if _prepared is not None:
+        raw_ms = _prepared.raw(obligation.identity.is_entry_snapshot)
+        ms_summary = copy.deepcopy(_prepared.summary())
+    elif obligation.identity.is_entry_snapshot:
+        raw_ms = build_market_structure_raw_record(
+            symbol=obligation.symbol, analysis_time_ms=obligation.analysis_time_ms,
+            shadow=ms_shadow, config_hash=ms_config_hash, include_telemetry=True,
+        )
+        ms_summary = build_post_entry_market_structure_summary(ms_shadow)
+    else:
+        ms_summary = build_post_entry_market_structure_summary(ms_shadow)
+        raw_ms = None if not isinstance(ms_shadow.get("marketStructure"), Mapping) else _raw_record_from_summary(
+            symbol=obligation.symbol, analysis_time_ms=obligation.analysis_time_ms,
+            shadow=ms_shadow, config_hash=ms_config_hash, include_telemetry=False,
+            summary=copy.deepcopy(ms_summary),
+        )
     ms_ref = None if raw_ms is None else raw_ms["marketStructureRef"]
     # The feature row keeps the bounded summary. Full candidate telemetry is
     # stored once in the linked raw artifact for entry/signal snapshots.
-    ms_summary = build_post_entry_market_structure_summary(ms_shadow)
     row_quality, row_quality_reasons = _normalized_row_quality(
         feature_core, observation, ms_summary
     )
@@ -1730,15 +1830,18 @@ def run_post_entry_collection_pass(
             counted_group_keys.add(group_key)
 
         # Raw MarketStructure is shared by all lifecycle obligations at symbol/time.
+        prepared = _prepare_group_observation(remaining, observation, source, thresholds)
         first_row, raw_ms = _build_feature_row(
-            remaining[0], observation, observation_source=source, thresholds=thresholds
+            remaining[0], observation, observation_source=source, thresholds=thresholds,
+            _prepared=prepared,
         )
         if raw_ms is not None:
             ms_store.append_if_absent(raw_ms)
         rows = [(remaining[0], first_row)]
         for obligation in remaining[1:]:
             row, duplicate_raw = _build_feature_row(
-                obligation, observation, observation_source=source, thresholds=thresholds
+                obligation, observation, observation_source=source, thresholds=thresholds,
+                _prepared=prepared,
             )
             if duplicate_raw is not None:
                 ms_store.append_if_absent(duplicate_raw)
@@ -1761,6 +1864,8 @@ def run_post_entry_collection_pass(
             state_store.save(repository)
             processed += 1
             save_progress()
+
+        del prepared
 
     # A tracker may have become terminal after a pre-existing crash-window row
     # was discovered. Reconcile again before publishing completion artifacts.
