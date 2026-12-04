@@ -4441,42 +4441,71 @@ def market_structure_batch_history_bounds(batch_context, post_entry_config=POST_
     )
 
 
+def _closed_contiguous_history_view(candles, interval_ms, analysis_time_ms):
+    """Select one causal prefix and validate exactly the legacy grid rules."""
+    if not isinstance(candles, list):
+        return [], False
+    try:
+        eligible = [candle for candle in candles if int(candle[6]) < analysis_time_ms]
+        if not eligible:
+            return eligible, False
+        opens = [int(candle[0]) for candle in eligible]
+        closes = [int(candle[6]) for candle in eligible]
+    except (IndexError, TypeError, ValueError):
+        return [], False
+    if any(
+        open_time % interval_ms != 0 or close_time != open_time + interval_ms - 1
+        for open_time, close_time in zip(opens, closes)
+    ) or any(current - previous != interval_ms for previous, current in zip(opens, opens[1:])):
+        return eligible, False
+    required_through = analysis_time_ms - (analysis_time_ms % interval_ms)
+    return eligible, closes[-1] + 1 >= required_through
+
+
+class _PreparedObservationHistory:
+    """Views over the run's immutable history, scoped to one observation call."""
+
+    def __init__(self, history, analysis_time_ms):
+        self.history = history
+        self.cutoff = int(analysis_time_ms)
+        self.closed = {}
+        self.contiguous = False
+        self.covers = False
+        if not isinstance(history, dict):
+            return
+        valid = []
+        for timeframe, interval in (("15m", 15 * 60_000), ("1h", 60 * 60_000)):
+            selected, complete = _closed_contiguous_history_view(history.get(timeframe), interval, self.cutoff)
+            self.closed[timeframe] = selected
+            valid.append(complete)
+            if not complete:
+                # Match the legacy all() short circuit, including malformed
+                # later timeframes that must not be inspected on fallback.
+                return
+        self.contiguous = all(valid)
+        coverage = history.get("historyCoverageByTimeframeMs")
+        self.covers = self.contiguous and isinstance(coverage, dict) and all(
+            not isinstance(coverage.get(timeframe), bool)
+            and isinstance(coverage.get(timeframe), int)
+            and coverage[timeframe] >= self.cutoff - (self.cutoff % interval)
+            for timeframe, interval in (("15m", 15 * 60_000), ("1h", 60 * 60_000))
+        )
+
+    def research(self, key, default):
+        # Deliberately lazy: malformed research input must fail at the same
+        # point as before, after the base observation was acquired.
+        if key not in self.history:
+            return list(default)
+        return [candle for candle in self.history[key] if int(candle[6]) < self.cutoff]
+
+
 def _market_structure_history_contiguous_through(history, analysis_time_ms):
     if not isinstance(history, dict):
         return False
     analysis_time_ms = int(analysis_time_ms)
 
-    def contiguous_through_cutoff(timeframe, interval_ms):
-        required_through = analysis_time_ms - (analysis_time_ms % interval_ms)
-        candles = history.get(timeframe)
-        if not isinstance(candles, list):
-            return False
-        try:
-            eligible = [
-                candle for candle in candles
-                if int(candle[6]) < analysis_time_ms
-            ]
-            if not eligible:
-                return False
-            opens = [int(candle[0]) for candle in eligible]
-            closes = [int(candle[6]) for candle in eligible]
-        except (IndexError, TypeError, ValueError):
-            return False
-        if any(
-            open_time % interval_ms != 0
-            or close_time != open_time + interval_ms - 1
-            for open_time, close_time in zip(opens, closes)
-        ):
-            return False
-        if any(
-            current - previous != interval_ms
-            for previous, current in zip(opens, opens[1:])
-        ):
-            return False
-        return closes[-1] + 1 >= required_through
-
     return all(
-        contiguous_through_cutoff(timeframe, interval_ms)
+        _closed_contiguous_history_view(history.get(timeframe), interval_ms, analysis_time_ms)[1]
         for timeframe, interval_ms in (("15m", 15 * 60_000), ("1h", 60 * 60_000))
     )
 
@@ -6437,21 +6466,10 @@ def build_post_entry_point_in_time_observation(
     # Slice that immutable run-local history exactly like the endpoint's
     # ``limit=200`` response. If coverage cannot be proven, keep the original
     # point-in-time request path as a correctness-first fallback.
-    cached_history_15m = cached_history_1h = None
-    if (
-        isinstance(market_structure_history, dict)
-        and market_structure_history_covers(
-            market_structure_history, analysis_time_ms
-        )
-    ):
-        cached_history_15m = [
-            candle for candle in market_structure_history.get("15m", [])
-            if int(candle[6]) < analysis_time_ms
-        ]
-        cached_history_1h = [
-            candle for candle in market_structure_history.get("1h", [])
-            if int(candle[6]) < analysis_time_ms
-        ]
+    prepared_history = _PreparedObservationHistory(market_structure_history, analysis_time_ms)
+    if prepared_history.covers:
+        cached_history_15m = prepared_history.closed["15m"]
+        cached_history_1h = prepared_history.closed["1h"]
         closed_15m_full = cached_history_15m[-MARKET_STRUCTURE_FETCH_LIMIT:]
         closed_1h_full = cached_history_1h[-MARKET_STRUCTURE_FETCH_LIMIT:]
     else:
@@ -6471,7 +6489,7 @@ def build_post_entry_point_in_time_observation(
         raise ValueError("Post-entry 15m history future candle içeriyor.")
     if any(int(candle[6]) >= analysis_time_ms for candle in closed_1h_full):
         raise ValueError("Post-entry 1h history future candle içeriyor.")
-    if not _market_structure_history_contiguous_through(
+    if not prepared_history.covers and not _market_structure_history_contiguous_through(
         {"15m": closed_15m_full, "1h": closed_1h_full}, analysis_time_ms
     ):
         raise PostEntryCollectionIrrecoverableError(
@@ -6750,31 +6768,12 @@ def build_post_entry_point_in_time_observation(
     )
     core = feature_snapshot_json_contract(core)
 
-    if _market_structure_history_contiguous_through(
-        market_structure_history, analysis_time_ms
-    ):
-        ms_15m = [
-            candle for candle in market_structure_history.get("15m", [])
-            if int(candle[6]) < analysis_time_ms
-        ]
-        ms_1h = [
-            candle for candle in market_structure_history.get("1h", [])
-            if int(candle[6]) < analysis_time_ms
-        ]
-        research_1h = [
-            candle for candle in market_structure_history.get("research1h", ms_1h)
-            if int(candle[6]) < analysis_time_ms
-        ]
-        research_15m = [
-            candle for candle in market_structure_history.get(
-                "research15m", ms_15m
-            )
-            if int(candle[6]) < analysis_time_ms
-        ]
-        research_4h = [
-            candle for candle in market_structure_history.get("4h", [])
-            if int(candle[6]) < analysis_time_ms
-        ]
+    if prepared_history.contiguous:
+        ms_15m = prepared_history.closed["15m"]
+        ms_1h = prepared_history.closed["1h"]
+        research_1h = prepared_history.research("research1h", ms_1h)
+        research_15m = prepared_history.research("research15m", ms_15m)
+        research_4h = prepared_history.research("4h", [])
         ms_shadow = build_market_structure_shadow_from_history(
             ms_15m, ms_1h, analysis_time_ms, latest_close,
             history_scope=MARKET_STRUCTURE_FULL_HISTORY_SCOPE,
