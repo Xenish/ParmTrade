@@ -145,3 +145,18 @@ test geçti. Beş tekrarlı çevrimdışı ölçümde değişmeyen geçmişin ö
 kayıt gelen özet yolunda %2,81 yavaşlama görüldü; planın %10 sınırının altındaydı.
 Dosyalı checkpoint yolu ve çıktı eşitliği koşulları da geçti. Tam backtest
 çalıştırılmadı. [Ölçümler, bellek davranışı ve geri dönüş](BACKTEST_QUOTA_STATISTICS_CACHE.md).
+
+## Stage 4 ortak hazırlık — 4 Aralık 2026
+
+Raw/persistence summary tekrarları kaldırıldı; aynı sembol/zaman grubunda
+feature tabanı ve telemetry varyantları paylaşılırken lifecycle hesapları ayrı
+tutuldu. Bir observation içinde causal history seçimi ve doğrulaması yeniden
+kullanılıyor. Yazım/ACK sırası, dedup sayaçları ve cutoff kuralları korundu.
+
+250 test ve 138 alt test geçti. Sabit commit'in ayrı çalışma kopyasında beş
+eşlenik tekrarlı 17/17 performans kontrolü geçti: native raw projection yaklaşık
+1,63 kat, 2.000/20.000 mum history hazırlığı 2,50/2,39 kat hızlandı. Birleşik
+native örneklerin süresi %1,59–7,58 azaldı. Bunlar toplam backtest hızlanması
+değildir. Çıktılar eşleşti, girdiler ve ölçülen kod değişmedi, ağ isteği olmadı,
+grup context'i serbest kaldı. Tam backtest çalıştırılmadı.
+[Kapsam, başarısız ölçüm turları, kabul tablosu ve geri dönüş](BACKTEST_STAGE4_PREPARATION.md).
