@@ -242,7 +242,12 @@ def estimate_request_weight(base_url: str, path: str, params: Mapping[str, Any] 
 def _percentile(values: list[float], percentile: float) -> float | None:
     if not values:
         return None
-    ordered = sorted(values)
+    return _percentile_ordered(sorted(values), percentile)
+
+
+def _percentile_ordered(ordered: list[float], percentile: float) -> float | None:
+    if not ordered:
+        return None
     if len(ordered) == 1:
         return ordered[0]
     position = (len(ordered) - 1) * percentile
@@ -252,6 +257,13 @@ def _percentile(values: list[float], percentile: float) -> float | None:
         return ordered[lower]
     fraction = position - lower
     return ordered[lower] * (1 - fraction) + ordered[upper] * fraction
+
+
+def _median_ordered(ordered: list[float]) -> float | None:
+    if not ordered:
+        return None
+    middle = len(ordered) // 2
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
 
 
 @dataclass
@@ -1263,6 +1275,7 @@ class RateLimitTelemetry:
 
     def _aggregate_events(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         latencies = [float(item["latencyMs"]) for item in events if item.get("latencyMs") is not None]
+        ordered_latencies = sorted(latencies)
         queues = [float(item["queueWaitMs"]) for item in events if item.get("queueWaitMs") is not None]
         utilizations = [
             float(item["weightUtilizationPct"])
@@ -1304,9 +1317,9 @@ class RateLimitTelemetry:
             "peakUtilizationPct": max(utilizations) if utilizations else None,
             "p95UtilizationPct": _percentile(utilizations, 0.95),
             "averageLatencyMs": statistics.mean(latencies) if latencies else None,
-            "medianLatencyMs": statistics.median(latencies) if latencies else None,
-            "p95LatencyMs": _percentile(latencies, 0.95),
-            "p99LatencyMs": _percentile(latencies, 0.99),
+            "medianLatencyMs": _median_ordered(ordered_latencies),
+            "p95LatencyMs": _percentile_ordered(ordered_latencies, 0.95),
+            "p99LatencyMs": _percentile_ordered(ordered_latencies, 0.99),
             "averageQueueWaitMs": statistics.mean(queues) if queues else None,
             "p95QueueWaitMs": _percentile(queues, 0.95),
             "maxActiveRequests": max((item.get("concurrencyAtRequest") or 0 for item in events), default=0),
